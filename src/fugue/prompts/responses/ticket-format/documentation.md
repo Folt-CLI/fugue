@@ -1,4 +1,4 @@
-<!-- Ticket body for a Documentation, as it is created. A Documentation is a unit of work with an M ticket above it: one cohesive objective, with the supporting changes it needs. It follows the implementation unit specification. The ticket is the readable contract: a reviewer can tell what changes, where it belongs, what it does and which rules it obeys without opening the code. The exact locations, identifiers and commands are in the plan, which is attached as `plan.md`. Follow this template and keep its headings in this order. Remove a section that does not apply and never write "Not applicable". Describe components and behaviour in the project's own words, with exact names only where they are public: a command, a configuration key, a user-visible error. Describe only what changes and what must stay. Keep paragraphs to three lines or fewer. Use short bullets, bold labels and tables. Use no emojis. -->
+<!-- Ticket body for a Documentation, as it is created. A Documentation is a unit of work with an M ticket above it: one cohesive objective, with the supporting changes it needs. It follows the implementation unit specification. The ticket is the readable contract: a reviewer can tell what changes, where it belongs, what it does and which rules it obeys without opening the code. The exact locations, identifiers and commands are in the plan, which is attached to the ticket as `plan.md`, and its link goes under Details. Follow this template and keep its headings in this order. Remove a section that does not apply and never write "Not applicable". Describe components and behaviour in the project's own words, with exact names only where they are public: a command, a configuration key, a user-visible error. Describe only what changes and what must stay. Keep paragraphs to three lines or fewer. Use short bullets, bold labels and tables. Use no emojis. -->
 
 ## Summary
 
@@ -27,4 +27,4 @@
 
 ## Details
 
-The plan is attached to this ticket as `plan.md`.
+<!-- Leave this section empty when the ticket is created. Fugue writes the link to the attached plan here, such as https://github.com/<owner>/<repo>/issues/<N>/artifacts/<number>, when the plan is written. -->
