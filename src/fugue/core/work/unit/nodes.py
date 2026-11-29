@@ -244,35 +244,22 @@ class PlanNode(UnitStep):
 
 @dataclass
 class ImplementNode(UnitStep):
-    """The implementation agent changes the code and returns the commit's title and body. A
-    commit message that breaks the rules goes back to the agent, a few times, before the run
-    gives up."""
+    """The implementation agent changes the code and commits it in the worktree. What it
+    committed is checked in the next step, and sent back if it is wrong."""
 
     name = "Implement the change"
     stage = "implement"
-    TRIES = 3
-
-    PARTS = ("Run the implementation agent", "Check the commit message")
+    PARTS = ("Run the implementation agent",)
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
         return cls.PARTS
 
     async def act(self, state: UnitState, deps: Deps) -> str:
-        message = CommitMessage(state.read_ticket, state.read_parent)
-        feedback = state.feedback
-        for _ in range(self.TRIES):
-            async with self.part(deps, self.PARTS[0]):
-                commit = await state.agents.implement(state, feedback)
-            async with self.part(deps, self.PARTS[1]) as part:
-                problems = message.problems(commit)
-                part.detail = "; ".join(problems)
-            if not problems:
-                state.commit = commit
-                state.feedback = ""
-                return message.subject(commit)
-            feedback = "Fix the commit message: " + "; ".join(problems)
-        raise FlowError(f"the commit message is still wrong after {self.TRIES} tries: {problems}")
+        async with self.part(deps, self.PARTS[0]):
+            await state.agents.implement(state, state.feedback)
+        state.feedback = ""
+        return ""
 
     async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
@@ -280,14 +267,21 @@ class ImplementNode(UnitStep):
 
 
 @dataclass
-class CommitNode(UnitStep):
-    """Commit the change in the worktree, before the gate runs. A unit that changed nothing has
-    failed."""
+class CheckCommitsNode(UnitStep):
+    """Check what the agent committed: that there is something, that every message follows the
+    rules, that nothing is left uncommitted and that the history before this run is intact. A
+    unit that changed nothing has failed. Anything else wrong goes back to the agent, a few
+    times, before the run gives up."""
 
-    name = "Commit the change"
-    stage = "commit"
-
-    PARTS = ("Look for changes", "Write the commit")
+    name = "Check the commits"
+    stage = "check_commits"
+    TRIES = 3
+    PARTS = (
+        "Look for new commits",
+        "Check each message",
+        "Check nothing is left over",
+        "Check the history",
+    )
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
@@ -295,26 +289,56 @@ class CommitNode(UnitStep):
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         worktree = state.worktree
-        if worktree is None or state.commit is None:
-            raise FlowError("there is nothing to commit: no worktree or no commit message")
+        if worktree is None:
+            raise FlowError("there is no worktree to check")
         commits = Commits(worktree.path, deps.github.config.token.get_secret_value())
+        state.reason = ""
+        async with self.part(deps, self.PARTS[3]):
+            if not await commits.is_ancestor(state.base_head):
+                raise FlowError(
+                    f"the history before this run was rewritten in {worktree.path}: "
+                    f"{state.base_head[:7]} is no longer part of {worktree.branch}"
+                )
         async with self.part(deps, self.PARTS[0]) as part:
-            changed = await commits.changes()
-            part.detail = f"{len(changed)} files"
-            if not changed:
+            state.commits = await commits.since(state.base_head)
+            leftover = await commits.changes()
+            part.detail = f"{len(state.commits)} commits"
+            if not state.commits and not leftover:
                 raise FlowError(
                     f"#{state.number} changed nothing: a unit must change something, "
                     f"so it has failed"
                 )
-        message = CommitMessage(state.read_ticket, state.read_parent).render(state.commit)
-        async with self.part(deps, self.PARTS[1]):
-            sha = await commits.commit(message)
-        state.commits.append(sha)
-        return sha[:7]
+        problems: list[str] = []
+        message = CommitMessage(state.read_ticket, state.read_parent)
+        async with self.part(deps, self.PARTS[1]) as part:
+            for commit in state.commits:
+                problems += message.problems(commit)
+            part.detail = f"{len(problems)} problems" if problems else ""
+        async with self.part(deps, self.PARTS[2]) as part:
+            if leftover:
+                problems.append(
+                    "These files are uncommitted: " + ", ".join(leftover) + ". Check that they "
+                    "really are leftovers of your work and delete them, or commit what belongs."
+                )
+                part.detail = f"{len(leftover)} files"
+        if not problems:
+            state.format_tries = 0
+            return f"{len(state.commits)} commits"
+        state.format_tries += 1
+        if state.format_tries >= self.TRIES:
+            raise FlowError(
+                f"the commits are still wrong after {self.TRIES} tries: " + "; ".join(problems)
+            )
+        state.reason = "The commits are not right"
+        state.feedback = (
+            "Fix the commits (amend or reword them, they are not pushed):\n"
+            + "\n".join(f"- {problem}" for problem in problems)
+        )
+        return state.reason
 
     async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
-        return self.after(ctx.state)
+        return ImplementNode() if ctx.state.reason else self.after(ctx.state)
 
 
 @dataclass
@@ -441,7 +465,7 @@ class WaitForChecksNode(UnitStep):
             raise FlowError("there is no pull request to wait for")
         state.checks = await WaitForChecks(deps.github, deps.reporter).perform(
             state.pull.number,
-            state.commits[-1],
+            state.commits[-1].sha,
             timeout=deps.config.ci_timeout,
             interval=deps.config.ci_interval,
             grace=deps.config.ci_grace,
@@ -487,7 +511,7 @@ Next = (
     | MarkReadyNode
     | StartImplementationNode
     | ImplementNode
-    | CommitNode
+    | CheckCommitsNode
     | GateNode
     | PushNode
     | WaitForChecksNode
@@ -504,7 +528,7 @@ STAGES: dict[str, type[UnitStep]] = {
     "ready": MarkReadyNode,
     "start_implementation": StartImplementationNode,
     "start_review": StartReviewNode,
-    "commit": CommitNode,
+    "check_commits": CheckCommitsNode,
     "push": PushNode,
     "checks": WaitForChecksNode,
     "done": MarkDoneNode,
@@ -519,7 +543,7 @@ _BUILD = (
     "ready",
     "start_implementation",
     "implement",
-    "commit",
+    "check_commits",
     "gate",
     "push",
 )
@@ -552,7 +576,7 @@ __all__: list[Any] = [
     "PIPELINES",
     "PREFIX",
     "STAGES",
-    "CommitNode",
+    "CheckCommitsNode",
     "Finish",
     "FixNode",
     "GateNode",

@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
-from fugue.core.work.unit.commit import UnitCommit
 from fugue.errors import FlowError
 
 if TYPE_CHECKING:
@@ -29,10 +28,11 @@ class UnitAgents(ABC):
         """Read the M's logic and write the unit's plan. Returns a short note."""
 
     @abstractmethod
-    async def implement(self, state: "UnitState", feedback: str) -> UnitCommit:
-        """Change the code in the worktree, and return the commit's title and body. `feedback` is
-        what has to be fixed (a failed gate, a blocking finding, a failed CI, a note from the
-        developer) and is empty the first time."""
+    async def implement(self, state: "UnitState", feedback: str) -> str:
+        """Change the code in the worktree and commit it there, with the subject and body the
+        unit's commits must have. Returns a short note. `feedback` is what has to be fixed (a
+        failed gate, a blocking finding, a failed CI, a bad commit, a note from the developer)
+        and is empty the first time. The agent never pushes."""
 
     @abstractmethod
     async def review(self, state: "UnitState") -> Review:
@@ -46,7 +46,7 @@ class UnsetAgents(UnitAgents):
     async def plan(self, state: "UnitState") -> str:
         return "no agent set"
 
-    async def implement(self, state: "UnitState", feedback: str) -> UnitCommit:
+    async def implement(self, state: "UnitState", feedback: str) -> str:
         raise FlowError("no implementation agent is set, so nothing can be changed")
 
     async def review(self, state: "UnitState") -> Review:

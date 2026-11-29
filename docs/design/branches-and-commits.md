@@ -68,7 +68,8 @@ These rules come from the project's own process documents and still hold.
 - Every commit body has a **Summary** (why the commit exists) and, when it touches more than one thing or the reason is not obvious, **Changes**: bullets of "what changed: why it changed".
 - Never name an AI tool, a model or a provider in a commit message, an issue, a comment or a pull request. Use roles: orchestrator, implementation agent, reviewer.
 - Merge commits, not squash, so each unit's tag stays in history.
-- **Agreed.** The implementation agent never commits or pushes. Fugue does, after the gate passes and, for an S, after a clean review. That is enforced with a tool hook where the SDK allows it and not only by the prompt.
+- **Agreed.** The implementation agent commits its own work, in the M's worktree, with the repository's Git identity (the developer's). It never pushes: Fugue pushes after the gate passes. A tool hook refuses `git push` where the SDK allows it, and not only the prompt. Fugue checks the commits and never writes a message. An earlier design had Fugue commit; it was dropped.
+- **Agreed.** Fugue checks every commit the agent made in the run: the subject starts with `<Tag>[#<unit>]: `, is within 72 characters and has a title; the body has a Summary; there is no `Co-Authored-By` line and no AI tool, model or provider named. The agent is told to turn off its own co-author line. A unit may have several commits. A wrong commit goes back to the agent to amend (nothing is pushed yet), up to three times.
 
 ## The pull request
 

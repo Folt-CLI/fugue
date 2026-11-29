@@ -1,33 +1,21 @@
-"""What a unit's commit says: the tag and number Fugue gives it, and the title and body the
-implementation agent writes."""
+"""What a unit's commits must look like. The implementation agent writes them; Fugue checks them."""
 
 import re
 
-from pydantic import BaseModel, ConfigDict
-
+from fugue.core.gitops import CommitInfo
 from fugue.models import Ticket
 
 
-class UnitCommit(BaseModel):
-    """What the implementation agent returns with its work: the short explanation (the title)
-    and the body that says why the commit exists and what it changes."""
-
-    model_config = ConfigDict(frozen=True)
-
-    title: str
-    body: str
-
-
 class CommitMessage:
-    """The message of a unit's commit: `<Tag>[#<unit>]: <title>`, a blank line, then the body.
+    """The rules for the commits of a unit: `<Tag>[#<unit>]: <title>`, a blank line, then a body.
 
     The tag is the type of the M for a Task (`Feature`, `Bug`, `Maintenance`), and the unit's own
     type for a Test or a Documentation. The number is the unit's own, so each unit finds its
     commits.
 
         message = CommitMessage(unit, parent)
-        message.problems(commit)         # what is wrong with what the agent wrote, if anything
-        message.render(commit)           # the text to commit
+        message.expected                  # `Feature[#12]: `, what every subject starts with
+        message.problems(commit)          # what is wrong with a commit, if anything
     """
 
     OWN_TAG = ("Test", "Documentation")
@@ -43,34 +31,32 @@ class CommitMessage:
     @property
     def tag(self) -> str:
         """The type written before the number."""
-        return (
-            self._unit.issue_type
-            if self._unit.issue_type in self.OWN_TAG
-            else (self._parent.issue_type)
-        )
+        if self._unit.issue_type in self.OWN_TAG:
+            return self._unit.issue_type
+        return self._parent.issue_type
 
-    def subject(self, commit: UnitCommit) -> str:
-        return f"{self.tag}[#{self._unit.number}]: {commit.title.strip()}"
+    @property
+    def expected(self) -> str:
+        """What the subject of every commit of this unit starts with."""
+        return f"{self.tag}[#{self._unit.number}]: "
 
-    def render(self, commit: UnitCommit) -> str:
-        return f"{self.subject(commit)}\n\n{commit.body.strip()}\n"
-
-    def problems(self, commit: UnitCommit) -> list[str]:
+    def problems(self, commit: CommitInfo) -> list[str]:
         """What is wrong with the commit, in words the agent can act on. Empty when it is fine."""
         found: list[str] = []
-        if not commit.title.strip():
-            found.append("the title is empty")
-        elif "\n" in commit.title.strip():
-            found.append("the title must be one line")
-        elif len(self.subject(commit)) > self.LONGEST_SUBJECT:
+        label = commit.sha[:7]
+        if not commit.subject.startswith(self.expected):
+            found.append(f"{label}: the subject must start with `{self.expected}`")
+        elif not commit.subject[len(self.expected) :].strip():
+            found.append(f"{label}: the subject has no title after `{self.expected}`")
+        if len(commit.subject) > self.LONGEST_SUBJECT:
             found.append(
-                f"the title makes the subject {len(self.subject(commit))} characters long; "
-                f"keep it to {self.LONGEST_SUBJECT} with the tag"
+                f"{label}: the subject is {len(commit.subject)} characters; "
+                f"keep it to {self.LONGEST_SUBJECT}"
             )
-        if re.match(r"^\w+\[#\d+\]", commit.title.strip()):
-            found.append("the title must not start with a tag: Fugue adds it")
         if not re.search(r"^\**Summary\**:?", commit.body, re.MULTILINE | re.IGNORECASE):
-            found.append("the body must have a Summary: why the commit exists")
-        if self.PROVIDERS.search(commit.title + "\n" + commit.body):
-            found.append("the commit must not name an AI tool, model or provider; use roles")
+            found.append(f"{label}: the body must have a Summary: why the commit exists")
+        if re.search(r"^co-authored-by:", commit.body, re.MULTILINE | re.IGNORECASE):
+            found.append(f"{label}: remove the Co-Authored-By line")
+        if self.PROVIDERS.search(f"{commit.subject}\n{commit.body}"):
+            found.append(f"{label}: it must not name an AI tool, model or provider; use roles")
         return found
