@@ -35,6 +35,15 @@ class PullRequests(Area):
             )
         return [self._to_pull_request(pull) for pull in self._each(response.parsed_data)][:limit]
 
+    async def for_branch(self, branch: str) -> PullRequest | None:
+        """The open pull request that comes from `branch`, or None when there is none."""
+        with self._github.guard(f"pull requests of {self._slug}"):
+            response = await self._client.rest.pulls.async_list(
+                self._owner, self._name, state="open", head=f"{self._owner}:{branch}", per_page=1
+            )
+        found = self._each(response.parsed_data)
+        return self._to_pull_request(found[0]) if found else None
+
     async def resolve(self, head: str | None = None, base: str | None = None) -> tuple[str, str]:
         """The branches a pull request would use: (head, base).
 
