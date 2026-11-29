@@ -5,8 +5,9 @@ from fugue.core.github import Github
 from fugue.core.reporting import Reporter
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
-from fugue.core.work.unit.agents import UnitAgents, UnsetAgents
+from fugue.core.work.unit.agents import UnitAgents
 from fugue.core.work.unit.nodes import PREFIX, ReadTicketNode
+from fugue.core.work.unit.sdk_agents import SdkUnitAgents
 from fugue.core.work.unit.state import UnitState
 
 
@@ -32,7 +33,7 @@ class UnitFlow(Flow[WorkConfig, UnitState, WorkResult]):
         agents: UnitAgents | None = None,
     ) -> None:
         super().__init__(github, config)
-        self.agents = agents or UnsetAgents()
+        self.agents = agents or SdkUnitAgents.default(self.github)
 
     def steps(self) -> list[StepOutline]:
         """The steps every unit starts with: the rest depend on its Size, which is known once it

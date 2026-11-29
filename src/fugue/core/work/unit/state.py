@@ -34,6 +34,7 @@ class UnitState(WorktreeState):
     base_head: str = ""
     feedback: str = ""
     reason: str = ""
+    plan: str = ""
 
     @property
     def read_parent(self) -> Ticket:

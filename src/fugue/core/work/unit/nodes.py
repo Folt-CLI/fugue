@@ -235,7 +235,7 @@ class PlanNode(UnitStep):
     stage = "plan"
 
     async def act(self, state: UnitState, deps: Deps) -> str:
-        return await state.agents.plan(state)
+        return await state.agents.plan(state, deps.reporter)
 
     async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
@@ -257,7 +257,7 @@ class ImplementNode(UnitStep):
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         async with self.part(deps, self.PARTS[0]):
-            await state.agents.implement(state, state.feedback)
+            await state.agents.implement(state, state.feedback, deps.reporter)
         state.feedback = ""
         return ""
 
@@ -369,7 +369,7 @@ class ReviewNode(UnitStep):
     stage = "review"
 
     async def act(self, state: UnitState, deps: Deps) -> str:
-        review = await state.agents.review(state)
+        review = await state.agents.review(state, deps.reporter)
         if not review.blocking:
             state.reason = ""
             return "no blocking findings"

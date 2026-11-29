@@ -102,7 +102,7 @@ Each tier has two parts: **the ticket**, which is the overview for the developer
 | --- | --- | --- |
 | L | the decision, the constraints with ids, consequences, the M tickets created | the conversation record (attached) |
 | M | the decision, the versions with a diagram, the pick, the units created | the logic file |
-| S, XS | what is wanted, the scenarios, `Agreed in #M: C2` | the plan, which is not published to the ticket |
+| S, XS | what is wanted, the scenarios, `Agreed in #M: C2` | the plan, saved as an artifact on the unit's ticket |
 
 Rules:
 

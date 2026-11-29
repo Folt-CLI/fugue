@@ -1,6 +1,7 @@
 """Run a job on the adapter that is set for its role, and make sure the answer is right."""
 
 import asyncio
+import re
 from collections.abc import Mapping
 
 from fugue.core.agents.adapter import AgentAdapter, AgentSession
@@ -67,7 +68,7 @@ class AgentRunner:
             try:
                 answer = await self._ask(session, job, job.input)
                 for attempt in range(self.RETRIES + 1):
-                    problems = job.template.missing(answer) if job.template else []
+                    problems = self._problems(job, answer)
                     if not problems:
                         failed = False
                         return answer
@@ -83,6 +84,12 @@ class AgentRunner:
                 await session.close()
         finally:
             await reporter.report(AgentFinished(agent=job.name, failed=failed))
+
+    @staticmethod
+    def _problems(job: Job, answer: str) -> list[str]:
+        if job.template is None or (job.also_accepts and re.match(job.also_accepts, answer)):
+            return []
+        return job.template.missing(answer)
 
     @staticmethod
     async def _ask(session: AgentSession, job: Job, message: str) -> str:

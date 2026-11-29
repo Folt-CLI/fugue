@@ -24,6 +24,8 @@ class Job(BaseModel):
     window, unique within a run (`plan`, `reviewer 2`). `template`, when there is one, is what
     the final answer is checked against. `tools` are the extra tools the agent gets, such as
     asking the person a question. `model` leaves the choice to the adapter when it is None.
+    `also_accepts` is a pattern for an answer that is allowed to skip the template, such as a
+    plan agent saying a unit must be promoted.
     """
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
@@ -39,3 +41,4 @@ class Job(BaseModel):
     model: str | None = None
     max_turns: int | None = None
     timeout: float | None = None
+    also_accepts: str | None = None
