@@ -41,3 +41,20 @@ class Check(BaseModel):
         if self.conclusion in ("skipped", "cancelled"):
             return "skipped"
         return "failed"
+
+
+class ChecksResult(BaseModel):
+    """How the checks on a commit ended. `waited` is False when none ever appeared."""
+
+    model_config = ConfigDict(frozen=True)
+
+    checks: tuple[Check, ...] = ()
+    waited: bool = True
+
+    @property
+    def failed(self) -> tuple[Check, ...]:
+        return tuple(check for check in self.checks if check.outcome == "failed")
+
+    @property
+    def passed(self) -> bool:
+        return not self.failed

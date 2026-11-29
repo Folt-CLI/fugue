@@ -7,7 +7,7 @@ from fugue.core.gitops import BranchLock
 from fugue.core.work.size import Size
 from fugue.core.work.unit.agents import UnitAgents, UnsetAgents
 from fugue.core.work.unit.commit import UnitCommit
-from fugue.models import GateResult, Ticket
+from fugue.models import ChecksResult, GateResult, PullRequest, Ticket
 
 
 @dataclass
@@ -25,6 +25,8 @@ class UnitState(WorktreeState):
     parent: Ticket | None = None
     lock: BranchLock | None = None
     gate: GateResult | None = None
+    pull: PullRequest | None = None
+    checks: ChecksResult | None = None
     size: Size | None = None
     pipeline: tuple[str, ...] = ()
     agents: UnitAgents = field(default_factory=UnsetAgents)

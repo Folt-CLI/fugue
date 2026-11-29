@@ -74,7 +74,7 @@ These rules come from the project's own process documents and still hold.
 
 **Agreed, mechanism partly open.** One pull request per M, from the M's branch to the base branch.
 
-- It opens as a draft after the first unit is pushed, because a pull request cannot exist before there is a commit. **Open.** The moment it is marked ready. The proposal is that the last unit's run marks it ready when every sibling is closed.
+- It opens ready for review (not as a draft) when the first unit is pushed, because a pull request cannot exist before there is a commit.
 - It lists the units and any follow-ups that were filed, in the pull request's description.
 - Only the developer merges. An agent may merge only when instructed for that exact head.
 - The developer said the review of the M as a whole was "unrelated right now". An S unit is reviewed on its own commits, so no review is needed on the pull request itself for the moment.

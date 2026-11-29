@@ -39,7 +39,6 @@ The organisation has nine issue types, which the tiers use in full: Task (a spec
 - Read a ticket's **parent**, its **sub-issues** and its **blocked-by** links, to enforce "a unit must have an M parent" and to order units. githubkit 0.17.1 has `get_parent`, `list_sub_issues`, `add_sub_issue` and `add_blocked_by_dependency`.
 - **Search** open tickets, to find earlier logic to build on and to dedupe backlog follow-ups.
 - **Apply an analysis** to a ticket: edit the body sections and attach the logic file, then refetch. Attachments in the old process were uploaded with the `gh-attach` extension through a signed-in browser session. How Fugue attaches a file without `gh` is not settled.
-- Open a draft pull request, and mark it ready.
 
 The `Ticket` model has no parent, children or milestone yet.
 

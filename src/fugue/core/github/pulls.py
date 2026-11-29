@@ -127,9 +127,9 @@ class PullRequests(Area):
             )
         return await self.get(number)
 
-    async def checks(self, number: int) -> Sequence[Check]:
-        """The check runs on the pull request's current head commit."""
-        sha = (await self.get(number)).sha
+    async def checks(self, number: int, *, sha: str | None = None) -> Sequence[Check]:
+        """The check runs on a commit of the pull request: `sha`, or its current head."""
+        sha = sha or (await self.get(number)).sha
         with self._github.guard(f"checks of {self._slug}#{number}"):
             response = await self._client.rest.checks.async_list_for_ref(
                 self._owner, self._name, sha, per_page=self.MAX_LIMIT

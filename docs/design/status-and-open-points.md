@@ -34,13 +34,13 @@ In the order the developer's decisions suggest building them.
 
 1. **Route by type.** Epic is refused. Question and Incident go to the L flow. Feature, Bug and Maintenance go to the M flow. Task, Test and Documentation go to the unit flow. A mismatch of type and size stops with a message.
 2. **The unit's parent check.** Read a ticket's parent, and refuse an S or XS with no M parent.
-3. **One worktree and one branch per M**, a lock per M, units as commits with the tag rules, a draft pull request after the first push.
+3. **One worktree and one branch per M**, a lock per M, units as commits with the tag rules, a ready pull request after the first push.
 4. **The agent layer.** Jobs, adapters for the Claude SDK and the Codex SDK, the hook that refuses commits, structured output, the template check with a retry.
 5. **The unit flow end to end.** Plan, implement, gate with repair, review for an S, commit and push.
 6. **Review follow-ups.** The reviewer's typed output, filing nits and gaps in the backlog, dedupe, the comment on the unit.
 7. **The M flow.** Gather constraints and earlier logic, versions, the pick, the full logic, the preview, creating units.
 8. **The L flow.** Interview, decisions, the preview, confirming and creating M tickets.
-9. **GitHub additions.** Create with a type and milestone, parent and blocked-by links, search, apply an analysis to a ticket, attach a file, draft pull requests.
+9. **GitHub additions.** Create with a type and milestone, parent and blocked-by links, search, apply an analysis to a ticket, attach a file.
 10. **Run records read back.** List runs with their state, resume from the step where a run stopped.
 
 Later, and not part of `fugue work`: a separate command that plans the unblocked units of an M in one run.

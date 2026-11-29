@@ -19,12 +19,14 @@ from fugue.core.flow import (
     LockBranch,
     MoveStatus,
     Naming,
+    OpenPullRequest,
     PrepareBranch,
     ReadDetails,
     ReadParent,
     ReadTicket,
     RunGate,
     Step,
+    WaitForChecks,
 )
 from fugue.core.gitops import Commits
 from fugue.core.reporting import Ask, OutlineChanged, PlannedStep
@@ -361,6 +363,67 @@ class GateNode(UnitStep):
 
 
 @dataclass
+class PushNode(UnitStep):
+    """Push the M's branch and open its pull request, or add this unit to the one that is open."""
+
+    name = "Push and open the pull request"
+    stage = "push"
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        worktree = state.worktree
+        if worktree is None:
+            raise FlowError("there is no worktree to push from")
+        commits = Commits(worktree.path, deps.github.config.token.get_secret_value())
+        state.pull = await OpenPullRequest(deps.github, deps.reporter).perform(
+            commits,
+            branch=worktree.branch,
+            base=worktree.base,
+            parent=state.read_parent,
+            unit=state.read_ticket,
+        )
+        return f"#{state.pull.number}"
+
+    async def run(self, ctx: Context) -> Next:
+        await self.execute(ctx)
+        return self.after(ctx.state)
+
+
+@dataclass
+class WaitForChecksNode(UnitStep):
+    """Wait for the pull request's checks on the pushed commit. A failure goes back to the
+    implementation."""
+
+    name = "Wait for the checks"
+    stage = "checks"
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        state.reason = ""
+        if state.pull is None or not state.commits:
+            raise FlowError("there is no pull request to wait for")
+        state.checks = await WaitForChecks(deps.github, deps.reporter).perform(
+            state.pull.number,
+            state.commits[-1],
+            timeout=deps.config.ci_timeout,
+            interval=deps.config.ci_interval,
+            grace=deps.config.ci_grace,
+        )
+        if not state.checks.waited:
+            return "no checks"
+        if state.checks.passed:
+            return f"{len(state.checks.checks)} checks passed"
+        failed = ", ".join(check.name for check in state.checks.failed)
+        state.reason = f"The checks failed: {failed}"
+        state.feedback = "\n".join(
+            f"- {check.name}: {check.conclusion} {check.url}" for check in state.checks.failed
+        )
+        return state.reason
+
+    async def run(self, ctx: Context) -> Next:
+        await self.execute(ctx)
+        return FixNode() if ctx.state.reason else self.after(ctx.state)
+
+
+@dataclass
 class Finish(BaseNode[UnitState, Deps, WorkResult]):
     """The end of the flow: gather what the run left behind."""
 
@@ -386,6 +449,8 @@ Next = (
     | ImplementNode
     | CommitNode
     | GateNode
+    | PushNode
+    | WaitForChecksNode
     | FixNode
     | StartReviewNode
     | ReviewNode
@@ -399,6 +464,8 @@ STAGES: dict[str, type[UnitStep]] = {
     "start_implementation": StartImplementationNode,
     "start_review": StartReviewNode,
     "commit": CommitNode,
+    "push": PushNode,
+    "checks": WaitForChecksNode,
     "implement": ImplementNode,
     "gate": GateNode,
     "review": ReviewNode,
@@ -412,11 +479,12 @@ _BUILD = (
     "implement",
     "commit",
     "gate",
+    "push",
 )
 
 PIPELINES: dict[Size, tuple[str, ...]] = {
-    Size.XS: _BUILD,
-    Size.S: (*_BUILD, "start_review", "review"),
+    Size.XS: (*_BUILD, "checks"),
+    Size.S: (*_BUILD, "start_review", "review", "checks"),
 }
 """What a unit goes through once its worktree is ready, by Size. Both are planned, because the
 plan is where the unit learns what to change and where; only S is reviewed. The status stages
@@ -451,6 +519,7 @@ __all__: list[Any] = [
     "MarkReadyNode",
     "PlanNode",
     "PrepareBranchNode",
+    "PushNode",
     "ReadParentNode",
     "ReadTicketNode",
     "ReviewNode",
@@ -459,4 +528,5 @@ __all__: list[Any] = [
     "StartReviewNode",
     "StatusStage",
     "UnitStep",
+    "WaitForChecksNode",
 ]

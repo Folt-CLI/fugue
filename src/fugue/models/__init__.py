@@ -13,7 +13,7 @@ from fugue.models.project import (
     ProjectOverview,
     ProjectTable,
 )
-from fugue.models.pull_request import Check, PullRequest
+from fugue.models.pull_request import Check, ChecksResult, PullRequest
 from fugue.models.repo_info import RepoInfo
 from fugue.models.ticket import Ticket
 
@@ -21,6 +21,7 @@ __all__ = [
     "Branch",
     "Check",
     "CheckResult",
+    "ChecksResult",
     "Comment",
     "FieldChange",
     "GateResult",

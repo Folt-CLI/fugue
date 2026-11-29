@@ -6,16 +6,19 @@ from fugue.core.flow.actions import (
     AskToFix,
     LockBranch,
     MoveStatus,
+    OpenPullRequest,
     PrepareBranch,
     ReadDetails,
     ReadParent,
     ReadTicket,
     RunGate,
+    WaitForChecks,
 )
 from fugue.core.flow.checkpoint import Checkpoint
 from fugue.core.flow.config import FlowConfig
 from fugue.core.flow.flow import Flow
 from fugue.core.flow.naming import Naming
+from fugue.core.flow.pull_body import PullBody
 from fugue.core.flow.records import RunReporter
 from fugue.core.flow.state import FlowDeps, TicketState, WorktreeState
 from fugue.core.flow.step import Step, StepOutline
@@ -30,7 +33,9 @@ __all__ = [
     "LockBranch",
     "MoveStatus",
     "Naming",
+    "OpenPullRequest",
     "PrepareBranch",
+    "PullBody",
     "ReadDetails",
     "ReadParent",
     "ReadTicket",
@@ -39,5 +44,6 @@ __all__ = [
     "Step",
     "StepOutline",
     "TicketState",
+    "WaitForChecks",
     "WorktreeState",
 ]
