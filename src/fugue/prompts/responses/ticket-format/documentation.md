@@ -1,42 +1,30 @@
-<!-- Ticket body for a Documentation, as it is created. A Documentation is a unit of work with an M ticket above it. It carries no analysis of its own: the logic is on the M ticket and the plan goes to the implementation agent. Follow this template exactly: keep every heading, in this order, and replace each <placeholder>. Keep paragraphs to three lines or fewer. Use short bullets, bold labels and tables. Use no emojis. -->
+<!-- Ticket body for a Documentation, as it is created. A Documentation is a unit of work with an M ticket above it: one cohesive objective, with the supporting changes it needs. It follows the implementation unit specification. The ticket is the readable contract: a reviewer can tell what changes, where it belongs, what it does and which rules it obeys without opening the code. The exact locations, identifiers and commands are in the plan, which is attached as `plan.md`. Follow this template and keep its headings in this order. Remove a section that does not apply and never write "Not applicable". Describe components and behaviour in the project's own words, with exact names only where they are public: a command, a configuration key, a user-visible error. Describe only what changes and what must stay. Keep paragraphs to three lines or fewer. Use short bullets, bold labels and tables. Use no emojis. -->
 
 ## Summary
 
-**The documentation.** <What is written or changed, in one or two sentences.>
+<The exact work, in one or two sentences. The change to the code, not the feature around it.>
 
-**The result.** <What a reader can do or understand afterwards.>
+**Agreed in #<M>:** C<N>, C<N>
 
-## Scope
+<!-- The constraint ids of the M ticket that this unit carries out. Cite them and never copy their text. -->
 
-**Affects:** <The area the work touches.>
+## Target
 
-**In scope**
+- **Action:** <Create, Modify, Remove, Move, Replace or Extract>
+- **Type:** <The kind of component>
+- **Component:** <A name that says its role>
+- **Location:** <The subsystem or layer, when it helps>
 
-- <Included work.>
+## Changes
 
-**Out of scope**
+<!-- For documentation, say which document changes, which statements are added, changed or removed, and who reads it. Use the sections that fit the target: for a class its responsibility, properties, behaviours and invariants; for an operation its inputs, behaviour, rules, outcome and failures; for a command its arguments, behaviour, output and exit conditions; for configuration its values, defaults and validation. For an existing component, list only what is added, changed or removed. Add a "Supporting changes" list for the other components the objective needs. -->
 
-- <Excluded work.>
+## Verification
 
-**Scenarios**
+<!-- The outcomes, the failures and the existing behaviour that must stay. Leave this section out when the changes verify themselves. -->
 
-1. <Something a person can observe when the work is done.>
-2. <Something a person can observe when the work is done.>
-
-**Agreed in #<M>**
-
-<!-- Cite the constraint ids of the M ticket that this unit carries out, and do not copy their text. -->
-
-- C<N>
-
-## Analysis
-
-_Not applicable._
-
-## Solution
-
-_Not applicable._
+- <An outcome that can be observed when the work is done.>
 
 ## Details
 
-_Not applicable._
+The plan is attached to this ticket as `plan.md`.
