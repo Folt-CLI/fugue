@@ -4,8 +4,19 @@ import asyncio
 from pathlib import Path
 
 import pygit2
+from pydantic import BaseModel, ConfigDict
 
 from fugue.errors import RepositoryError
+
+
+class CommitInfo(BaseModel):
+    """A commit as it is in the history: its id, its subject (the first line) and its body."""
+
+    model_config = ConfigDict(frozen=True)
+
+    sha: str
+    subject: str
+    body: str
 
 
 class _Rejections(pygit2.RemoteCallbacks):
@@ -51,6 +62,15 @@ class Commits:
         never forced."""
         await asyncio.to_thread(self._push, branch)
 
+    async def since(self, base: str) -> list[CommitInfo]:
+        """The commits on the worktree's branch after `base`, oldest first."""
+        return await asyncio.to_thread(self._since, base)
+
+    async def is_ancestor(self, base: str) -> bool:
+        """Whether `base` is still part of the branch: false when the history before it was
+        rewritten (a reset, a rebase)."""
+        return await asyncio.to_thread(self._is_ancestor, base)
+
     async def head(self) -> str:
         """The id of the commit the worktree is on."""
         return await asyncio.to_thread(lambda: str(self._open().head.target))
@@ -59,6 +79,21 @@ class Commits:
 
     def _open(self) -> pygit2.Repository:
         return pygit2.Repository(str(self._path))
+
+    def _since(self, base: str) -> list[CommitInfo]:
+        repo = self._open()
+        walker = repo.walk(repo.head.target, pygit2.enums.SortMode.TOPOLOGICAL)
+        walker.hide(pygit2.Oid(hex=base))
+        found = []
+        for commit in walker:
+            subject, _, body = commit.message.partition("\n")
+            found.append(CommitInfo(sha=str(commit.id), subject=subject, body=body.strip()))
+        return list(reversed(found))
+
+    def _is_ancestor(self, base: str) -> bool:
+        repo = self._open()
+        head, was = repo.head.target, pygit2.Oid(hex=base)
+        return bool(head == was or repo.descendant_of(head, was))
 
     def _changes(self) -> list[str]:
         return sorted(self._open().status())
