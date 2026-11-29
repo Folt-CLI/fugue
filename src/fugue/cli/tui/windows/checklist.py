@@ -100,8 +100,10 @@ class ChecklistWindow(Window):
         row.line = Line("running")
         self._draw()
 
-    def finish(self, step: str, detail: str = "") -> None:
-        self._row(step).line = Line("done", detail)
+    def finish(self, step: str) -> None:
+        """A step is shown by its title alone: what it found is in the other windows and in the
+        run's record, and would only crowd the list."""
+        self._row(step).line = Line("done")
         self._draw()
 
     def fail(self, step: str) -> None:

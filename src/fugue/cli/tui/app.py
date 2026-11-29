@@ -214,8 +214,8 @@ class WorkApp(App[None]):
             case StepStarted(step=step):
                 checklist.start(step)
                 status.running(step, checklist.position(step), checklist.total)
-            case StepFinished(step=step, detail=detail):
-                checklist.finish(step, detail)
+            case StepFinished(step=step):
+                checklist.finish(step)
             case StepFailed(step=step):
                 checklist.fail(step)
             case PartStarted(step=step, part=part):
