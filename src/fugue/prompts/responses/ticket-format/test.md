@@ -4,9 +4,11 @@
 
 <The exact work, in one or two sentences. The change to the code, not the feature around it.>
 
-**Agreed in #<M>:** C<N>, C<N>
+## Agreed in #<M>
 
-<!-- The constraint ids of the M ticket that this unit carries out. Cite them and never copy their text. -->
+<!-- The constraints of the M ticket that this unit carries out, by id, each with a short line saying what it means for this unit. Cite the id and do not copy the constraint's text. -->
+
+- C<N>: <What it means for this unit.>
 
 ## Target
 
