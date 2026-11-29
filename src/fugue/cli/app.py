@@ -936,6 +936,12 @@ def merge(
 
 
 @app.command()
+def version() -> None:
+    """Show the installed version of Fugue."""
+    _print(f"fugue {__version__}")
+
+
+@app.command()
 def resume(run_id: int, config: ConfigOption = None, repo_root: RepoRootOption = None) -> None:
     """Continue a run from its last unfinished stage."""
     _execute(lambda engine: asyncio.run(engine.resume(run_id)), config, repo_root)

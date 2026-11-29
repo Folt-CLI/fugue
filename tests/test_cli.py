@@ -149,6 +149,18 @@ def test_version_option() -> None:
     assert result.output == f"fugue {__version__}\n"
 
 
+def test_version_command() -> None:
+    result = runner.invoke(cli_app.app, ["version"])
+    assert result.exit_code == 0
+    assert result.output == f"fugue {__version__}\n"
+
+
+def test_version_command_help() -> None:
+    result = runner.invoke(cli_app.app, ["version", "--help"])
+    assert result.exit_code == 0
+    assert "installed version" in result.output
+
+
 def test_config_show_defaults(tmp_path: Path) -> None:
     result = runner.invoke(cli_app.app, ["setup", "config", "--repo-root", str(tmp_path)])
     assert result.exit_code == 0
@@ -727,7 +739,7 @@ def test_report_help_lists_new_names_and_hides_legacy_names() -> None:
 
 
 @pytest.mark.parametrize("width", [60, 80, 200])
-def test_top_level_help_lists_exactly_ten_commands(width: int) -> None:
+def test_top_level_help_lists_exactly_eleven_commands(width: int) -> None:
     result = runner.invoke(cli_app.app, ["--help"], env={"COLUMNS": str(width)})
     assert result.exit_code == 0
     commands = result.stdout.split("Commands", 1)[1]
@@ -744,6 +756,7 @@ def test_top_level_help_lists_exactly_ten_commands(width: int) -> None:
         "review",
         "approval",
         "setup",
+        "version",
     }
     for old in ("config", "reviewer-app", "protection"):
         assert old not in result.stdout.split()
