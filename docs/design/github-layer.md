@@ -7,6 +7,7 @@
 | Area | What it does |
 | --- | --- |
 | `github.issue` | get, list, create, edit, comment, comments, close (with not planned), reopen |
+| `github.field` | list the organisation's issue fields (Disposition, Priority, Component, Effort), set one on an issue by option name. GitHub writes them through the issue and not through the project, so `project set` routes them here |
 | `github.pr` | get, list, resolve a pull request from head and base, create (with draft), edit, close, reopen, comment, comments, merge, checks |
 | `github.label` | list, create and the other label operations |
 | `github.branch` | list, delete, default |

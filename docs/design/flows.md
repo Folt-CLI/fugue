@@ -30,6 +30,7 @@ The unit flow has these steps:
    - **Push.** The branch is pushed (never forced; a rejected push is an error). The M's pull request is opened ready for review, titled after the M, on the first push. Later units are added to its `## Units` list. A failure to update the list is a warning.
    - **Review (S).** The reviewer reads the unit's commits, from the head before the run to now. A blocking finding sends the unit back to the implementation (S3).
    - **Checks.** Fugue waits for the pull request's checks on the pushed commit (`work.ci_timeout`, `work.ci_interval`). When none appear within `work.ci_grace` seconds the repository is taken to have none, with a warning. A failed check sends the unit back to the implementation.
+   - **Done and merge.** When the checks pass the unit moves to S5 and is not closed. If it is the last open unit of its M (every other open sub-issue is S5), the run asks "Merge #N into the base?" (a permission, so `--auto` merges by itself) and merges with a merge commit. Then every open unit gets the Disposition `Delivered`, the M gets `Merged` and S5, and all are closed. Otherwise the run ends and says how many units are left. No Disposition is set before the merge.
    - **Going back.** A failed gate, a blocking review or failed checks all ask "Continue with fixing?" with Yes, No or a note for the agent. No stops the run with everything kept. There is no fixed number of rounds. The question is asked even with `--auto`, because it is a decision.
 6. Finish, and let go of the lock.
 

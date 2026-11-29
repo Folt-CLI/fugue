@@ -4,7 +4,9 @@ shapes of state, dependencies and configuration."""
 from fugue.core.flow.actions import (
     Action,
     AskToFix,
+    CloseDelivered,
     LockBranch,
+    MergePullRequest,
     MoveStatus,
     OpenPullRequest,
     PrepareBranch,
@@ -12,6 +14,7 @@ from fugue.core.flow.actions import (
     ReadParent,
     ReadTicket,
     RunGate,
+    UnitsLeft,
     WaitForChecks,
 )
 from fugue.core.flow.checkpoint import Checkpoint
@@ -27,10 +30,12 @@ __all__ = [
     "Action",
     "AskToFix",
     "Checkpoint",
+    "CloseDelivered",
     "Flow",
     "FlowConfig",
     "FlowDeps",
     "LockBranch",
+    "MergePullRequest",
     "MoveStatus",
     "Naming",
     "OpenPullRequest",
@@ -44,6 +49,7 @@ __all__ = [
     "Step",
     "StepOutline",
     "TicketState",
+    "UnitsLeft",
     "WaitForChecks",
     "WorktreeState",
 ]

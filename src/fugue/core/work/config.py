@@ -37,6 +37,10 @@ class WorkConfig(FlowConfig):
     ready_status: str = "S2: Ready for Implementation"
     started_status: str = "S3: In Implementation"
     review_status: str = "S4: In Review"
+    done_status: str = "S5: Done"
+    disposition_field: str = "Disposition"
+    unit_disposition: str = "Delivered"
+    parent_disposition: str = "Merged"
     status_field: str = "Status"
     worktree_root: Path | None = None
     base_branch: str | None = None
