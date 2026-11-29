@@ -23,8 +23,6 @@ from fugue.models import Ticket
 if TYPE_CHECKING:
     from fugue.core.work.unit.state import UnitState
 
-COMPONENT = "Component"
-"""The issue field that says which part of the project a ticket changes."""
 PLAN_NAME = "plan.md"
 """The name of a unit's plan, and of its artifact on the unit's ticket."""
 LOGIC_NAME = "logic.md"
@@ -65,14 +63,11 @@ class SdkUnitAgents(UnitAgents):
             raise FlowError("there is no worktree for the plan agent to read")
         template = self._prompts.artifact("plan")
         logic = await self._github.artifact.find(parent.number, LOGIC_NAME)
-        field = await self._github.field.find(COMPONENT)
-        components = field.options if field else ()
         job = Job(
             role=Role.PLAN,
             name="plan",
             instructions=(
                 f"{self._prompts.agent(Role.PLAN)}\n\n## The plan template\n\n{template.text}"
-                f"{self._component_list(components)}"
             ),
             input=self._plan_input(unit, parent, logic.body if logic else None),
             cwd=worktree.path,
@@ -81,43 +76,16 @@ class SdkUnitAgents(UnitAgents):
             max_turns=self.PLAN_TURNS,
             timeout=self.PLAN_SECONDS,
             also_accepts=r"\s*PROMOTE\b",
-            check=lambda text: self._component_problems(text, components),
         )
         answer = await self._runner.run(job, reporter)
         if answer.lstrip().startswith("PROMOTE"):
             raise FlowError(f"the plan agent says #{unit.number} must be promoted:\n{answer}")
         state.plan = answer
         stored = await self._github.artifact.put(unit.number, PLAN_NAME, answer, type="plan")
-        component = self._component(answer)
-        if component:
-            await self._github.field.set(unit.number, COMPONENT, component)
         body = self._with_details(unit.body, stored.url)
         if body != unit.body:
             await self._github.issue.edit(unit.number, body=body)
         return f"{PLAN_NAME} on #{unit.number} (artifact {stored.number})"
-
-    @staticmethod
-    def _component_list(components: tuple[str, ...]) -> str:
-        if not components:
-            return ""
-        names = "\n".join(f"- {name}" for name in components)
-        return (
-            f"\n\n## The components\n\nThe Component section names exactly one of these:\n\n{names}"
-        )
-
-    @staticmethod
-    def _component(plan: str) -> str:
-        """The component the plan names, or an empty text."""
-        found = re.search(r"^## Component\s*\n+(.+)$", plan, re.MULTILINE)
-        return found.group(1).strip().strip("`") if found else ""
-
-    @classmethod
-    def _component_problems(cls, plan: str, components: tuple[str, ...]) -> list[str]:
-        if plan.lstrip().startswith("PROMOTE") or not components:
-            return []
-        if cls._component(plan) in components:
-            return []
-        return [f"the Component section must be exactly one of: {', '.join(components)}"]
 
     @staticmethod
     def _with_details(body: str, link: str) -> str:

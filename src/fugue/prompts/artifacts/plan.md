@@ -2,10 +2,6 @@
 
 # Plan: <short name>
 
-## Component
-
-<The one component this unit changes, named exactly as the list in your instructions gives it. A unit has one.>
-
 ## Context
 
 <Where the change lives and how the project already does this kind of thing: the files and symbols involved and the existing code to follow, each fact with `path:line`. Add what the implementer could not find in a minute.>
