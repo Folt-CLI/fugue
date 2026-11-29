@@ -1,0 +1,99 @@
+"""Commit and push the changes in a worktree, with pygit2 and the developer's own identity."""
+
+import asyncio
+from pathlib import Path
+
+import pygit2
+
+from fugue.errors import RepositoryError
+
+
+class _Rejections(pygit2.RemoteCallbacks):
+    """Remembers why a remote refused a pushed branch: a push can fail without raising."""
+
+    def __init__(self, token: str | None) -> None:
+        credentials = pygit2.UserPass("x-access-token", token) if token else None
+        super().__init__(credentials=credentials)
+        self.refused: list[str] = []
+
+    def push_update_reference(self, refname: str, message: str | None) -> None:
+        if message:
+            self.refused.append(f"{refname}: {message}")
+
+
+class Commits:
+    """Commits and pushes in one worktree.
+
+        commits = Commits(path, token)
+        changed = await commits.changes()        # the files with changes
+        sha = await commits.commit("Feature[#12]: Add the table\\n\\nSummary: ...")
+        await commits.push("feature/5-friends")
+
+    The author is the identity in the repository's Git configuration. `token` is used only to push
+    over https.
+    """
+
+    def __init__(self, path: Path, token: str | None = None) -> None:
+        self._path = path
+        self._token = token
+
+    async def changes(self) -> list[str]:
+        """The files that have changes: new, changed or deleted."""
+        return await asyncio.to_thread(self._changes)
+
+    async def commit(self, message: str) -> str:
+        """Commit every change and return the new commit's id. A worktree with no change is
+        refused, because a unit that changes nothing has failed."""
+        return await asyncio.to_thread(self._commit, message)
+
+    async def push(self, branch: str) -> None:
+        """Push `branch` to origin. A push origin refuses (it has moved ahead) is an error; it is
+        never forced."""
+        await asyncio.to_thread(self._push, branch)
+
+    async def head(self) -> str:
+        """The id of the commit the worktree is on."""
+        return await asyncio.to_thread(lambda: str(self._open().head.target))
+
+    # ----- blocking work, run off the event loop -----
+
+    def _open(self) -> pygit2.Repository:
+        return pygit2.Repository(str(self._path))
+
+    def _changes(self) -> list[str]:
+        return sorted(self._open().status())
+
+    def _commit(self, message: str) -> str:
+        repo = self._open()
+        status = repo.status()
+        if not status:
+            raise RepositoryError(f"there is nothing to commit in {self._path}")
+        try:
+            author = repo.default_signature
+        except KeyError:
+            raise RepositoryError(
+                "Git has no identity to commit with: set user.name and user.email"
+            ) from None
+        for path, flags in status.items():
+            if flags & (pygit2.enums.FileStatus.WT_DELETED | pygit2.enums.FileStatus.INDEX_DELETED):
+                repo.index.remove(path)
+        repo.index.add_all()
+        repo.index.write()
+        tree = repo.index.write_tree()
+        parent = [] if repo.head_is_unborn else [repo.head.target]
+        commit = repo.create_commit("HEAD", author, author, message, tree, parent)
+        return str(commit)
+
+    def _push(self, branch: str) -> None:
+        repo = self._open()
+        callbacks = _Rejections(self._token)
+        refspec = f"refs/heads/{branch}:refs/heads/{branch}"
+        try:
+            repo.remotes["origin"].push([refspec], callbacks=callbacks)
+        except (pygit2.GitError, KeyError) as error:
+            raise RepositoryError(f"could not push {branch}: {error}") from error
+        if callbacks.refused:
+            raise RepositoryError(
+                f"origin refused {branch}: {'; '.join(callbacks.refused)}. "
+                f"Bring the branch up to date with origin, then run again"
+            )
