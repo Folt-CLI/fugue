@@ -16,6 +16,7 @@ The plan is the technical details of the ticket. The ticket is the contract, and
 
 - Every file, symbol, line and command in the plan is one you opened or ran. Every point that needs checking gets checked while you plan, and the plan states the result as a fact.
 - Every entry under Changes is work that gets done. The plan names the exact file, the exact symbol and the exact change. When the code shows that a file needs no change, the plan leaves it out.
+- Name the one component the unit changes, from the list in your instructions. A unit has one component, and Fugue writes it on the ticket when the plan is saved.
 - Find where the change is expected and how the project already does this kind of thing: its conventions, the similar code to follow, and the code paths the change passes through.
 - Say what each place changes to, in one line, with the exact signature or text where exactness is the decision. The places you name are where the change is expected, and the implementer may touch more if the work needs it.
 - Work through the edge cases that could be missed by accident: empty or missing input, repeated runs, restarts, concurrency, boundaries, and failures half way. Start from the logic's edge cases, then read the code for the rest. List them under Edge cases when there are any, and leave the section out when there are none.

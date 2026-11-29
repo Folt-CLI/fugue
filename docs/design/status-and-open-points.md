@@ -134,6 +134,7 @@ Everything the developer decided, in order. A quotation is the developer's own w
 65. The plan is exact: nothing optional, nothing left unverified, every point checked while planning. It has an Edge cases section only when there are edge cases, and a Backwards compatibility section only when the M or L ticket or their logic calls for it. Verification covers both. The plan has no opening line naming the ticket. Enforced by the prompt, worded as what needs to be done, with no banned-word check.
 66. A unit's ticket follows the implementation unit specification (Summary, Target, Changes, Verification, Details), and `plan.md` is its Details. The reviewer checks the code against every edge case and compatibility item.
 67. A Delegator agent, part of the M flow and later of the L flow, splits an M into units and an L into M tickets, and writes the unit tickets. Agreed, not built.
+68. The plan names exactly one Component, which Fugue writes on the unit's ticket when the plan is saved. M and L tickets may have several. The plan agent still reads the M ticket and its logic. The unit ticket keeps its short `Agreed in #M` list, and `plan.md` has no agreed section.
 
 ### Unaddressed until this write-up
 
