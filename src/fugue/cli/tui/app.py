@@ -71,6 +71,7 @@ class WorkApp(App[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding(ChecklistWindow.key, "toggle_checklist", ChecklistWindow.title),
         *(Binding(page.key, f"show_page('{page.key}')", page.title) for page in PAGES),
+        Binding("s", "toggle_parts", "Sub-steps"),
         Binding("H", "move('left')", "Move", key_display="HJKL"),
         Binding("J", "move('down')", "Next page", show=False),
         Binding("K", "move('up')", "Previous page", show=False),
@@ -131,6 +132,10 @@ class WorkApp(App[None]):
 
     async def action_toggle_checklist(self) -> None:
         self.query_one(ChecklistWindow).toggle()
+
+    async def action_toggle_parts(self) -> None:
+        """Show or hide the sub-steps of every step in the checklist."""
+        self.query_one(ChecklistWindow).toggle_parts()
 
     async def action_show_page(self, key: str) -> None:
         """Bring the page with this key to the front and focus it, so the arrow keys scroll it."""

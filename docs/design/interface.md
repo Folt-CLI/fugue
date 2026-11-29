@@ -47,6 +47,7 @@ Shows every step of the flow from the start: pending, running with a spinner, do
 
 - **Built.** The checklist starts with the steps every ticket has, and takes the steps of the ticket's pipeline when its Size is known (the `OutlineChanged` event), keeping the state of steps that already ran. A promotion sends the event again.
 - The position in the status bar ("step 3 of 5") follows the checklist.
+- **Built.** Sub-steps. A step lists the real operations it is made of (an API call, a git command, a gate check, an agent job) as parts, before it runs. A step with one operation has none, so nothing is listed only to look busy. Collapsed, the checklist shows the parts of the step that is running and of a step that failed; `s` expands it to show the parts of every step. A step that runs again, because a fix goes back to the implementation, says which round it is in and starts its parts over. The parts are events (`PartStarted`, `PartFinished`) so the run record has them too.
 
 ### Ticket window
 
@@ -65,6 +66,7 @@ Shows every step of the flow from the start: pending, running with a spinner, do
 | Key | Does |
 | --- | --- |
 | `c` | show or hide the checklist |
+| `s` | show or hide the sub-steps of every step in the checklist |
 | `t`, `o`, `e`, `a` | bring a page to the front and focus it |
 | Shift+H, Shift+L | focus the checklist, focus the page in front |
 | Shift+J, Shift+K | next page, previous page |

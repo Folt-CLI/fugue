@@ -27,11 +27,15 @@ class Row:
 
     line: Line = field(default_factory=Line)
     parts: dict[str, Line] = field(default_factory=dict)
+    round: int = 1
 
 
 class ChecklistWindow(Window):
     """Every step of the flow, from the start: waiting, running with a spinner, done or failed.
-    A step that is made of parts, such as a gate and its checks, lists them under it.
+    A step that is made of parts, such as a gate and its checks, lists them under it. Collapsed,
+    only the step that is running and a step that failed show their parts; expanded, every step
+    does. A step that runs again (a fix goes back to the implementation) says which round it is
+    in and starts its parts over.
 
     It is given the steps up front, so it shows the whole workflow before anything has run.
     """
@@ -47,6 +51,7 @@ class ChecklistWindow(Window):
             step.name: Row(parts={part: Line() for part in step.parts}) for step in steps
         }
         self._frame = 0
+        self.expanded = False
         self._list = Static()
 
     def compose(self) -> ComposeResult:
@@ -82,8 +87,17 @@ class ChecklistWindow(Window):
         self._rows = {**done, **rows}
         self._draw()
 
+    def toggle_parts(self) -> None:
+        """Show the parts of every step, or only of the one that is running."""
+        self.expanded = not self.expanded
+        self._draw()
+
     def start(self, step: str) -> None:
-        self._row(step).line = Line("running")
+        row = self._row(step)
+        if row.line.state in ("done", "failed"):
+            row.round += 1
+            row.parts = {part: Line() for part in row.parts}
+        row.line = Line("running")
         self._draw()
 
     def finish(self, step: str, detail: str = "") -> None:
@@ -117,9 +131,11 @@ class ChecklistWindow(Window):
     def _draw(self) -> None:
         text = Text()
         for name, row in self._rows.items():
-            self._line(text, name, row.line, indent=0, inline=bool(row.parts))
-            for part, line in row.parts.items():
-                self._line(text, part, line, indent=2)
+            label = f"{name} (round {row.round})" if row.round > 1 else name
+            self._line(text, label, row.line, indent=0, inline=bool(row.parts))
+            if self.expanded or row.line.state in ("running", "failed"):
+                for part, line in row.parts.items():
+                    self._line(text, part, line, indent=2, inline=True)
         self._list.update(text)
 
     def _line(
