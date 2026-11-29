@@ -131,6 +131,9 @@ Everything the developer decided, in order. A quotation is the developer's own w
 62. Non-blocking findings are not handled in the M. They are filed in the backlog and moved under a relevant M when one is created. Logic gaps get their own M-sized Bug ticket.
 63. Unblocked XS and S tickets run through the same analysis agent, because it relies on the M ticket. **Superseded.** The developer decided grouping is not for now: it will be a different command, and `work` only targets one ticket.
 64. Flows and diagrams are Mermaid, one source for GitHub and the terminal. GitHub draws it, `termaid` draws it in the terminal, and a diagram that does not fit the window is shown as its source.
+65. The plan is exact: nothing optional, nothing left unverified, every point checked while planning. It has an Edge cases section only when there are edge cases, and a Backwards compatibility section only when the M or L ticket or their logic calls for it. Verification covers both. The plan has no opening line naming the ticket. Enforced by the prompt, worded as what needs to be done, with no banned-word check.
+66. A unit's ticket follows the implementation unit specification (Summary, Target, Changes, Verification, Details), and `plan.md` is its Details. The reviewer checks the code against every edge case and compatibility item.
+67. A Delegator agent, part of the M flow and later of the L flow, splits an M into units and an L into M tickets, and writes the unit tickets. Agreed, not built.
 
 ### Unaddressed until this write-up
 

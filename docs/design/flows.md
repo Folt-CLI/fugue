@@ -69,7 +69,7 @@ flowchart TD
 2. Interview. The agent uses the question tools. It offers three to five directions and signals readiness. The developer confirms with "Start the analysis?" (default no), or keeps talking. Respect a turn limit if one is set (the old Fugue used 10).
 3. Write the decisions as constraints with ids.
 4. **Preview.** A floating window shows the Question response. On yes it is applied to the ticket, the conversation record is attached, and the ticket is refetched into the Ticket window.
-5. Propose the M tickets as a table: title, type (Feature, Bug or Maintenance), one line of outcome, the logic it builds on, the constraints it carries, order. This table is not uploaded to the ticket.
+5. The Delegator (agreed, not built) proposes the M tickets as a table: title, type (Feature, Bug or Maintenance), one line of outcome, the logic it builds on, the constraints it carries, order. This table is not uploaded to the ticket.
 6. The developer confirms the list. Creating tickets is an outward action.
 7. Create the M tickets, each citing `Agreed in #<L>: C..`.
 
@@ -98,7 +98,7 @@ flowchart TD
 3. The developer picks. The recommended version is preselected. The developer: "mainly just picks".
 4. Logic agent, second job: the full logic for the picked version, in the logic file.
 5. **Preview.** The ticket's Analysis, Solution and Details are shown. On yes they are applied to the ticket, the logic file is attached, and the ticket is refetched. The developer's words: "a Preview floating window that asks do we approve of this analysis, if yes, its applied to the Ticket on github and its refetched to load it onto our Ticket window".
-6. Propose the S and XS units: title, Task, Test or Documentation, size, the constraints each carries, what it depends on. XS is for work that needs no thought and S for work that needs a plan.
+6. The Delegator (agreed, not built, see [Agents](agents.md#the-roles)) splits the M into units: title, Task, Test or Documentation, size, the constraints each carries, what it depends on, and each unit's ticket body in the implementation unit specification's format. XS is for work that needs no thought and S for work that needs a plan.
 7. The developer confirms. Create the units with the M as native parent, blocked-by links, and `Agreed in #<M>: C..`.
 8. Create the M's branch. See [Branches, commits and pull requests](branches-and-commits.md).
 
