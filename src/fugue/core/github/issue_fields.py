@@ -53,11 +53,13 @@ class IssueFields(Area):
         return next((f for f in await self.list() if f.name.casefold() == name.casefold()), None)
 
     async def set(self, number: int, name: str, value: str) -> None:
-        """Set an issue field of an issue. A select field takes the name of one of its options."""
+        """Set an issue field of an issue. A select field takes the name of one of its options,
+        and a multi-select field is set to that one option, replacing what it held."""
         field = await self.find(name)
         if field is None:
             raise GitHubError(f"{self._owner} has no issue field {name!r}")
-        if field.data_type == "single_select" and value not in field.options:
+        selects = field.data_type in ("single_select", "multi_select")
+        if selects and value not in field.options:
             raise GitHubError(
                 f"{field.name} has no option {value!r}. Options: {', '.join(field.options)}"
             )
@@ -65,5 +67,12 @@ class IssueFields(Area):
             await self._client.arequest(
                 "POST",
                 f"/repos/{self._owner}/{self._name}/issues/{number}/issue-field-values",
-                json={"issue_field_values": [{"field_id": field.id, "value": value}]},
+                json={
+                    "issue_field_values": [
+                        {
+                            "field_id": field.id,
+                            "value": [value] if field.data_type == "multi_select" else value,
+                        }
+                    ]
+                },
             )
