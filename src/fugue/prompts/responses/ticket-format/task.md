@@ -16,11 +16,11 @@
 - **Type:** <The kind of component>
 - **Location:** <The subsystem or layer, when it helps>
 
-## Changes
+## Work To Be Done
 
 <!-- Use the sections that fit the target: for a class its responsibility, properties, behaviours and invariants; for an operation its inputs, behaviour, rules, outcome and failures; for a command its arguments, behaviour, output and exit conditions; for configuration its values, defaults and validation. For an existing component, list only what is added, changed or removed. Add a "Supporting changes" list for the other components the objective needs. -->
 
-## Verification
+## Expected Behavior Example
 
 <!-- The outcomes, the failures and the existing behaviour that must stay. Leave this section out when the changes verify themselves. -->
 

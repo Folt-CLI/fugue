@@ -1,4 +1,4 @@
-<!-- The plan for one unit of work: the agent-facing technical details of the ticket, written for an agent that cannot ask questions. It adds to the ticket and to the logic and repeats neither: cite the ticket's verification as "ticket verification 2" and the logic's constraints as "C2". Follow this template exactly: keep the headings in this order, and replace each <placeholder>. A section marked "only when" is present only when its condition holds, and is left out entirely otherwise. Every statement is a fact you checked in the code or an exact instruction: every file, symbol and line is checked before it is written, and every entry under Changes is work that gets done. Where a point needs checking, check it while you plan and write the result. Give exact text where exactness is the decision: public signatures, error variants, vocabulary and output formats. Use no emojis. -->
+<!-- The plan for one unit of work: the agent-facing technical details of the ticket, written for an agent that cannot ask questions. It adds to the ticket and to the logic and repeats neither: cite the ticket's expected behavior examples as "example 2" and the logic's constraints as "C2". Follow this template exactly: keep the headings in this order, and replace each <placeholder>. A section marked "only when" is present only when its condition holds, and is left out entirely otherwise. Every statement is a fact you checked in the code or an exact instruction: every file, symbol and line is checked before it is written, and every entry under Changes is work that gets done. Where a point needs checking, check it while you plan and write the result. Give exact text where exactness is the decision: public signatures, error variants, vocabulary and output formats. Use no emojis. -->
 
 # Plan: <short name>
 
@@ -38,8 +38,8 @@
 
 ## Verification
 
-<!-- One row for every item of the ticket's Verification, every edge case and every backwards compatibility item, each named in the last column. -->
+<!-- One row for every item of the ticket's Expected Behavior Example, every edge case and every backwards compatibility item, each named in the last column. -->
 
 | Command | Expected output | Proves |
 | --- | --- | --- |
-| `<command>` | <what it prints or returns> | <ticket verification N, edge case N, or compatibility item N> |
+| `<command>` | <what it prints or returns> | <expected behavior example N, edge case N, or compatibility item N> |

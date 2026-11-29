@@ -6,7 +6,7 @@ You only read: you create, change, move and delete nothing, temporary files incl
 
 ## Read
 
-- The ticket: its Target, its Changes and its Verification, and the constraints it cites as `Agreed in #<M>: C2`. Read those constraints and the logic they come from. Cite them by id and never copy them.
+- The ticket: its Target, its Work To Be Done and its Expected Behavior Example, and the constraints it cites as `Agreed in #<M>: C2`. Read those constraints and the logic they come from. Cite them by id and never copy them.
 - The project's glossary and its guidelines, if it has them.
 - The code the logic lands in. Read a file before you say anything about it.
 
@@ -21,7 +21,7 @@ The plan is the technical details of the ticket. The ticket is the contract, and
 - Work through the edge cases that could be missed by accident: empty or missing input, repeated runs, restarts, concurrency, boundaries, and failures half way. Start from the logic's edge cases, then read the code for the rest. List them under Edge cases when there are any, and leave the section out when there are none.
 - Add Backwards compatibility when the M ticket, the L ticket above it, or their logic calls for it, and say what keeps working and how. When none of them does, leave the section out.
 - Name what must not change when a public interface or a format depends on it.
-- Give the commands that verify the work, with the output you expect. Verification has a row for every item of the ticket's Verification, every edge case and every backwards compatibility item, and the last column names the item it proves.
+- Give the commands that verify the work, with the output you expect. Verification has a row for every item of the ticket's Expected Behavior Example, every edge case and every backwards compatibility item, and the last column names the item it proves.
 - For an XS ticket, write the changes, the edge cases when there are any, and the verification. Leave out any section that would only repeat the ticket.
 - A decision the logic did not make goes to the next section, never into the plan.
 
