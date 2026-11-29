@@ -15,9 +15,17 @@ from fugue.models.project import (
 )
 from fugue.models.pull_request import Check, ChecksResult, PullRequest
 from fugue.models.repo_info import RepoInfo
+from fugue.models.review import (
+    Artifact,
+    Review,
+    ReviewComment,
+    ReviewThread,
+    ThreadComment,
+)
 from fugue.models.ticket import Ticket
 
 __all__ = [
+    "Artifact",
     "Branch",
     "Check",
     "CheckResult",
@@ -34,5 +42,9 @@ __all__ = [
     "ProjectTable",
     "PullRequest",
     "RepoInfo",
+    "Review",
+    "ReviewComment",
+    "ReviewThread",
+    "ThreadComment",
     "Ticket",
 ]

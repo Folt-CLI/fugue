@@ -4,7 +4,7 @@ version = "0.4.0"
 requires-python = ">=3.12"
 dependencies = [
     "claude-agent-sdk>=0.2.189,<0.3",
-    "githubkit>=0.17.1,<0.18",
+    "githubkit[auth-app]>=0.17.1,<0.18",
     "openai-codex>=0.172.0,<0.173",
     "pydantic>=2.14.4,<3",
     "pydantic-ai-slim[claude-agent,openai]",

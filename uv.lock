@@ -482,7 +482,7 @@ version = "0.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "claude-agent-sdk" },
-    { name = "githubkit" },
+    { name = "githubkit", extra = ["auth-app"] },
     { name = "openai-codex" },
     { name = "pydantic" },
     { name = "pydantic-ai-slim", extra = ["claude-agent", "openai"] },
@@ -506,7 +506,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "claude-agent-sdk", specifier = ">=0.2.189,<0.3" },
-    { name = "githubkit", specifier = ">=0.17.1,<0.18" },
+    { name = "githubkit", extras = ["auth-app"], specifier = ">=0.17.1,<0.18" },
     { name = "openai-codex", specifier = ">=0.172.0,<0.173" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
     { name = "pydantic-ai-slim", extras = ["claude-agent", "openai"], git = "https://github.com/pydantic/pydantic-ai?subdirectory=pydantic_ai_slim&rev=1cbd8fa8b18c835a06b2007e463e8c210d553a8e" },
@@ -555,6 +555,11 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/52/00/c6bdf4f48a71255232a742a1b473cba9c129a5a21b0ad3e88621aa15edbd/githubkit-0.17.1.tar.gz", hash = "sha256:ea15afe3992d54478dca2906701d34a5f5caa4e5b0d5aebb8224da609ee75a9e", size = 40501, upload-time = "2026-11-06T06:09:16.972Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/dc/ef/29208aa0a927eb5c6918ac46f2b364e40cbd3559abe12446d8744f286817/githubkit-0.17.1-py3-none-any.whl", hash = "sha256:d341a048e8c15cd594cbedc9f8e9a62e14bd2c33c248006de2a911ce47009bf9", size = 43922, upload-time = "2026-11-06T06:09:15.86Z" },
+]
+
+[package.optional-dependencies]
+auth-app = [
+    { name = "pyjwt", extra = ["crypto"] },
 ]
 
 [[package]]
