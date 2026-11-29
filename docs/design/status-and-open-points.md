@@ -26,6 +26,7 @@
 | Question tools for agents | Built in core, no adapter | `core/agents/tools.py` |
 | Agent jobs, the adapter interface, the runner with the template retry, a fake adapter | Built | `core/agents/` |
 | The Claude adapter and the plan job, which saves `plan.md` on the unit's ticket | Built, tried for real | `core/agents/claude.py`, `core/work/unit/sdk_agents.py` |
+| The Codex adapter and the implementation job, which commits in the worktree | Built, tried for real; the reviewer is not built | `core/agents/codex.py`, `core/work/unit/sdk_agents.py` |
 | `fugue work` routes by type; the unit flow reads, checks the parent, locks, prepares the branch and moves the status; L and M say not built | Built, agent stages are empty | `core/work/` |
 
 The work flow runs: read the ticket, read its project fields, move the status, prepare the branch, then the stages for the Size, with the gate running and the agent stages saying "no agent set".

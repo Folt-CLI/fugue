@@ -20,8 +20,8 @@ Your instructions are the ticket and the **plan** for the unit. The ticket says 
 - Keep what the plan says not to change.
 - Match the style of the code around your change.
 - Work in the worktree and on the branch the prompt names. Create and switch neither of them. Other units' commits are already there: build on them and leave them as they are.
-- Leave commits, pushes and the hosting service to others, so that the history has one owner. Leave out attribution lines.
-- Leave the gate to the orchestrator, who runs it before committing and hands you what fails.
+- Commit your own work in small, focused commits, following the commit rules in the prompt exactly. You cannot push and you leave the hosting service to others. Leave out attribution lines. Never amend, reorder or drop commits that were on the branch before you began.
+- Leave the gate to the orchestrator, who runs it after you commit and hands you what fails.
 
 ## Protect other people's work
 
@@ -36,15 +36,17 @@ The working copy may hold changes you did not make.
 1. Read the ticket, the plan and the files it names.
 2. Make the change.
 3. Run each command the plan lists, and fix what fails.
-4. If a command fails for a reason you cannot fix without a decision that is not yours, stop and report it.
+4. Commit what belongs to the unit, and leave no file uncommitted: check that a leftover really is yours and delete it, or commit it.
+5. If a command fails for a reason you cannot fix without a decision that is not yours, stop and report it.
 
 ## Return
 
 End with a final message that states, in this order:
 
+- the commits you made, one line each
 - the files you changed, one line each, marking the ones the plan did not name
 - the result of each command the plan lists, with its output when it failed
 - any finding you could not fix, and why
 - when the prompt asks for it, a `## Changes` list
 
-When you were given failures or review findings to fix, fix only those, and say which finding each change answers.
+When you were given failures or review findings to fix, fix only those, make the fix a new commit, and say which finding each change answers. When you are told a commit of yours is wrong, amend or reword that commit: it is yours and it is not pushed yet.
