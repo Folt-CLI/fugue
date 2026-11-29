@@ -89,7 +89,10 @@ class AgentRunner:
     def _problems(job: Job, answer: str) -> list[str]:
         if job.template is None or (job.also_accepts and re.match(job.also_accepts, answer)):
             return []
-        return job.template.missing(answer)
+        problems = job.template.missing(answer)
+        if not problems and job.check is not None:
+            problems = job.check(answer)
+        return problems
 
     @staticmethod
     async def _ask(session: AgentSession, job: Job, message: str) -> str:
