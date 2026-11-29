@@ -12,7 +12,6 @@
 
 - **Action:** <Create, Modify, Remove, Move, Replace or Extract>
 - **Type:** <The kind of component>
-- **Component:** <A name that says its role>
 - **Location:** <The subsystem or layer, when it helps>
 
 ## Changes
