@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from functools import wraps
+from importlib import metadata
 from pathlib import Path
 from typing import Annotated, Literal, ParamSpec, Protocol
 
@@ -383,6 +384,16 @@ def root(
     ] = False,
 ) -> None:
     """Drive a ticket to a pull request."""
+
+
+@app.command()
+def version() -> None:
+    """Print the installed version."""
+    try:
+        installed_version = metadata.version("fugue")
+    except metadata.PackageNotFoundError as error:
+        raise _fail("Fugue is not installed, so its version is unknown.") from error
+    _print(installed_version)
 
 
 def _load(config_path: Path | None, repo_root: Path) -> FugueConfig:

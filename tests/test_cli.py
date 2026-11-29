@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime, timedelta
+from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -147,6 +148,29 @@ def test_version_option() -> None:
     result = runner.invoke(cli_app.app, ["--version"])
     assert result.exit_code == 0
     assert result.output == f"fugue {__version__}\n"
+
+
+def test_version_command() -> None:
+    result = runner.invoke(cli_app.app, ["version"])
+    assert result.exit_code == 0
+    assert result.stdout == metadata.version("fugue") + "\n"
+
+
+def test_version_command_help() -> None:
+    result = runner.invoke(cli_app.app, ["version", "--help"])
+    assert result.exit_code == 0
+    assert "Print the installed version." in result.output
+
+
+def test_version_command_missing_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing_version(name: str) -> str:
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", missing_version)
+    result = runner.invoke(cli_app.app, ["version"])
+    assert result.exit_code == cli_app.EXIT_USAGE
+    assert result.stdout == ""
+    assert result.stderr == "error: Fugue is not installed, so its version is unknown.\n"
 
 
 def test_config_show_defaults(tmp_path: Path) -> None:
@@ -727,7 +751,7 @@ def test_report_help_lists_new_names_and_hides_legacy_names() -> None:
 
 
 @pytest.mark.parametrize("width", [60, 80, 200])
-def test_top_level_help_lists_exactly_ten_commands(width: int) -> None:
+def test_top_level_help_lists_exactly_eleven_commands(width: int) -> None:
     result = runner.invoke(cli_app.app, ["--help"], env={"COLUMNS": str(width)})
     assert result.exit_code == 0
     commands = result.stdout.split("Commands", 1)[1]
@@ -744,6 +768,7 @@ def test_top_level_help_lists_exactly_ten_commands(width: int) -> None:
         "review",
         "approval",
         "setup",
+        "version",
     }
     for old in ("config", "reviewer-app", "protection"):
         assert old not in result.stdout.split()
