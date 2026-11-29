@@ -12,7 +12,7 @@ There are five agent roles. Three analyse, one implements, one reviews. The deve
 | Implementation | `implementation` | S, XS | the ticket and the plan | code, uncommitted | never |
 | Reviewer | `reviewer` | S | the unit's diff, the ticket, the plan, the CI result | findings | never |
 
-**Built.** The prompts, the templates and the roles exist. **Open.** Nothing sends a prompt to a model yet. The agent layer, which runs a job on an SDK, is not built.
+**Built.** The prompts, the templates and the roles exist, and so do the job and the runner. **Open.** Nothing sends a prompt to a model yet: the adapters for the Claude and Codex SDKs are not built.
 
 ## What an agent is told
 
@@ -86,11 +86,13 @@ What each role would get:
 
 ## The agent interface
 
-**Agreed, not built.** The developer: "make the code such that all of the logic is separate from which agent uses it ... something easy like claude.run(Logic) (Very VERY rough example do not use)". The shape:
+**Built (the interface and the runner), not built (the SDK adapters).** The developer: "make the code such that all of the logic is separate from which agent uses it ... something easy like claude.run(Logic) (Very VERY rough example do not use)". The shape:
 
 - A **job** names its role, its input, the template its output must follow and whether it may write.
 - An **agent adapter** runs a job on one SDK and returns the typed result.
-- **Configuration** picks the adapter per role, so Claude or Codex can take any role.
+- **Configuration** picks the adapter per role, so Claude or Codex can take any role. **Agreed.** By default Claude takes the analysis roles (interview, logic, plan) and Codex takes the implementation and the reviewer. The setting that overrides it is not built.
+- **Built.** `Job` (role, name, instructions, input, folder, access, template, tools, model, limits), `AgentAdapter` and `AgentSession` (a session keeps the conversation, so a wrong answer is corrected in the same session), `AgentRunner` and `FakeAdapter` (a script for tests, never chosen by a setting) are in `core/agents/`.
+- **Built.** The runner checks an answer against the job's template. A wrong answer is sent back with what is missing, up to three times, and then the job fails with an `AgentError`. A job that does not answer within its timeout fails too.
 - The result is checked against the template with `Template.missing`, and an answer that fails can be sent back to be fixed.
 - Started and finished agents and their output go to the reporter as `AgentStarted`, `AgentFinished` and `Output(stream="ai", agent=...)`, which the AI window shows.
 

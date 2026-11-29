@@ -1,0 +1,41 @@
+"""A job: one piece of work for an agent, described without saying which SDK does it."""
+
+from enum import StrEnum
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+from fugue.core.agents.prompts import Role, Template
+from fugue.core.agents.tools import Tool
+
+
+class Access(StrEnum):
+    """What an agent may do to the repository."""
+
+    READ_ONLY = "read_only"  # read the code and run read-only commands; change nothing
+    WORKTREE = "worktree"  # change files and run commands inside the worktree
+
+
+class Job(BaseModel):
+    """What an agent is asked to do.
+
+    `instructions` are the agent's standing instructions (its role's prompt and the template its
+    answer must follow); `input` is the work itself. `name` says which agent it is in the AI
+    window, unique within a run (`plan`, `reviewer 2`). `template`, when there is one, is what
+    the final answer is checked against. `tools` are the extra tools the agent gets, such as
+    asking the person a question. `model` leaves the choice to the adapter when it is None.
+    """
+
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    role: Role
+    name: str
+    instructions: str
+    input: str
+    cwd: Path
+    access: Access = Access.READ_ONLY
+    template: Template | None = None
+    tools: tuple[Tool, ...] = ()
+    model: str | None = None
+    max_turns: int | None = None
+    timeout: float | None = None
