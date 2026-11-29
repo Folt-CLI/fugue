@@ -37,6 +37,9 @@ class Step[StateT, DepsT: FlowDeps[Any], ResultT](BaseNode[StateT, DepsT, Result
     """
 
     name: ClassVar[str]
+    checkpoint: ClassVar[bool] = True
+    """Whether the run asks to go on before this step. A step that asks something of its own
+    turns it off, so the person is not asked twice."""
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
@@ -52,7 +55,8 @@ class Step[StateT, DepsT: FlowDeps[Any], ResultT](BaseNode[StateT, DepsT, Result
     async def execute(self, ctx: GraphRunContext[StateT, DepsT]) -> None:
         """Run `act` between the started and finished events; a failure is reported and raised."""
         reporter = ctx.deps.reporter
-        await ctx.deps.checkpoint.pass_(self.name)
+        if self.checkpoint:
+            await ctx.deps.checkpoint.pass_(self.name)
         await reporter.report(StepStarted(step=self.name))
         try:
             detail = await self.act(ctx.state, ctx.deps)

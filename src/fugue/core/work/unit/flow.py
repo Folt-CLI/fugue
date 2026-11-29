@@ -1,9 +1,11 @@
 """The flow of a unit: a Task, a Test or a Documentation ticket under an M."""
 
 from fugue.core.flow import Flow, StepOutline
+from fugue.core.github import Github
 from fugue.core.reporting import Reporter
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
+from fugue.core.work.unit.agents import UnitAgents, UnsetAgents
 from fugue.core.work.unit.nodes import PREFIX, ReadTicketNode
 from fugue.core.work.unit.state import UnitState
 
@@ -23,13 +25,22 @@ class UnitFlow(Flow[WorkConfig, UnitState, WorkResult]):
     result_type = WorkResult
     start = ReadTicketNode
 
+    def __init__(
+        self,
+        github: Github | None = None,
+        config: WorkConfig | None = None,
+        agents: UnitAgents | None = None,
+    ) -> None:
+        super().__init__(github, config)
+        self.agents = agents or UnsetAgents()
+
     def steps(self) -> list[StepOutline]:
         """The steps every unit starts with: the rest depend on its Size, which is known once it
         is read, and arrive as an `OutlineChanged` event."""
         return [StepOutline(node.name) for node in PREFIX]
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
-        state = UnitState(number=number)
+        state = UnitState(number=number, agents=self.agents)
         try:
             return await self.execute(state, reporter, f"#{number}")
         finally:

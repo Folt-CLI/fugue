@@ -1,0 +1,53 @@
+"""What the unit flow asks of its agents. The flow knows only these three jobs; how they are done
+(which model, which SDK) is the agent layer's business."""
+
+from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel, ConfigDict
+
+from fugue.core.work.unit.commit import UnitCommit
+from fugue.errors import FlowError
+
+if TYPE_CHECKING:
+    from fugue.core.work.unit.state import UnitState
+
+
+class Review(BaseModel):
+    """What the reviewer found. Only a blocking finding sends the unit back."""
+
+    model_config = ConfigDict(frozen=True)
+
+    blocking: tuple[str, ...] = ()
+
+
+class UnitAgents(ABC):
+    """The agents of a unit: the plan agent, the implementation agent and the reviewer."""
+
+    @abstractmethod
+    async def plan(self, state: "UnitState") -> str:
+        """Read the M's logic and write the unit's plan. Returns a short note."""
+
+    @abstractmethod
+    async def implement(self, state: "UnitState", feedback: str) -> UnitCommit:
+        """Change the code in the worktree, and return the commit's title and body. `feedback` is
+        what has to be fixed (a failed gate, a blocking finding, a failed CI, a note from the
+        developer) and is empty the first time."""
+
+    @abstractmethod
+    async def review(self, state: "UnitState") -> Review:
+        """Read the unit's commits and report what blocks them."""
+
+
+class UnsetAgents(UnitAgents):
+    """Used while no agent is set: the plan and the review are skipped, and the implementation
+    cannot be, because nothing would change."""
+
+    async def plan(self, state: "UnitState") -> str:
+        return "no agent set"
+
+    async def implement(self, state: "UnitState", feedback: str) -> UnitCommit:
+        raise FlowError("no implementation agent is set, so nothing can be changed")
+
+    async def review(self, state: "UnitState") -> Review:
+        return Review()

@@ -1,10 +1,12 @@
 """What a unit run learns."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fugue.core.flow import WorktreeState
 from fugue.core.gitops import BranchLock
 from fugue.core.work.size import Size
+from fugue.core.work.unit.agents import UnitAgents, UnsetAgents
+from fugue.core.work.unit.commit import UnitCommit
 from fugue.models import GateResult, Ticket
 
 
@@ -14,13 +16,23 @@ class UnitState(WorktreeState):
 
     The branch and worktree belong to the `parent`, not to the unit: every unit of an M is a
     commit on the M's branch. `size` (XS or S) chooses the `pipeline`, the stages the run goes
-    through once the worktree is ready. `lock` is held while the run works in the worktree."""
+    through once the worktree is ready. `agents` do the plan, the implementation and the review.
+    `base_head` is the commit the branch was on before this run, and `commits` are the ones the
+    run made on top of it. `feedback` is what the next implementation has to fix, and `reason`
+    says in a line why the run goes back (it is empty when nothing failed). `lock` is held while
+    the run works in the worktree."""
 
     parent: Ticket | None = None
     lock: BranchLock | None = None
     gate: GateResult | None = None
     size: Size | None = None
     pipeline: tuple[str, ...] = ()
+    agents: UnitAgents = field(default_factory=UnsetAgents)
+    commit: UnitCommit | None = None
+    commits: list[str] = field(default_factory=list)
+    base_head: str = ""
+    feedback: str = ""
+    reason: str = ""
 
     @property
     def read_parent(self) -> Ticket:

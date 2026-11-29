@@ -14,6 +14,7 @@ from typing import Any, ClassVar, cast
 from pydantic_graph import BaseNode, End, GraphRunContext
 
 from fugue.core.flow import (
+    AskToFix,
     FlowDeps,
     LockBranch,
     MoveStatus,
@@ -25,11 +26,13 @@ from fugue.core.flow import (
     RunGate,
     Step,
 )
+from fugue.core.gitops import Commits
 from fugue.core.reporting import Ask, OutlineChanged, PlannedStep
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
 from fugue.core.work.size import UNIT_SIZES, Size
+from fugue.core.work.unit.commit import CommitMessage
 from fugue.core.work.unit.state import UnitState
 from fugue.errors import FlowError
 
@@ -150,6 +153,8 @@ class PrepareBranchNode(UnitStep):
             root=deps.config.worktree_root,
             slug_length=deps.config.slug_length,
         )
+        token = deps.github.config.token.get_secret_value()
+        state.base_head = await Commits(state.worktree.path, token).head()
         return state.worktree.branch
 
     async def run(self, ctx: Context) -> Next:
@@ -204,13 +209,16 @@ class StartReviewNode(StatusStage):
     setting = "review_status"
 
 
-class AgentStage(UnitStep):
-    """A stage an agent does. Until an agent is set for it, it says so and goes on."""
+@dataclass
+class PlanNode(UnitStep):
+    """Read the M's logic and plan the unit: what to change and where. Only the plan agent may
+    promote a unit (XS to S, S to M)."""
 
-    role: ClassVar[str] = ""
+    name = "Plan the unit"
+    stage = "plan"
 
     async def act(self, state: UnitState, deps: Deps) -> str:
-        return "no agent set"
+        return await state.agents.plan(state)
 
     async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
@@ -218,44 +226,115 @@ class AgentStage(UnitStep):
 
 
 @dataclass
-class PlanNode(AgentStage):
-    """Read the M's logic and plan the unit: what to change and where. Only the plan agent may
-    promote a unit (XS to S, S to M)."""
+class ImplementNode(UnitStep):
+    """The implementation agent changes the code and returns the commit's title and body. A
+    commit message that breaks the rules goes back to the agent, a few times, before the run
+    gives up."""
 
-    name = "Plan the unit"
-    stage = "plan"
-    role = "plan"
-
-
-@dataclass
-class ImplementNode(AgentStage):
     name = "Implement the change"
     stage = "implement"
-    role = "implementation"
+    TRIES = 3
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        message = CommitMessage(state.read_ticket, state.read_parent)
+        feedback = state.feedback
+        for _ in range(self.TRIES):
+            commit = await state.agents.implement(state, feedback)
+            problems = message.problems(commit)
+            if not problems:
+                state.commit = commit
+                state.feedback = ""
+                return message.subject(commit)
+            feedback = "Fix the commit message: " + "; ".join(problems)
+        raise FlowError(f"the commit message is still wrong after {self.TRIES} tries: {problems}")
+
+    async def run(self, ctx: Context) -> Next:
+        await self.execute(ctx)
+        return self.after(ctx.state)
 
 
 @dataclass
-class ReviewNode(AgentStage):
-    """Read the change as a reviewer: a blocking finding goes back to be fixed, a non-blocking
-    one becomes a ticket."""
+class CommitNode(UnitStep):
+    """Commit the change in the worktree, before the gate runs. A unit that changed nothing has
+    failed."""
+
+    name = "Commit the change"
+    stage = "commit"
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        worktree = state.worktree
+        if worktree is None or state.commit is None:
+            raise FlowError("there is nothing to commit: no worktree or no commit message")
+        commits = Commits(worktree.path, deps.github.config.token.get_secret_value())
+        if not await commits.changes():
+            raise FlowError(
+                f"#{state.number} changed nothing: a unit must change something, so it has failed"
+            )
+        message = CommitMessage(state.read_ticket, state.read_parent).render(state.commit)
+        sha = await commits.commit(message)
+        state.commits.append(sha)
+        return sha[:7]
+
+    async def run(self, ctx: Context) -> Next:
+        await self.execute(ctx)
+        return self.after(ctx.state)
+
+
+@dataclass
+class FixNode(UnitStep):
+    """Something failed (the gate, the review, the CI): ask whether to go back and fix it. The
+    answer may carry a note for the agent. The status goes back to S3 and the agent works on the
+    feedback."""
+
+    name = "Fix what failed"
+    checkpoint = False  # it asks its own question
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        note = await AskToFix(deps.github, deps.reporter).perform(state.reason, state.feedback)
+        if note:
+            state.feedback = f"{state.feedback}\n\nNote from the developer: {note}".strip()
+        return "back to the implementation"
+
+    async def run(self, ctx: Context) -> StartImplementationNode:
+        await self.execute(ctx)
+        return StartImplementationNode()
+
+
+@dataclass
+class ReviewNode(UnitStep):
+    """Read the unit's commits as a reviewer: a blocking finding goes back to be fixed."""
 
     name = "Review the change"
     stage = "review"
-    role = "reviewer"
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        review = await state.agents.review(state)
+        if not review.blocking:
+            state.reason = ""
+            return "no blocking findings"
+        state.reason = f"The review found {len(review.blocking)} blocking finding(s)"
+        state.feedback = "\n".join(f"- {finding}" for finding in review.blocking)
+        return state.reason
+
+    async def run(self, ctx: Context) -> Next:
+        await self.execute(ctx)
+        return FixNode() if ctx.state.reason else self.after(ctx.state)
 
 
 @dataclass
 class GateNode(UnitStep):
-    """Run the checks the repository asks for, in the worktree. Every check runs, and the run
-    stops if any failed."""
+    """Run the checks the repository asks for, in the worktree. Every check runs. If one fails,
+    the results go back to the implementation."""
 
     name = "Run the gate"
+    stage = "gate"
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
         return tuple(config.gate)
 
     async def act(self, state: UnitState, deps: Deps) -> str:
+        state.reason = ""
         checks = deps.config.gate
         if not checks:
             return "no checks set"
@@ -265,16 +344,20 @@ class GateNode(UnitStep):
         state.gate = await RunGate(deps.github, deps.reporter).perform(
             self.name, checks, worktree.path, timeout=deps.config.gate_timeout
         )
-        if not state.gate.passed:
-            failed = ", ".join(check.name for check in state.gate.failed)
-            raise FlowError(f"the gate failed: {failed}")
-        return f"{len(state.gate.checks)} checks passed"
-
-    stage = "gate"
+        if state.gate.passed:
+            return f"{len(state.gate.checks)} checks passed"
+        failed = ", ".join(check.name for check in state.gate.failed)
+        state.reason = f"The gate failed: {failed}"
+        state.feedback = "\n\n".join(
+            f"## {check.name}\n`{check.command}` exited {check.exit_code}\n\n"
+            f"{(check.stderr or check.stdout)[-3000:]}"
+            for check in state.gate.failed
+        )
+        return state.reason
 
     async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
-        return self.after(ctx.state)
+        return FixNode() if ctx.state.reason else self.after(ctx.state)
 
 
 @dataclass
@@ -301,7 +384,9 @@ Next = (
     | MarkReadyNode
     | StartImplementationNode
     | ImplementNode
+    | CommitNode
     | GateNode
+    | FixNode
     | StartReviewNode
     | ReviewNode
     | Finish
@@ -313,12 +398,21 @@ STAGES: dict[str, type[UnitStep]] = {
     "ready": MarkReadyNode,
     "start_implementation": StartImplementationNode,
     "start_review": StartReviewNode,
+    "commit": CommitNode,
     "implement": ImplementNode,
     "gate": GateNode,
     "review": ReviewNode,
 }
 
-_BUILD = ("start_analysis", "plan", "ready", "start_implementation", "implement", "gate")
+_BUILD = (
+    "start_analysis",
+    "plan",
+    "ready",
+    "start_implementation",
+    "implement",
+    "commit",
+    "gate",
+)
 
 PIPELINES: dict[Size, tuple[str, ...]] = {
     Size.XS: _BUILD,
@@ -348,7 +442,9 @@ __all__: list[Any] = [
     "PIPELINES",
     "PREFIX",
     "STAGES",
+    "CommitNode",
     "Finish",
+    "FixNode",
     "GateNode",
     "ImplementNode",
     "LockBranchNode",

@@ -8,7 +8,7 @@ from fugue.core.reporting import Reporter
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
-from fugue.core.work.unit import UnitFlow
+from fugue.core.work.unit import UnitAgents, UnitFlow
 from fugue.errors import FlowError
 
 
@@ -27,9 +27,15 @@ class Work:
         Tier.LOGIC: "the M flow (Feature, Bug, Maintenance)",
     }
 
-    def __init__(self, github: Github | None = None, config: WorkConfig | None = None) -> None:
+    def __init__(
+        self,
+        github: Github | None = None,
+        config: WorkConfig | None = None,
+        agents: UnitAgents | None = None,
+    ) -> None:
         self.github = github or Github()
         self.config = config or WorkConfig.load()
+        self.agents = agents
 
     def steps(self) -> list[StepOutline]:
         """What is known before the ticket is read: the first steps of the unit flow. The rest
@@ -46,4 +52,4 @@ class Work:
         return await self._unit().run(number, reporter)
 
     def _unit(self) -> UnitFlow:
-        return UnitFlow(self.github, self.config)
+        return UnitFlow(self.github, self.config, self.agents)
