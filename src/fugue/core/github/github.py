@@ -8,6 +8,7 @@ from githubkit.exception import RequestFailed
 
 from fugue.config import GithubConfig
 from fugue.core.github.branches import Branches
+from fugue.core.github.issue_fields import IssueFields
 from fugue.core.github.issues import Issues
 from fugue.core.github.labels import Labels
 from fugue.core.github.projects import Projects
@@ -27,7 +28,7 @@ class Github:
         ticket = await github.issue.get(246)
         pull = await github.pr.create("Title", head="feature", base="develop")
 
-    Areas: `issue`, `pr`, `label`, `branch`, `repo` and `project`.
+    Areas: `issue`, `field`, `pr`, `label`, `branch`, `repo` and `project`.
     """
 
     def __init__(
@@ -37,6 +38,7 @@ class Github:
         self.repository = repository or Repository.discover()
         self.client = _Client(self.config.token.get_secret_value(), base_url=self.config.api_url)
         self.issue = Issues(self)
+        self.field = IssueFields(self)
         self.pr = PullRequests(self)
         self.label = Labels(self)
         self.branch = Branches(self)

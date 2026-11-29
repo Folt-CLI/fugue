@@ -146,6 +146,12 @@ class Projects(Area):
         """Set a field of an item. A select field takes the name of one of its options."""
         number = self._number(project)
         target = self._field(await self.fields(number), field)
+        if await self._github.field.find(target.name) is not None:
+            await self._github.field.set(issue, target.name, value)  # written through the issue
+            item = await self.item(issue, number, columns=[target.name])
+            return FieldChange(
+                issue=issue, field=target.name, value=item.fields.get(target.name, value)
+            )
         item = await self._write(issue, number, target, self._encode(target, value))
         return FieldChange(
             issue=issue, field=target.name, value=item.fields.get(target.name, value)
