@@ -1,5 +1,6 @@
 """Pull requests: `github.pr`."""
 
+import re
 from collections.abc import Sequence
 from typing import Any, Literal
 
@@ -140,9 +141,24 @@ class PullRequests(Area):
                 status=str(run.status),
                 conclusion=str(run.conclusion) if run.conclusion else None,
                 url=run.html_url or "",
+                id=run.id,
             )
             for run in response.parsed_data.check_runs
         ]
+
+    async def check_log(self, check_id: int, *, longest: int = 4000) -> str:
+        """What a failed check printed, cut to the part about the failure: from the test summary
+        when there is one, and otherwise the end of the log, without the time stamps."""
+        with self._github.guard(f"the log of check {check_id}"):
+            response = await self._client.arequest(
+                "GET", f"/repos/{self._owner}/{self._name}/actions/jobs/{check_id}/logs"
+            )
+        lines = [re.sub(r"^\S+Z ", "", line) for line in response.text.splitlines()]
+        for marker in ("short test summary info", "= FAILURES ="):
+            for number, line in enumerate(lines):
+                if marker in line:
+                    return "\n".join(lines[number:])[:longest]
+        return "\n".join(lines)[-longest:]
 
     async def _update(self, number: int, changes: dict[str, Any]) -> PullRequest:
         with self._github.guard(f"{self._slug}#{number}"):

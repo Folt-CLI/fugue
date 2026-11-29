@@ -31,6 +31,7 @@ class Check(BaseModel):
     status: str
     conclusion: str | None = None
     url: str = ""
+    id: int | None = None
 
     @property
     def outcome(self) -> Literal["passed", "failed", "running", "skipped"]:
