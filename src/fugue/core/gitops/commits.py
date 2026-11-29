@@ -71,6 +71,27 @@ class Commits:
         rewritten (a reset, a rebase)."""
         return await asyncio.to_thread(self._is_ancestor, base)
 
+    def writable_git_paths(self, branch: str) -> tuple[Path, ...]:
+        """The folders of Git's data that a commit on `branch` in this worktree has to write to.
+
+        A worktree's own Git data and the objects and branch refs it shares live outside its
+        folder, so a sandbox that only lets an agent write in the worktree refuses to commit. These
+        are the narrowest folders that let it commit; they let it move the other branches of the
+        same kind too, which Fugue's checks of what it committed would catch only on this one."""
+        repo = self._open()
+        gitdir = Path(repo.path)
+        common = gitdir
+        marker = gitdir / "commondir"
+        if marker.is_file():
+            common = (gitdir / marker.read_text(encoding="utf-8").strip()).resolve()
+        parent = Path(branch).parent
+        return (
+            gitdir,
+            common / "objects",
+            common / "refs" / "heads" / parent,
+            common / "logs" / "refs" / "heads" / parent,
+        )
+
     async def head(self) -> str:
         """The id of the commit the worktree is on."""
         return await asyncio.to_thread(lambda: str(self._open().head.target))

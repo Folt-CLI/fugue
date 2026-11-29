@@ -25,7 +25,8 @@ class Job(BaseModel):
     the final answer is checked against. `tools` are the extra tools the agent gets, such as
     asking the person a question. `model` leaves the choice to the adapter when it is None.
     `also_accepts` is a pattern for an answer that is allowed to skip the template, such as a
-    plan agent saying a unit must be promoted.
+    plan agent saying a unit must be promoted. `writable` are folders outside `cwd` that a job
+    with write access may also write to, such as the git data a commit in a worktree needs.
     """
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
@@ -42,3 +43,4 @@ class Job(BaseModel):
     max_turns: int | None = None
     timeout: float | None = None
     also_accepts: str | None = None
+    writable: tuple[Path, ...] = ()

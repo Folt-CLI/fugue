@@ -1,0 +1,122 @@
+"""The Codex adapter: runs a job on the OpenAI Codex SDK, which drives the local Codex.
+
+It uses the login Codex already has; Fugue never handles credentials. Access is the Codex
+sandbox: read-only for a job that must not change anything, and workspace-write (the worktree)
+for one that may. Approvals are denied, so an agent that wants more than its sandbox gives is
+refused and goes on without it. Codex has no hook to refuse one command, so what the agent must
+not do (push) rests on the sandbox, and on Fugue's own checks of what it committed.
+"""
+
+import asyncio
+from typing import Any, cast
+
+from openai_codex import (
+    ApprovalMode,
+    AsyncCodex,
+    AsyncThread,
+    AsyncTurnHandle,
+    CodexConfig,
+    CodexError,
+    Sandbox,
+)
+from openai_codex.models import ItemCompletedNotification, TurnCompletedNotification
+
+from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output
+from fugue.core.agents.job import Access, Job
+from fugue.errors import AgentError
+
+
+class CodexSession(AgentSession):
+    def __init__(
+        self, codex: AsyncCodex, thread: AsyncThread, job: Job, output: Output, sandbox: Sandbox
+    ) -> None:
+        self._codex = codex
+        self._thread = thread
+        self._job = job
+        self._output = output
+        self._sandbox = sandbox
+
+    async def send(self, message: str) -> str:
+        try:
+            turn = await self._thread.turn(
+                message,
+                approval_mode=ApprovalMode.deny_all,
+                cwd=str(self._job.cwd),
+                model=self._job.model,
+                sandbox=self._sandbox,
+            )
+            try:
+                return await self._answer(turn)
+            except asyncio.CancelledError:
+                await turn.interrupt()  # a timeout cancels the wait: stop the agent too
+                raise
+        except CodexError as error:
+            raise AgentError(f"the {self._job.name} agent failed: {error}") from error
+
+    async def close(self) -> None:
+        await self._codex.close()
+
+    async def _answer(self, turn: AsyncTurnHandle) -> str:
+        final: str | None = None
+        fallback: str | None = None
+        async for event in turn.stream():
+            payload = event.payload
+            if isinstance(payload, ItemCompletedNotification) and payload.turn_id == turn.id:
+                item = cast(Any, getattr(payload.item, "root", payload.item))
+                match item.type:
+                    case "agentMessage":
+                        if item.text.strip():
+                            await self._output(item.text)
+                            fallback = item.text
+                            if getattr(item.phase, "value", None) == "final_answer":
+                                final = item.text
+                    case "commandExecution":
+                        await self._output(f"▸ {item.command}")
+                    case "fileChange":
+                        await self._output(f"▸ changed {len(item.changes)} files")
+            elif isinstance(payload, TurnCompletedNotification) and payload.turn.id == turn.id:
+                done = payload.turn
+                if getattr(done.status, "value", "") == "failed":
+                    reason = done.error.message if done.error else "the turn failed"
+                    raise AgentError(f"the {self._job.name} agent failed: {reason}")
+        answer = final or fallback
+        if answer is None:
+            raise AgentError(f"the {self._job.name} agent ended without an answer")
+        return answer.strip()
+
+
+class CodexAdapter(AgentAdapter):
+    name = "codex"
+
+    @staticmethod
+    def _config(job: Job) -> dict[str, Any] | None:
+        """The sandbox's extra writable folders, when the job has some."""
+        if not job.writable:
+            return None
+        return {"sandbox_workspace_write": {"writable_roots": [str(path) for path in job.writable]}}
+
+    async def open(self, job: Job, output: Output) -> AgentSession:
+        sandbox = Sandbox.workspace_write if job.access is Access.WORKTREE else Sandbox.read_only
+        codex = AsyncCodex(CodexConfig(cwd=str(job.cwd)))
+        try:
+            await codex.__aenter__()
+            account = await codex.account()
+            if getattr(account, "account", None) is None and getattr(
+                account, "requires_openai_auth", False
+            ):
+                raise AgentError("Codex is not signed in: run `codex login` and try again")
+            thread = await codex.thread_start(
+                approval_mode=ApprovalMode.deny_all,
+                cwd=str(job.cwd),
+                config=self._config(job),
+                developer_instructions=job.instructions,
+                model=job.model,
+                sandbox=sandbox,
+            )
+        except AgentError:
+            await codex.close()
+            raise
+        except (CodexError, OSError, RuntimeError) as error:
+            await codex.close()
+            raise AgentError(f"the {job.name} agent could not start: {error}") from error
+        return CodexSession(codex, thread, job, output, sandbox)
