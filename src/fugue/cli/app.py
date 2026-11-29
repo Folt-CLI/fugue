@@ -2,6 +2,7 @@
 
 import asyncio
 import getpass
+import importlib.metadata
 import json
 import os
 import sqlite3
@@ -383,6 +384,12 @@ def root(
     ] = False,
 ) -> None:
     """Drive a ticket to a pull request."""
+
+
+@app.command()
+def version() -> None:
+    """Print the installed version."""
+    _print(importlib.metadata.version("fugue"))
 
 
 def _load(config_path: Path | None, repo_root: Path) -> FugueConfig:

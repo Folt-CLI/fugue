@@ -1,6 +1,7 @@
 """CLI behaviour with a fake engine; no network, providers or real GitHub."""
 
 import asyncio
+import importlib.metadata
 import json
 import os
 import re
@@ -147,6 +148,18 @@ def test_version_option() -> None:
     result = runner.invoke(cli_app.app, ["--version"])
     assert result.exit_code == 0
     assert result.output == f"fugue {__version__}\n"
+
+
+def test_version_command() -> None:
+    result = runner.invoke(cli_app.app, ["version"])
+    assert result.exit_code == 0
+    assert result.output == f"{importlib.metadata.version('fugue')}\n"
+
+
+def test_version_command_help() -> None:
+    result = runner.invoke(cli_app.app, ["version", "--help"])
+    assert result.exit_code == 0
+    assert "Print the installed version." in result.output
 
 
 def test_config_show_defaults(tmp_path: Path) -> None:
