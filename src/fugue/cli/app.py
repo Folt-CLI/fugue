@@ -936,9 +936,18 @@ def merge(
 
 
 @app.command()
-def version() -> None:
+def version(
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Print the version as a JSON object.")
+    ] = False,
+) -> None:
     """Show the installed version of Fugue."""
-    _print(f"fugue {__version__}")
+    if not __version__:
+        raise _fail("the installed version of Fugue could not be found")
+    if json_output:
+        _print(json.dumps({"version": __version__}))
+    else:
+        _print(f"fugue {__version__}")
 
 
 @app.command()

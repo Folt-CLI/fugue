@@ -155,10 +155,42 @@ def test_version_command() -> None:
     assert result.output == f"fugue {__version__}\n"
 
 
+def test_version_command_json() -> None:
+    result = runner.invoke(cli_app.app, ["version", "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.output) == {"version": __version__}
+    assert result.output == f'{{"version": "{__version__}"}}\n'
+
+
 def test_version_command_help() -> None:
     result = runner.invoke(cli_app.app, ["version", "--help"])
     assert result.exit_code == 0
     assert "installed version" in result.output
+    assert "--json" in result.output
+
+
+def test_version_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli_app, "__version__", "")
+    result = runner.invoke(cli_app.app, ["version"])
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "error: the installed version of Fugue could not be found" in result.stderr
+
+
+def test_version_json_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli_app, "__version__", "")
+    result = runner.invoke(cli_app.app, ["version", "--json"])
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert "error: the installed version of Fugue could not be found" in result.stderr
+
+
+def test_version_json_escape(monkeypatch: pytest.MonkeyPatch) -> None:
+    installed_version = '1"\\x'
+    monkeypatch.setattr(cli_app, "__version__", installed_version)
+    result = runner.invoke(cli_app.app, ["version", "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.output) == {"version": installed_version}
 
 
 def test_config_show_defaults(tmp_path: Path) -> None:
