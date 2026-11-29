@@ -1,12 +1,17 @@
 """The Github class: one object for everything Fugue does on GitHub."""
 
+import json
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
 
+from githubkit import AppInstallationAuthStrategy
 from githubkit import GitHub as _Client
 from githubkit.exception import RequestFailed
 
 from fugue.config import GithubConfig
+from fugue.core.github.artifacts import Artifacts
 from fugue.core.github.branches import Branches
 from fugue.core.github.issue_fields import IssueFields
 from fugue.core.github.issues import Issues
@@ -14,8 +19,9 @@ from fugue.core.github.labels import Labels
 from fugue.core.github.projects import Projects
 from fugue.core.github.pulls import PullRequests
 from fugue.core.github.repos import Repo
+from fugue.core.github.reviews import Reviews
 from fugue.core.gitops import Repository
-from fugue.errors import GitHubError
+from fugue.errors import ConfigError, GitHubError
 
 
 class Github:
@@ -28,7 +34,7 @@ class Github:
         ticket = await github.issue.get(246)
         pull = await github.pr.create("Title", head="feature", base="develop")
 
-    Areas: `issue`, `field`, `pr`, `label`, `branch`, `repo` and `project`.
+    Areas: `issue`, `field`, `artifact`, `review`, `pr`, `label`, `branch`, `repo` and `project`.
     """
 
     def __init__(
@@ -39,11 +45,38 @@ class Github:
         self.client = _Client(self.config.token.get_secret_value(), base_url=self.config.api_url)
         self.issue = Issues(self)
         self.field = IssueFields(self)
+        self.artifact = Artifacts(self)
+        self.review = Reviews(self)
+        self._reviewer: _Client[Any] | None = None
         self.pr = PullRequests(self)
         self.label = Labels(self)
         self.branch = Branches(self)
         self.repo = Repo(self)
         self.project = Projects(self)
+
+    @property
+    def reviewer_client(self) -> _Client[Any]:
+        """The client reviews are posted with: the reviewer app's when its record exists, so a
+        review comes from a reviewer and not from the author of the pull request, and the
+        token's own otherwise. The app signs in with its private key, which stays on the machine
+        and is read only here."""
+        if self._reviewer is None:
+            record = self.config.reviewer_app.expanduser()
+            if not record.is_file():
+                self._reviewer = self.client
+            else:
+                try:
+                    app = json.loads(record.read_text(encoding="utf-8"))
+                    key = Path(app["key_path"]).expanduser().read_text(encoding="utf-8")
+                    self._reviewer = _Client(
+                        AppInstallationAuthStrategy(app["app_id"], key, app["installation_id"]),
+                        base_url=self.config.api_url,
+                    )
+                except (OSError, KeyError, ValueError) as error:
+                    raise ConfigError(
+                        f"the reviewer app record {record} cannot be used: {error}"
+                    ) from error
+        return self._reviewer
 
     @property
     def slug(self) -> str:

@@ -95,6 +95,9 @@ class Config(BaseSettings):
 class GithubConfig(Config):
     """GITHUB_TOKEN: the token Fugue uses for GitHub. GITHUB_API_URL: another API address.
     GITHUB_PROJECT: the number of the project Fugue uses by default.
+    GITHUB_REVIEWER_APP: the record of the reviewer app (`fugue-reviewer`), a JSON file with its
+    app id, installation id and the path of its private key. Reviews and their comments are
+    posted as the app when the file exists, and as the token's own account when it does not.
 
     The project can also be set once for a repository, with `fugue config set github.project 2`
     (it lives in `.fugue/config.toml`). It is never taken from the global file.
@@ -108,6 +111,7 @@ class GithubConfig(Config):
     token: SecretStr
     api_url: str = "https://api.github.com"
     project: int | None = None
+    reviewer_app: Path = Path("~/.config/fugue/reviewer-app.json")
 
 
 class AgentsConfig(Config):
