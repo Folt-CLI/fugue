@@ -11,7 +11,7 @@
 ## Who reviews what
 
 - Only an S is reviewed. An XS is not, so it never produces findings.
-- The reviewer reads the unit's commits only, with the ticket, the plan and the CI result as given. It runs nothing and uses no network.
+- The reviewer reads the unit's commits only, with the ticket, the plan and the diff as given. It reads the code with read-only commands and posts its blocking findings on the pull request through Fugue's tools. The checks have not run yet when it reviews, so it leaves them out; a failed check goes back to the implementation with its log.
 - It reports only what the project's lints and the gate would not catch.
 - It verifies each finding before reporting it: confirmed (name the inputs and quote the line), plausible (a real mechanism with an uncertain trigger, reported as non-blocking), or refuted (dropped).
 - It does not repeat a finding that was rejected, unless it can show the reason does not hold.
@@ -48,7 +48,13 @@ An XS in the backlog without an M parent is an inbox item. `fugue work` refuses 
 
 **Agreed.** Fugue files them and never the reviewer, right after a review round. Filing is tagged as a permission, so an automatic run files without stopping, and an interactive run shows the list first with yes preselected.
 
-The record: one short comment on the unit's ticket listing what was deferred ("Deferred to #31, #32"), and a follow-ups line in the M's pull request description. Nothing is posted on the pull request itself, because the review reads commits and not a pull request.
+The record: one short comment on the unit's ticket listing what was deferred ("Deferred to #31, #32"), and a follow-ups line in the M's pull request description.
+
+**Agreed, changed from the first design.** Blocking findings are posted on the pull request as a review with a comment on each line, by the reviewer app `fugue-reviewer`, so they can be answered and resolved. Non-blocking findings are posted only at the end: when a review has blocking findings, the non-blocking ones go to the implementation with them and are fixed, and nothing is ticketed for them; only when a review has nothing blocking are the non-blocking findings filed as tickets, with a plain comment on the pull request that points to each ticket (not a code review). **Built:** the blocking side and the exchange between the two agents. **Open:** the filing, which needs tickets created with a type and a milestone.
+
+## The two agents talk on the pull request
+
+**Built.** The pull request's conversations are the chat. The implementation does not take a finding as true: it checks it, and fixes it without a word when it is valid. When it is not valid it replies under the finding with the reason, so the reviewer can check it. On the next round the reviewer reads each open finding against the new code, resolves the ones that are fixed, and judges each reason: if it holds it agrees and resolves, and if not it answers and leaves the conversation open. The reviewer's replies come from the reviewer app and the implementation's from the account of the token, so the two sides can be told apart. Resolving uses the account of the token, because GitHub refuses it to the app with its present permissions.
 
 ## Later: triage
 
