@@ -6,6 +6,7 @@ CLAUDE.md and project settings), and the session is told not to add a co-author 
 """
 
 import json
+import os
 import re
 from collections.abc import Sequence
 from typing import Any, ClassVar, cast
@@ -137,6 +138,14 @@ class ClaudeAdapter(AgentAdapter):
         if job.tools:
             servers[SERVER] = self._server(job.tools)
             allowed += [f"mcp__{SERVER}__{item.name}" for item in job.tools]
+        for server in job.servers:
+            servers[server.name] = {
+                "type": "stdio",
+                "command": server.command,
+                "args": list(server.args),
+                "env": {name: os.environ[name] for name in server.env_vars if name in os.environ},
+            }
+            allowed.append(f"mcp__{server.name}")
         return ClaudeAgentOptions(
             system_prompt={"type": "preset", "preset": "claude_code", "append": job.instructions},
             cwd=job.cwd,

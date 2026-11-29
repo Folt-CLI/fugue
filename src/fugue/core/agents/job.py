@@ -5,6 +5,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from fugue.core.agents.mcp import McpServer
 from fugue.core.agents.prompts import Role, Template
 from fugue.core.agents.tools import Tool
 
@@ -27,6 +28,7 @@ class Job(BaseModel):
     `also_accepts` is a pattern for an answer that is allowed to skip the template, such as a
     plan agent saying a unit must be promoted. `writable` are folders outside `cwd` that a job
     with write access may also write to, such as the git data a commit in a worktree needs.
+    `servers` are tool servers started for the agent: Fugue's own tools, over MCP.
     """
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
@@ -44,3 +46,4 @@ class Job(BaseModel):
     timeout: float | None = None
     also_accepts: str | None = None
     writable: tuple[Path, ...] = ()
+    servers: tuple[McpServer, ...] = ()

@@ -74,6 +74,8 @@ class CodexSession(AgentSession):
                         await self._output(f"▸ {item.command}")
                     case "fileChange":
                         await self._output(f"▸ changed {len(item.changes)} files")
+                    case "mcpToolCall":
+                        await self._output(f"▸ {item.server}.{item.tool}")
             elif isinstance(payload, TurnCompletedNotification) and payload.turn.id == turn.id:
                 done = payload.turn
                 if getattr(done.status, "value", "") == "failed":
@@ -90,10 +92,21 @@ class CodexAdapter(AgentAdapter):
 
     @staticmethod
     def _config(job: Job) -> dict[str, Any] | None:
-        """The sandbox's extra writable folders, when the job has some."""
-        if not job.writable:
-            return None
-        return {"sandbox_workspace_write": {"writable_roots": [str(path) for path in job.writable]}}
+        """The sandbox's extra writable folders and the tool servers, when the job has some."""
+        config: dict[str, Any] = {}
+        if job.writable:
+            config["sandbox_workspace_write"] = {"writable_roots": [str(p) for p in job.writable]}
+        if job.servers:
+            config["mcp_servers"] = {
+                server.name: {
+                    "command": server.command,
+                    "args": list(server.args),
+                    "env_vars": list(server.env_vars),
+                    "default_tools_approval_mode": "approve",  # approvals are denied otherwise
+                }
+                for server in job.servers
+            }
+        return config or None
 
     async def open(self, job: Job, output: Output) -> AgentSession:
         sandbox = Sandbox.workspace_write if job.access is Access.WORKTREE else Sandbox.read_only
