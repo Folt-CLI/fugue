@@ -15,10 +15,8 @@ from pydantic_graph import BaseNode, End, GraphRunContext
 
 from fugue.core.flow import (
     AskToFix,
-    CloseDelivered,
     FlowDeps,
     LockBranch,
-    MergePullRequest,
     MoveStatus,
     Naming,
     OpenPullRequest,
@@ -28,7 +26,6 @@ from fugue.core.flow import (
     ReadTicket,
     RunGate,
     Step,
-    UnitsLeft,
     WaitForChecks,
 )
 from fugue.core.gitops import Commits
@@ -434,43 +431,6 @@ class WaitForChecksNode(UnitStep):
 
 
 @dataclass
-class MergeNode(UnitStep):
-    """The last unit of an M merges the M's pull request, after asking, and then the tickets are
-    closed with their Disposition. A unit that is not the last one only says how many are left."""
-
-    name = "Merge the pull request"
-    stage = "merge"
-
-    async def act(self, state: UnitState, deps: Deps) -> str:
-        pull = state.pull
-        if pull is None:
-            raise FlowError("there is no pull request to merge")
-        left = await UnitsLeft(deps.github, deps.reporter).perform(
-            state.read_parent,
-            state.read_ticket,
-            field=deps.config.status_field,
-            done=deps.config.done_status,
-        )
-        if left:
-            return f"{len(left)} units left: " + ", ".join(f"#{unit.number}" for unit in left)
-        state.pull = await MergePullRequest(deps.github, deps.reporter).perform(pull)
-        config = deps.config
-        closed = await CloseDelivered(deps.github, deps.reporter).perform(
-            state.read_parent,
-            field=config.disposition_field,
-            unit_disposition=config.unit_disposition,
-            parent_disposition=config.parent_disposition,
-            done_field=config.status_field,
-            done=config.done_status,
-        )
-        return f"merged, closed {len(closed)} tickets"
-
-    async def run(self, ctx: Context) -> Next:
-        await self.execute(ctx)
-        return self.after(ctx.state)
-
-
-@dataclass
 class Finish(BaseNode[UnitState, Deps, WorkResult]):
     """The end of the flow: gather what the run left behind."""
 
@@ -500,7 +460,6 @@ Next = (
     | PushNode
     | WaitForChecksNode
     | MarkDoneNode
-    | MergeNode
     | FixNode
     | StartReviewNode
     | ReviewNode
@@ -517,7 +476,6 @@ STAGES: dict[str, type[UnitStep]] = {
     "push": PushNode,
     "checks": WaitForChecksNode,
     "done": MarkDoneNode,
-    "merge": MergeNode,
     "implement": ImplementNode,
     "gate": GateNode,
     "review": ReviewNode,
@@ -535,8 +493,8 @@ _BUILD = (
 )
 
 PIPELINES: dict[Size, tuple[str, ...]] = {
-    Size.XS: (*_BUILD, "checks", "done", "merge"),
-    Size.S: (*_BUILD, "start_review", "review", "checks", "done", "merge"),
+    Size.XS: (*_BUILD, "checks", "done"),
+    Size.S: (*_BUILD, "start_review", "review", "checks", "done"),
 }
 """What a unit goes through once its worktree is ready, by Size. Both are planned, because the
 plan is where the unit learns what to change and where; only S is reviewed. The status stages
@@ -570,7 +528,6 @@ __all__: list[Any] = [
     "LockBranchNode",
     "MarkDoneNode",
     "MarkReadyNode",
-    "MergeNode",
     "PlanNode",
     "PrepareBranchNode",
     "PushNode",
