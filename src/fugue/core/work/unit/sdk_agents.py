@@ -4,11 +4,14 @@ Agents never read a file Fugue wrote for them: everything they are given comes f
 and what they write goes back to a ticket. The plan is an artifact on the unit's ticket.
 """
 
+import re
 from typing import TYPE_CHECKING
 
 from fugue.core.agents import Access, AgentRunner, Job, Prompts, Role
 from fugue.core.agents.claude import ClaudeAdapter
 from fugue.core.agents.codex import CodexAdapter
+from fugue.core.agents.mcp import McpServer
+from fugue.core.agents.toolsets import BLOCKING, PullTools
 from fugue.core.github import Github
 from fugue.core.gitops import Commits
 from fugue.core.reporting import Reporter
@@ -35,6 +38,8 @@ class SdkUnitAgents(UnitAgents):
     PLAN_TURNS = 20
     PLAN_SECONDS = 600.0
     IMPLEMENT_SECONDS = 1800.0
+    REVIEW_SECONDS = 900.0
+    LONGEST_DIFF = 60000
 
     def __init__(self, runner: AgentRunner, prompts: Prompts, github: Github) -> None:
         self._runner = runner
@@ -98,19 +103,101 @@ class SdkUnitAgents(UnitAgents):
             else (f"implementation {state.implementations}"),
             instructions=self._prompts.agent(Role.IMPLEMENTATION),
             input=self._implement_input(
-                unit, plan.body, CommitMessage(unit, parent), feedback, worktree.branch
+                unit,
+                plan.body,
+                CommitMessage(unit, parent),
+                feedback,
+                worktree.branch,
+                state.pull.number if state.pull else None,
             ),
             cwd=worktree.path,
             access=Access.WORKTREE,
             timeout=self.IMPLEMENT_SECONDS,
             writable=Commits(worktree.path, token).writable_git_paths(worktree.branch),
+            servers=self._author_tools(state),
         )
         return await self._runner.run(job, reporter)
 
     async def review(self, state: "UnitState", reporter: Reporter) -> Review:
-        raise FlowError("the reviewer is not built yet")
+        """Review the unit's commits. The reviewer posts its blocking findings on the pull request
+        itself, with Fugue's tools, and ends with its non-blocking ones. What blocks is read back
+        from the pull request: the conversations that are still open."""
+        unit, worktree, pull = state.read_ticket, state.worktree, state.pull
+        if worktree is None or pull is None:
+            raise FlowError("there is no pull request to review: the branch has not been pushed")
+        plan = await self._github.artifact.find(unit.number, PLAN_NAME)
+        token = self._github.config.token.get_secret_value()
+        diff = await Commits(worktree.path, token).diff_since(state.base_head)
+        state.reviews += 1
+        template = self._prompts.review_response()
+        job = Job(
+            role=Role.REVIEWER,
+            name="reviewer" if state.reviews == 1 else f"reviewer {state.reviews}",
+            instructions=(
+                f"{self._prompts.agent(Role.REVIEWER)}\n\n## The review template\n\n{template.text}"
+            ),
+            input=self._review_input(unit, plan.body if plan else "", pull.number, diff),
+            cwd=worktree.path,
+            access=Access.READ_ONLY,
+            template=template,
+            timeout=self.REVIEW_SECONDS,
+            servers=(PullTools.server(self._github.repository.root, pull.number, reviewer=True),),
+        )
+        answer = await self._runner.run(job, reporter)
+        blocking = await self._open_blocking(pull.number)
+        return Review(blocking=blocking, non_blocking=self._non_blocking(answer))
 
     # ----- inside -----
+
+    def _author_tools(self, state: "UnitState") -> tuple[McpServer, ...]:
+        """The author's tools on the pull request, once there is one, so the implementation can
+        say that a finding is not valid and why."""
+        if state.pull is None:
+            return ()
+        root = self._github.repository.root
+        return (PullTools.server(root, state.pull.number, reviewer=False),)
+
+    async def _open_blocking(self, number: int) -> tuple[str, ...]:
+        """The blocking findings still open on the pull request, each with its conversation id,
+        where it is, what it says and what was said under it."""
+        found = []
+        for thread in await self._github.review.threads(number):
+            if thread.resolved or not thread.comments:
+                continue
+            if not thread.comments[0].body.startswith(BLOCKING):
+                continue
+            where = f"{thread.path}:{thread.line}" if thread.line else thread.path
+            said = "\n".join(f"  {c.author}: {c.body}" for c in thread.comments)
+            found.append(f"[conversation {thread.id}] {where}\n{said}")
+        return tuple(found)
+
+    @staticmethod
+    def _non_blocking(answer: str) -> tuple[str, ...]:
+        """The bullets under the answer's Non-blocking heading."""
+        match = re.search(r"^##\s+Non-blocking\s*$(.*?)(?=^##\s|\Z)", answer, re.M | re.S)
+        if match is None:
+            return ()
+        return tuple(
+            line[2:].strip() for line in match.group(1).splitlines() if line.startswith("- ")
+        )
+
+    @staticmethod
+    def _review_input(unit: Ticket, plan: str, number: int, diff: str) -> str:
+        shown = (
+            diff
+            if len(diff) <= SdkUnitAgents.LONGEST_DIFF
+            else (
+                diff[: SdkUnitAgents.LONGEST_DIFF]
+                + "\n... the diff is cut: read the rest with git."
+            )
+        )
+        return (
+            f"Review the unit's commits on pull request #{number}.\n\n"
+            f"# Ticket #{unit.number}: {unit.title}\n\n{unit.body}\n\n"
+            f"# The plan\n\n{plan or 'There is no plan.'}\n\n"
+            f"# The unit's changes\n\n```diff\n{shown}\n```\n\n"
+            f"The checks have not run yet. Start with `list_threads`.\n"
+        )
 
     @staticmethod
     def _plan_input(unit: Ticket, parent: Ticket, logic: str | None) -> str:
@@ -126,7 +213,12 @@ class SdkUnitAgents(UnitAgents):
 
     @staticmethod
     def _implement_input(
-        unit: Ticket, plan: str, message: CommitMessage, feedback: str, branch: str
+        unit: Ticket,
+        plan: str,
+        message: CommitMessage,
+        feedback: str,
+        branch: str,
+        pull: int | None,
     ) -> str:
         text = (
             f"Implement this unit on the branch `{branch}`.\n\n"
@@ -141,4 +233,9 @@ class SdkUnitAgents(UnitAgents):
         )
         if feedback:
             text += f"\n# Fix this\n\n{feedback}\n"
+            if pull:
+                text += (
+                    f"\nThe findings are conversations on pull request #{pull}: read them "
+                    f"with `list_threads` and reply with `reply` to one that is not valid.\n"
+                )
         return text

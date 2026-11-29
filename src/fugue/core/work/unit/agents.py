@@ -14,11 +14,14 @@ if TYPE_CHECKING:
 
 
 class Review(BaseModel):
-    """What the reviewer found. Only a blocking finding sends the unit back."""
+    """What the reviewer found. Only a blocking finding sends the unit back. `blocking` are the
+    conversations still open on the pull request, and `non_blocking` the findings that wait to be
+    filed as tickets."""
 
     model_config = ConfigDict(frozen=True)
 
     blocking: tuple[str, ...] = ()
+    non_blocking: tuple[str, ...] = ()
 
 
 class UnitAgents(ABC):

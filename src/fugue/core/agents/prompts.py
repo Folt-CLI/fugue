@@ -6,7 +6,8 @@ They are plain Markdown in `fugue/prompts`:
   reviewer. General on purpose, so it can be reused anywhere.
 - `responses/ticket-format/<type>.md`: how a ticket is created, one template per issue type.
 - `responses/logic.md` and `responses/question.md`: the sections the logic agent and the
-  interview add to a ticket for the person who decides. The ticket is the overview; the
+  interview add to a ticket for the person who decides. `responses/review.md` is what the
+  reviewer ends with. The ticket is the overview; the
   specifics go in the logic file and the plan.
 - `artifacts/<name>.md`: a file an agent writes for another agent: the logic of an M ticket
   and the plan of a unit.
@@ -178,6 +179,11 @@ class Prompts:
     def logic_response(self) -> Template:
         """The sections the logic agent adds to an M ticket: Analysis, Solution and Details."""
         return Template(name="response/logic", text=self._read(ROOT / "responses" / "logic.md"))
+
+    def review_response(self) -> Template:
+        """What the reviewer ends with: its non-blocking findings and what lies outside the change.
+        The blocking ones are posted on the pull request."""
+        return Template(name="response/review", text=self._read(ROOT / "responses" / "review.md"))
 
     def question_response(self) -> Template:
         """The sections the interview adds to an L ticket, which records the decisions."""

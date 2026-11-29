@@ -36,6 +36,8 @@ class UnitState(WorktreeState):
     reason: str = ""
     plan: str = ""
     implementations: int = 0
+    reviews: int = 0
+    non_blocking: tuple[str, ...] = ()
 
     @property
     def read_parent(self) -> Ticket:

@@ -29,7 +29,7 @@ from fugue.core.flow import (
     WaitForChecks,
 )
 from fugue.core.gitops import Commits
-from fugue.core.reporting import Ask, OutlineChanged, PlannedStep
+from fugue.core.reporting import Ask, Message, OutlineChanged, PlannedStep
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
@@ -370,11 +370,25 @@ class ReviewNode(UnitStep):
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         review = await state.agents.review(state, deps.reporter)
+        state.non_blocking = review.non_blocking
         if not review.blocking:
             state.reason = ""
+            if review.non_blocking:
+                await deps.reporter.report(
+                    Message(
+                        text=f"{len(review.non_blocking)} non-blocking findings to file later "
+                        f"(filing them is not built yet)",
+                        level="warning",
+                    )
+                )
             return "no blocking findings"
         state.reason = f"The review found {len(review.blocking)} blocking finding(s)"
-        state.feedback = "\n".join(f"- {finding}" for finding in review.blocking)
+        feedback = "\n\n".join(review.blocking)
+        if review.non_blocking:
+            feedback += "\n\nAlso fix these non-blocking points:\n" + "\n".join(
+                f"- {point}" for point in review.non_blocking
+            )
+        state.feedback = feedback
         return state.reason
 
     async def run(self, ctx: Context) -> Next:
@@ -476,9 +490,14 @@ class WaitForChecksNode(UnitStep):
             return f"{len(state.checks.checks)} checks passed"
         failed = ", ".join(check.name for check in state.checks.failed)
         state.reason = f"The checks failed: {failed}"
-        state.feedback = "\n".join(
-            f"- {check.name}: {check.conclusion} {check.url}" for check in state.checks.failed
-        )
+        parts = []
+        for check in state.checks.failed:
+            part = f"## {check.name}: {check.conclusion}\n{check.url}"
+            if check.id is not None:
+                excerpt = await deps.github.pr.check_log(check.id)
+                part += f"\n\n```\n{excerpt}\n```"
+            parts.append(part)
+        state.feedback = "\n\n".join(parts)
         return state.reason
 
     async def run(self, ctx: Context) -> Next:

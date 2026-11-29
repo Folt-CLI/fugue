@@ -23,6 +23,10 @@ Your instructions are the ticket and the **plan** for the unit. The ticket says 
 - Commit your own work in small, focused commits, following the commit rules in the prompt exactly. You cannot push and you leave the hosting service to others. Leave out attribution lines. Never amend, reorder or drop commits that were on the branch before you began.
 - Leave the gate to the orchestrator, who runs it after you commit and hands you what fails.
 
+## Review findings
+
+When you are given findings from a review, they are conversations on the pull request, and the prompt names it. Do not take a finding as true because it was written: read the code and check that it is valid. If it is valid, fix it and say nothing on the pull request. If it is not valid, call `reply` with the id of its conversation from `list_threads` and say why, so the reviewer can check your reason. Non-blocking points that come with them are not conversations: fix them too.
+
 ## Protect other people's work
 
 The working copy may hold changes you did not make.

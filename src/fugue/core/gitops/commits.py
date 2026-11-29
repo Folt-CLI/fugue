@@ -66,6 +66,10 @@ class Commits:
         """The commits on the worktree's branch after `base`, oldest first."""
         return await asyncio.to_thread(self._since, base)
 
+    async def diff_since(self, base: str) -> str:
+        """The changes the branch has made since `base`, as a unified diff."""
+        return await asyncio.to_thread(self._diff_since, base)
+
     async def is_ancestor(self, base: str) -> bool:
         """Whether `base` is still part of the branch: false when the history before it was
         rewritten (a reset, a rebase)."""
@@ -110,6 +114,13 @@ class Commits:
             subject, _, body = commit.message.partition("\n")
             found.append(CommitInfo(sha=str(commit.id), subject=subject, body=body.strip()))
         return list(reversed(found))
+
+    def _diff_since(self, base: str) -> str:
+        repo = self._open()
+        before = repo.get(pygit2.Oid(hex=base))
+        if not isinstance(before, pygit2.Commit):
+            raise RepositoryError(f"{base} is not a commit")
+        return str(repo.diff(before, repo.head.peel(pygit2.Commit)).patch or "")
 
     def _is_ancestor(self, base: str) -> bool:
         repo = self._open()
