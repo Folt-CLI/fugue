@@ -6,6 +6,8 @@ from fugue.errors import GitHubError
 
 
 class ReadDetails(Action):
+    PARTS = ("Read the project fields",)
+
     FIRST = (
         "status",
         "size",
@@ -22,15 +24,18 @@ class ReadDetails(Action):
         """The ticket's fields on the project, with the useful ones first. Without a project, or
         when the ticket is not on it, there is nothing to show and a warning says why; it does not
         stop the run, because moving the status will say so if that matters."""
-        if self.github.config.project is None:
-            return {}
-        try:
-            item = await self.github.project.details(number)
-        except GitHubError as error:
-            await self.reporter.report(
-                Message(text=f"Could not read the project fields: {error}", level="warning")
-            )
-            return {}
+        async with self.part(self.PARTS[0]) as part:
+            if self.github.config.project is None:
+                part.detail = "no project"
+                return {}
+            try:
+                item = await self.github.project.details(number)
+            except GitHubError as error:
+                await self.reporter.report(
+                    Message(text=f"Could not read the project fields: {error}", level="warning")
+                )
+                part.detail = "not read"
+                return {}
         fields = self._ordered(item.fields)
         await self.reporter.report(
             TicketDetails(repository=self.github.slug, number=number, fields=fields)

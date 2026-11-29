@@ -25,6 +25,7 @@ from fugue.core.reporting.events import (
     TicketRead,
     WorktreeReady,
 )
+from fugue.core.reporting.parts import Part
 from fugue.core.reporting.questions import (
     HOLD,
     PERMISSION,
@@ -51,6 +52,7 @@ __all__ = [
     "Message",
     "OutlineChanged",
     "Output",
+    "Part",
     "PartFinished",
     "PartStarted",
     "PlannedStep",

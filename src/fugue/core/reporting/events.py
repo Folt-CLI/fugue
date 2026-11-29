@@ -75,13 +75,13 @@ class PartStarted(Event):
     (`Step.parts`), so an interface can list them before they run."""
 
     kind: Literal["part_started"] = "part_started"
-    step: str
+    step: str = ""  # filled in with the running step when left out
     part: str
 
 
 class PartFinished(Event):
     kind: Literal["part_finished"] = "part_finished"
-    step: str
+    step: str = ""
     part: str
     ok: bool = True
     detail: str = ""

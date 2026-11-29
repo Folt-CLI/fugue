@@ -2,7 +2,17 @@
 
 from pathlib import Path
 
-from fugue.core.reporting import Answer, Answered, Event, Message, Question, Reporter
+from fugue.core.reporting import (
+    Answer,
+    Answered,
+    Event,
+    Message,
+    PartFinished,
+    PartStarted,
+    Question,
+    Reporter,
+    StepStarted,
+)
 
 
 class RunReporter(Reporter):
@@ -22,6 +32,7 @@ class RunReporter(Reporter):
         self._run_id = run_id
         self._flow = flow
         self._record = record
+        self._step = ""
 
     @property
     def can_hold(self) -> bool:  # type: ignore[override]
@@ -33,7 +44,12 @@ class RunReporter(Reporter):
         return self._record
 
     async def report(self, event: Event) -> None:
-        stamped = event.model_copy(update={"run_id": self._run_id, "flow": self._flow})
+        if isinstance(event, StepStarted):
+            self._step = event.step
+        update = {"run_id": self._run_id, "flow": self._flow}
+        if isinstance(event, PartStarted | PartFinished) and not event.step:
+            update["step"] = self._step  # a part belongs to the step that is running
+        stamped = event.model_copy(update=update)
         self._write(stamped)
         await self._inner.report(stamped)
 

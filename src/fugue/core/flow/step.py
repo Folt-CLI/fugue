@@ -7,7 +7,7 @@ from typing import Any, ClassVar
 from pydantic_graph import BaseNode, GraphRunContext
 
 from fugue.core.flow.state import FlowDeps
-from fugue.core.reporting import StepFailed, StepFinished, StepStarted
+from fugue.core.reporting import Part, StepFailed, StepFinished, StepStarted
 from fugue.errors import FlowError, FugueError
 
 
@@ -45,8 +45,14 @@ class Step[StateT, DepsT: FlowDeps[Any], ResultT](BaseNode[StateT, DepsT, Result
     def parts(cls, config: Any) -> tuple[str, ...]:
         """The parts the step is made of, when it has some that are known before it runs, such as
         the checks of a gate. They are listed under the step in the checklist, and the step
-        reports each with `PartStarted` and `PartFinished`."""
+        reports each with `PartStarted` and `PartFinished` (see `Step.part`). Only real operations
+        are parts: an API call, a git command, an agent job. A step with one has none."""
         return ()
+
+    @staticmethod
+    def part(deps: FlowDeps[Any], name: str) -> Part:
+        """A real operation inside this step, reported as a part of it. Name it in `parts` too."""
+        return Part(deps.reporter, name)
 
     @abstractmethod
     async def act(self, state: StateT, deps: DepsT) -> str:

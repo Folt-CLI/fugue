@@ -1,7 +1,7 @@
 """The base of the reusable pieces of a flow."""
 
 from fugue.core.github import Github
-from fugue.core.reporting import Reporter
+from fugue.core.reporting import Part, Reporter
 
 
 class Action:
@@ -15,3 +15,8 @@ class Action:
     def __init__(self, github: Github, reporter: Reporter) -> None:
         self.github = github
         self.reporter = reporter
+
+    def part(self, name: str) -> Part:
+        """A real operation of the step this action runs in, reported as a part of it. Name it in
+        the action's `PARTS` too, so the step can list it before it runs."""
+        return Part(self.reporter, name)

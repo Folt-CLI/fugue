@@ -37,7 +37,7 @@ class UnitFlow(Flow[WorkConfig, UnitState, WorkResult]):
     def steps(self) -> list[StepOutline]:
         """The steps every unit starts with: the rest depend on its Size, which is known once it
         is read, and arrive as an `OutlineChanged` event."""
-        return [StepOutline(node.name) for node in PREFIX]
+        return [StepOutline(node.name, node.parts(self.config)) for node in PREFIX]
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
         state = UnitState(number=number, agents=self.agents)

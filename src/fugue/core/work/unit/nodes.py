@@ -64,6 +64,10 @@ class ReadTicketNode(UnitStep):
 
     name = "Read the ticket"
 
+    @classmethod
+    def parts(cls, config: Any) -> tuple[str, ...]:
+        return (*ReadTicket.PARTS, *ReadDetails.PARTS)
+
     async def act(self, state: UnitState, deps: Deps) -> str:
         state.ticket = await ReadTicket(deps.github, deps.reporter).perform(state.number)
         state.details = await ReadDetails(deps.github, deps.reporter).perform(state.number)
@@ -114,6 +118,10 @@ class ReadParentNode(UnitStep):
     """A unit belongs to an M ticket: its branch, worktree and pull request are the M's."""
 
     name = "Check the parent"
+
+    @classmethod
+    def parts(cls, config: Any) -> tuple[str, ...]:
+        return ReadParent.PARTS
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         state.parent = await ReadParent(deps.github, deps.reporter).perform(state.read_ticket)
@@ -244,12 +252,21 @@ class ImplementNode(UnitStep):
     stage = "implement"
     TRIES = 3
 
+    PARTS = ("Run the implementation agent", "Check the commit message")
+
+    @classmethod
+    def parts(cls, config: Any) -> tuple[str, ...]:
+        return cls.PARTS
+
     async def act(self, state: UnitState, deps: Deps) -> str:
         message = CommitMessage(state.read_ticket, state.read_parent)
         feedback = state.feedback
         for _ in range(self.TRIES):
-            commit = await state.agents.implement(state, feedback)
-            problems = message.problems(commit)
+            async with self.part(deps, self.PARTS[0]):
+                commit = await state.agents.implement(state, feedback)
+            async with self.part(deps, self.PARTS[1]) as part:
+                problems = message.problems(commit)
+                part.detail = "; ".join(problems)
             if not problems:
                 state.commit = commit
                 state.feedback = ""
@@ -270,17 +287,28 @@ class CommitNode(UnitStep):
     name = "Commit the change"
     stage = "commit"
 
+    PARTS = ("Look for changes", "Write the commit")
+
+    @classmethod
+    def parts(cls, config: Any) -> tuple[str, ...]:
+        return cls.PARTS
+
     async def act(self, state: UnitState, deps: Deps) -> str:
         worktree = state.worktree
         if worktree is None or state.commit is None:
             raise FlowError("there is nothing to commit: no worktree or no commit message")
         commits = Commits(worktree.path, deps.github.config.token.get_secret_value())
-        if not await commits.changes():
-            raise FlowError(
-                f"#{state.number} changed nothing: a unit must change something, so it has failed"
-            )
+        async with self.part(deps, self.PARTS[0]) as part:
+            changed = await commits.changes()
+            part.detail = f"{len(changed)} files"
+            if not changed:
+                raise FlowError(
+                    f"#{state.number} changed nothing: a unit must change something, "
+                    f"so it has failed"
+                )
         message = CommitMessage(state.read_ticket, state.read_parent).render(state.commit)
-        sha = await commits.commit(message)
+        async with self.part(deps, self.PARTS[1]):
+            sha = await commits.commit(message)
         state.commits.append(sha)
         return sha[:7]
 
@@ -375,6 +403,10 @@ class PushNode(UnitStep):
 
     name = "Push and open the pull request"
     stage = "push"
+
+    @classmethod
+    def parts(cls, config: Any) -> tuple[str, ...]:
+        return OpenPullRequest.PARTS
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         worktree = state.worktree
