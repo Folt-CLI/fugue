@@ -4,7 +4,7 @@ shapes of state, dependencies and configuration."""
 from fugue.core.flow.actions import (
     Action,
     AskToFix,
-    CloseDelivered,
+    CloseDeveloped,
     LockBranch,
     MergePullRequest,
     MoveStatus,
@@ -30,7 +30,7 @@ __all__ = [
     "Action",
     "AskToFix",
     "Checkpoint",
-    "CloseDelivered",
+    "CloseDeveloped",
     "Flow",
     "FlowConfig",
     "FlowDeps",

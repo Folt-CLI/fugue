@@ -2,7 +2,7 @@
 
 from fugue.core.flow.actions.action import Action
 from fugue.core.flow.actions.ask_to_fix import AskToFix
-from fugue.core.flow.actions.close_delivered import CloseDelivered
+from fugue.core.flow.actions.close_developed import CloseDeveloped
 from fugue.core.flow.actions.lock_branch import LockBranch
 from fugue.core.flow.actions.merge_pull_request import MergePullRequest
 from fugue.core.flow.actions.move_status import MoveStatus
@@ -18,7 +18,7 @@ from fugue.core.flow.actions.wait_for_checks import WaitForChecks
 __all__ = [
     "Action",
     "AskToFix",
-    "CloseDelivered",
+    "CloseDeveloped",
     "LockBranch",
     "MergePullRequest",
     "MoveStatus",

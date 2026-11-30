@@ -39,7 +39,7 @@ class WorkConfig(FlowConfig):
     review_status: str = "S4: In Review"
     done_status: str = "S5: Done"
     disposition_field: str = "Disposition"
-    unit_disposition: str = "Delivered"
+    unit_disposition: str = "Developed"
     parent_disposition: str = "Merged"
     status_field: str = "Status"
     worktree_root: Path | None = None

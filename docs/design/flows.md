@@ -36,7 +36,7 @@ The unit flow has these steps:
 
 **Agreed.** The L and M flows below, and the agents of the unit flow.
 
-**Open.** Merging the M's pull request, and closing the M and its units with their Disposition (`Delivered` for a unit, `Merged` for the M). The actions exist (`MergePullRequest`, `CloseDelivered`, `UnitsLeft`) and are tried, but no flow uses them yet: it is not a unit's job.
+**Open.** Merging the M's pull request, and closing the M and its units with their Disposition (`Developed` for a unit under an M, `Merged` for the M and for a unit that stands alone). The actions exist (`MergePullRequest`, `CloseDeveloped`, `UnitsLeft`) and are tried, but no flow uses them yet: it is not a unit's job.
 
 ## Before every step: the checkpoint
 

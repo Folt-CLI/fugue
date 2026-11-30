@@ -5,7 +5,7 @@ from fugue.core.reporting import Message
 from fugue.models import Ticket
 
 
-class CloseDelivered(Action):
+class CloseDeveloped(Action):
     async def perform(
         self,
         parent: Ticket,
@@ -28,7 +28,7 @@ class CloseDelivered(Action):
         await self._close(parent.number, field, parent_disposition)
         closed.append(parent.number)
         await self.reporter.report(
-            Message(text="Closed " + ", ".join(f"#{n}" for n in closed) + " as delivered")
+            Message(text="Closed " + ", ".join(f"#{n}" for n in closed) + " as developed")
         )
         return closed
 
