@@ -29,9 +29,9 @@
 
 ## Expected Behavior Example
 
-<!-- The outcomes, the failures and the existing behaviour that must stay. Leave this section out when the changes verify themselves. -->
+<!-- Number every item, so the plan and the review can cite "example 2". The outcomes, the failures and the existing behaviour that must stay. Leave this section out when the changes verify themselves. -->
 
-- <An outcome that can be observed when the work is done.>
+1. <An outcome that can be observed when the work is done.>
 
 ## Details
 
