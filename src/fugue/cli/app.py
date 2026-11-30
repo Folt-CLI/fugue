@@ -385,6 +385,12 @@ def root(
     """Drive a ticket to a pull request."""
 
 
+@app.command()
+def version() -> None:
+    """Show the installed version."""
+    _print(f"fugue {__version__}")
+
+
 def _load(config_path: Path | None, repo_root: Path) -> FugueConfig:
     try:
         return load_config(wiring.discover_config(config_path, repo_root))
