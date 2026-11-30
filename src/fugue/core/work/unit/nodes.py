@@ -115,7 +115,8 @@ class ReadTicketNode(UnitStep):
 
 @dataclass
 class ReadParentNode(UnitStep):
-    """A unit belongs to an M ticket: its branch, worktree and pull request are the M's."""
+    """A unit may belong to an M ticket: its branch, worktree and pull request are the M's. A unit
+    with no M is its own delivery, with a branch and a pull request of its own."""
 
     name = "Check the parent"
 
@@ -125,6 +126,8 @@ class ReadParentNode(UnitStep):
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         state.parent = await ReadParent(deps.github, deps.reporter).perform(state.read_ticket)
+        if state.parent is None:
+            return "none: the unit is its own delivery"
         return f"#{state.parent.number} {state.parent.title}"
 
     async def run(self, ctx: Context) -> LockBranchNode:
@@ -139,7 +142,7 @@ class LockBranchNode(UnitStep):
     name = "Lock the branch"
 
     async def act(self, state: UnitState, deps: Deps) -> str:
-        branch = Naming(deps.config.slug_length).branch(state.read_parent)
+        branch = Naming(deps.config.slug_length).branch(state.owner)
         state.lock = await LockBranch(deps.github, deps.reporter).perform(
             branch, run_id=deps.run_id
         )
@@ -158,7 +161,7 @@ class PrepareBranchNode(UnitStep):
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         state.worktree = await PrepareBranch(deps.github, deps.reporter).perform(
-            state.read_parent,
+            state.owner,
             base=deps.config.base_branch,
             root=deps.config.worktree_root,
             slug_length=deps.config.slug_length,
@@ -309,7 +312,7 @@ class CheckCommitsNode(UnitStep):
                     f"so it has failed"
                 )
         problems: list[str] = []
-        message = CommitMessage(state.read_ticket, state.read_parent)
+        message = CommitMessage(state.read_ticket, state.parent)
         async with self.part(deps, self.PARTS[1]) as part:
             for commit in state.commits:
                 problems += message.problems(commit)
@@ -455,7 +458,7 @@ class PushNode(UnitStep):
             commits,
             branch=worktree.branch,
             base=worktree.base,
-            parent=state.read_parent,
+            owner=state.owner,
             unit=state.read_ticket,
         )
         return f"#{state.pull.number}"

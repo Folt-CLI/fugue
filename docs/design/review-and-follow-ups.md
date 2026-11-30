@@ -42,7 +42,7 @@ The reviewer labels each non-blocking finding as one of two kinds. When in doubt
 - **Dedupe:** the backlog is searched first. An existing ticket for the same thing is linked and nothing new is created.
 - **Outside the diff:** a finding about code the unit did not touch becomes an Incident, as the process documents say. A tiny nit in untouched code is not reported at all.
 
-An XS in the backlog without an M parent is an inbox item. `fugue work` refuses it with a clear message until it is attached to an M, because every S and XS needs an M parent.
+An XS in the backlog without an M parent is worked on its own: it is its own delivery, with its own branch and pull request. It can still be attached to an M first when one covers it.
 
 ## When and by whom
 

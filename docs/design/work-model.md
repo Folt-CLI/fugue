@@ -43,7 +43,7 @@ An M ticket builds the logic of one feature, one bug fix or one piece of mainten
 
 Units are small pieces of an M's logic, turned into code.
 
-- **Agreed.** An S or XS must have an M parent. The developer: "S/XS MUST HAVE AN M PARENT".
+- **Agreed.** An S or XS may have an M parent, and may stand alone. A small change to something that already exists, such as adding an option to a command, needs no M to be designed around it. A unit with an M above it is a commit on the M's branch and carries `Agreed in #<M>`. A unit with no M is its own delivery: its own branch named by its own type (`task/<N>-slug`, `test/<N>-slug`, `documentation/<N>-slug`), its own ready pull request titled `<unit type>[#<N>]: <title>` with no `## Units` list, and its own commit tag. The ticket is then the whole contract and has no `Agreed in #<M>` section. It is created by the developer, or by `fugue new`, with no Delegator. The rule mirrors an M standing without an L when an L that covers the functionality already exists.
 - **Agreed.** They are always automatic. There are no triggers and no questions, because the logic comes from the M. The developer: "There will be no triggers under S/XS they will ALWAYS be automatic BECAUSE the logic comes from the M tickets".
 - **Agreed.** The plan agent reads the logic and plans the unit concisely: which files, and how. It does not explore.
 - **Agreed.** The implementation agent reads the plan and the ticket and writes the code.
@@ -140,7 +140,7 @@ The agreed status values are `S0: To Do`, `S1: In Analysis`, `S2: Ready for Impl
 
 ## Parents and the backlog
 
-- **Agreed.** An S or XS has an M parent. An M may have an L parent, an Epic parent, or none. An L sits under an Epic or none.
+- **Agreed.** An S or XS may have an M parent or none. An M may have an L parent, an Epic parent, or none. An L sits under an Epic or none.
 - **Agreed.** A parent waits for its closed children, so work that is not part of a release is never filed under a release's L or Epic. Follow-ups from a review go to the `Backlog` milestone with no parent. See [Review and follow-ups](review-and-follow-ups.md).
 - **Agreed.** When a relevant M is created later, backlog tickets can be moved under it. The developer: "Have them in the backlog, and when relevant M tickets get created they can be moved."
 

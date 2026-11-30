@@ -37,7 +37,7 @@ The work flow runs: read the ticket, read its project fields, move the status, p
 In the order the developer's decisions suggest building them.
 
 1. **Route by type.** Epic is refused. Question and Incident go to the L flow. Feature, Bug and Maintenance go to the M flow. Task, Test and Documentation go to the unit flow. A mismatch of type and size stops with a message.
-2. **The unit's parent check.** Read a ticket's parent, and refuse an S or XS with no M parent.
+2. **The unit's parent check.** Read a ticket's parent. An S or XS with no parent is its own delivery.
 3. **One worktree and one branch per M**, a lock per M, units as commits with the tag rules, a ready pull request after the first push.
 4. **The agent layer.** Jobs, adapters for the Claude SDK and the Codex SDK, the hook that refuses commits, structured output, the template check with a retry.
 5. **The unit flow end to end.** Plan, implement, gate with repair, review for an S, commit and push.
@@ -136,6 +136,7 @@ Everything the developer decided, in order. A quotation is the developer's own w
 67. A Delegator agent, part of the M flow and later of the L flow, splits an M into units and an L into M tickets, and writes the unit tickets. Agreed, not built.
 68. The Delegator writes a unit's Component, on the Component issue field, when it creates the ticket. A unit has one component, and an M or an L may have several. The plan does not name it, and the unit ticket's Target has no Component line. The plan agent still reads the M ticket and its logic. The unit ticket keeps its short `Agreed in #M` list, and `plan.md` has no agreed section.
 69. The ticket holds the behaviour and the plan does the search. A Changes entry in the plan is one checked place: file and symbol, the number of the Work To Be Done item it carries out, the code to follow, and what the ticket cannot know. The plan restates no behaviour and holds no source code, and Context lists the files the implementer opens. The planner reads by symbol or range and stops when every item has a place. A missing logic file alone does not promote a unit. The ticket's Work To Be Done items are numbered.
+70. An S or XS may stand alone, with no M parent, the way an M may stand without an L when the functionality already exists. A standalone unit is its own delivery: its own branch named by its type, its own ready pull request titled `<unit type>[#N]: <title>` with no `## Units` list, its own commit tag, no `Agreed in #M` section, and `Merged` as its disposition. Decision 56 changes: an S or XS needs no M parent.
 
 ### Unaddressed until this write-up
 

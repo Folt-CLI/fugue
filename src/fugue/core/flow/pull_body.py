@@ -1,4 +1,4 @@
-"""The pull request of an M: its title, and the list of its units in the description."""
+"""The pull request of an M or of a unit that stands alone: its title and description."""
 
 import re
 
@@ -9,20 +9,25 @@ class PullBody:
     """The description of an M's pull request. It holds one line for each unit that was pushed,
     under a `## Units` heading, and keeps whatever else was written there.
 
-        body = PullBody.empty(parent)
+        body = PullBody.empty(owner, unit)
         body = PullBody.with_unit(body, unit)
     """
 
     HEADING = "## Units"
 
     @staticmethod
-    def title(parent: Ticket) -> str:
-        """`Feature[#5]: <the M's title>`."""
-        return f"{parent.issue_type}[#{parent.number}]: {parent.title}"
+    def title(owner: Ticket) -> str:
+        """`Feature[#5]: <the M's title>`, or `Task[#7]: <the unit's title>` for a unit that
+        stands alone."""
+        return f"{owner.issue_type}[#{owner.number}]: {owner.title}"
 
     @classmethod
-    def empty(cls, parent: Ticket) -> str:
-        return f"{cls.HEADING}\n\n"
+    def empty(cls, owner: Ticket, unit: Ticket) -> str:
+        """The description of a new pull request: the unit's list under an M, and a line naming
+        the ticket when the unit stands alone."""
+        if owner.number == unit.number:
+            return f"Delivers #{unit.number}.\n"
+        return cls.with_unit(f"{cls.HEADING}\n\n", unit)
 
     @classmethod
     def with_unit(cls, body: str, unit: Ticket) -> str:

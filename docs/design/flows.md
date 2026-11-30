@@ -20,14 +20,14 @@ A ticket with no type, or a type with no flow, is refused with a message that sa
 The unit flow has these steps:
 
 1. Read the ticket, and the project's fields for it. A closed ticket is refused, and so is one whose status is not `S0: To Do`. Its Size must be XS or S (it is asked when missing).
-2. Check the parent. A unit must have a parent that is a Feature, Bug or Maintenance, and it must be open. When the M says `Builds on #N` and #N is still open, the run is refused until #N is closed, because the M's code would be missing from the base branch.
+2. Check the parent. A unit may have none: it is then its own delivery, with its own branch, lock and pull request. A parent must be a Feature, Bug or Maintenance, and it must be open. When the M says `Builds on #N` and #N is still open, the run is refused until #N is closed, because the M's code would be missing from the base branch.
 3. Lock the branch. The lock is a file in Git's own folder, so it never shows as a change. A branch worked by a live run is refused. A lock left by a run that is gone is taken over only when the developer says yes.
-4. Prepare the branch and the worktree, for the M: `<type>/<M>-<slug>`. Fugue fetches the branch from origin. When it exists there and the worktree exists, the worktree is reset to it. When the worktree is missing it is created from it. When the branch is not on origin it is created from the base branch. A worktree with uncommitted changes, or a branch with commits origin does not have, is refused, so nothing local is lost.
+4. Prepare the branch and the worktree, for the M: `<type>/<M>-<slug>`, or for a unit with no M, its own: `<unit type>/<N>-<slug>`. Fugue fetches the branch from origin. When it exists there and the worktree exists, the worktree is reset to it. When the worktree is missing it is created from it. When the branch is not on origin it is created from the base branch. A worktree with uncommitted changes, or a branch with commits origin does not have, is refused, so nothing local is lost.
 5. The stages. XS goes through: start the analysis (S1), plan, mark ready (S2), start the implementation (S3), implement, check the commits, gate, push, wait for the checks, mark done (S5). S adds start the review (S4) and review after the push. Plan, implementation and review are done by the unit's agents (`UnitAgents`). With no agent set the plan and the review are skipped, and the implementation stops the run, because nothing could change. Because the run asks before each step, it can be stopped at S2 to read the plan.
    - **Implement.** The agent changes the code and commits it in the worktree. It may make several commits.
    - **Check the commits.** Fugue looks at the commits made since the run began (`base_head`). With no commit and nothing changed, the unit has failed and the run stops. Each message must follow the commit rules. Uncommitted files go back to the agent, which checks they are leftovers and deletes them, or commits what belongs. The history before the run must be intact (no reset or rebase past it), or the run stops. A wrong commit goes back to the agent, up to three times, then the run stops.
    - **Gate.** The checks run in the worktree. A failure sends the unit back to the implementation with the results; the commits stay and nothing is pushed.
-   - **Push.** The branch is pushed (never forced; a rejected push is an error). The M's pull request is opened ready for review, titled after the M, on the first push. Later units are added to its `## Units` list. A failure to update the list is a warning.
+   - **Push.** The branch is pushed (never forced; a rejected push is an error). The M's pull request is opened ready for review, titled after the M, on the first push. Later units are added to its `## Units` list. A failure to update the list is a warning. A unit with no M gets its own pull request, titled `<unit type>[#<N>]: <title>`, with no list.
    - **Review (S).** The reviewer reads the unit's commits, from the head before the run to now. A blocking finding sends the unit back to the implementation (S3).
    - **Checks.** Fugue waits for the pull request's checks on the pushed commit (`work.ci_timeout`, `work.ci_interval`). When none appear within `work.ci_grace` seconds the repository is taken to have none, with a warning. A failed check sends the unit back to the implementation.
    - **Done.** When the checks pass the unit moves to S5 and the run ends. The unit stays open, with no Disposition. A unit never merges anything: the pull request belongs to the M.
@@ -110,10 +110,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[Read the ticket] --> P{Has an M parent?}
-    P -- no --> X[Stop: attach it to an M first]
-    P -- yes --> B[Move the status]
-    B --> C[Open the M's worktree, take its lock]
+    A[Read the ticket] --> B[Move the status]
+    B --> C[Open the owner's worktree, take its lock]
     C --> D[Plan agent reads the logic]
     D --> E{Fits the logic?}
     E -- no --> F[Promote and stop]
@@ -127,9 +125,9 @@ flowchart TD
     I -- no --> K
 ```
 
-1. Read the ticket. Refuse it with a clear message when it has no M parent. A ticket in the backlog without a parent can be read but not worked until it is attached to an M.
+1. Read the ticket. A ticket with no parent is worked as its own delivery.
 2. Move the status.
-3. Open the M's worktree. Units of one M run one at a time, so a lock is taken. Units of different Ms can run in parallel.
+3. Open the worktree of the M, or of the unit itself when it has no M. Units of one M run one at a time, so a lock is taken. Units of different Ms can run in parallel.
 4. Plan. The plan agent reads the ticket and the logic it cites and writes the plan. It may promote the ticket (XS to S, S to M) and stop.
 5. Implement. The implementation agent works on the M's branch and leaves uncommitted changes.
 6. Gate. The configured checks run, every one even after a failure, and the output streams to the STDOUT and STDERR windows. A failure goes back to the implementer with the failing output, and the gate runs again. **Open.** The limit on repair rounds. In the earlier docs, reaching the repair limit re-sized an S to an M.

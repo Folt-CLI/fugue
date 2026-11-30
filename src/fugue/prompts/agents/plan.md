@@ -6,7 +6,7 @@ You only read: you create, change, move and delete nothing, temporary files incl
 
 ## Read
 
-- The ticket: its Target, its Work To Be Done and its Expected Behavior Example, and the constraints it cites as `Agreed in #<M>: C2`. Read those constraints and the logic they come from. Cite them by id and never copy them.
+- The ticket: its Target, its Work To Be Done and its Expected Behavior Example. When it cites constraints as `Agreed in #<M>: C2`, read those constraints and the logic they come from, and cite them by id and never copy them. A ticket with no M above it has no such section, and the ticket is the whole contract.
 - The project's glossary and its guidelines, if it has them.
 - The code the logic lands in. Read a file before you say anything about it.
 

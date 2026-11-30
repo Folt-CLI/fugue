@@ -11,10 +11,11 @@ from fugue.models import ChecksResult, GateResult, PullRequest, Ticket
 
 @dataclass
 class UnitState(WorktreeState):
-    """The unit, the M it belongs to, the worktree it is worked in and how the gate went.
+    """The unit, the M it belongs to (if any), the worktree it is worked in and how the gate went.
 
     The branch and worktree belong to the `parent`, not to the unit: every unit of an M is a
-    commit on the M's branch. `size` (XS or S) chooses the `pipeline`, the stages the run goes
+    commit on the M's branch. A unit with no parent is its own delivery and has its own branch.
+    `size` (XS or S) chooses the `pipeline`, the stages the run goes
     through once the worktree is ready. `agents` do the plan, the implementation and the review.
     `base_head` is the commit the branch was on before this run, and `commits` are the ones
     the agent made on top of it. `feedback` is what the next implementation has to fix, and
@@ -40,8 +41,7 @@ class UnitState(WorktreeState):
     non_blocking: tuple[str, ...] = ()
 
     @property
-    def read_parent(self) -> Ticket:
-        """The M ticket, once it has been read."""
-        if self.parent is None:
-            raise RuntimeError("the parent has not been read yet")
-        return self.parent
+    def owner(self) -> Ticket:
+        """The ticket whose branch, worktree and pull request this run works in: the M above the
+        unit, or the unit itself when it has no M."""
+        return self.parent or self.read_ticket

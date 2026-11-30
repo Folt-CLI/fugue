@@ -1,4 +1,4 @@
-"""Read the M ticket a unit belongs to."""
+"""Read the M ticket a unit belongs to, if it has one."""
 
 import re
 
@@ -13,20 +13,21 @@ class ReadParent(Action):
 
     BUILDS_ON = re.compile(r"Builds on[:\s]+((?:#\d+[,\s]*(?:and\s+)?)+)", re.IGNORECASE)
 
-    async def perform(self, unit: Ticket) -> Ticket:
-        """The parent of a unit. A unit must have an M parent (a Feature, Bug or Maintenance),
-        and it must be open. An M that builds on another M waits until that one is closed, since
-        its branch would be missing that code."""
+    async def perform(self, unit: Ticket) -> Ticket | None:
+        """The parent of a unit, or None when it has none: a unit may stand alone, and then it is
+        its own delivery. A parent must be an M (a Feature, Bug or Maintenance) and open. An M
+        that builds on another M waits until that one is closed, since its branch would be missing
+        that code."""
         # Imported here: `core.work` uses the flow package, so the route cannot be a top import.
         from fugue.core.work.route import Route
 
         async with self.part(self.PARTS[0]):
             parent = await self.github.issue.parent(unit.number)
         if parent is None:
-            raise FlowError(
-                f"#{unit.number} has no parent: a {unit.issue_type} belongs to an M ticket "
-                f"(a Feature, Bug or Maintenance). Add it as a sub-issue of one."
+            await self.reporter.report(
+                Message(text=f"#{unit.number} has no parent: it is its own delivery")
             )
+            return None
         if not Route.is_logic(parent.issue_type):
             kind = parent.issue_type or "ticket with no type"
             raise FlowError(

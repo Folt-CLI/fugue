@@ -11,13 +11,15 @@ class OpenPullRequest(Action):
     PARTS = ("Push the branch", "Find the pull request", "Open or update the pull request")
 
     async def perform(
-        self, commits: Commits, *, branch: str, base: str, parent: Ticket, unit: Ticket
+        self, commits: Commits, *, branch: str, base: str, owner: Ticket, unit: Ticket
     ) -> PullRequest:
         """Push `branch`, then make sure its pull request lists `unit`.
 
-        The pull request is the M's: one for the branch, opened ready for review on the first push
-        and titled after the M. Later units are added to its description. A failure to update the
-        description is a warning, because the push is already done."""
+        The pull request is the owner's: one for the branch, opened ready for review on the first
+        push and titled after the owner, the M above the unit or the unit itself when it has none.
+        An M's description lists its units, and each later unit is added to it. A unit that is its
+        own owner has no list. A failure to update the description is a warning, because the push
+        is already done."""
         async with self.part(self.PARTS[0]):
             await commits.push(branch)
         await self.reporter.report(Message(text=f"Pushed {branch}"))
@@ -26,12 +28,15 @@ class OpenPullRequest(Action):
         async with self.part(self.PARTS[2]) as part:
             if pull is None:
                 pull = await self.github.pr.create(
-                    PullBody.title(parent),
-                    PullBody.with_unit(PullBody.empty(parent), unit),
+                    PullBody.title(owner),
+                    PullBody.empty(owner, unit),
                     head=branch,
                     base=base,
                 )
                 part.detail = f"opened #{pull.number}"
+                return pull
+            if owner.number == unit.number:
+                part.detail = f"#{pull.number} updated by the push"
                 return pull
             body = PullBody.with_unit(pull.body, unit)
             if body == pull.body:

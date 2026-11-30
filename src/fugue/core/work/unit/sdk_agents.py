@@ -57,12 +57,12 @@ class SdkUnitAgents(UnitAgents):
         """Read the ticket and the M's logic and the code, and write the plan on the unit's
         ticket. A plan agent that finds the unit is bigger than sized says so and the run
         stops, because promotion is not built."""
-        unit, parent = state.read_ticket, state.read_parent
+        unit, parent = state.read_ticket, state.parent
         worktree = state.worktree
         if worktree is None:
             raise FlowError("there is no worktree for the plan agent to read")
         template = self._prompts.artifact("plan")
-        logic = await self._github.artifact.find(parent.number, LOGIC_NAME)
+        logic = await self._github.artifact.find(parent.number, LOGIC_NAME) if parent else None
         job = Job(
             role=Role.PLAN,
             name="plan",
@@ -100,7 +100,7 @@ class SdkUnitAgents(UnitAgents):
         """Change the code in the worktree and commit it there. The agent reads the plan from the
         unit's ticket, and what it has to fix (a failed gate, a review, the checks, a wrong commit)
         comes with the input. It cannot push: Fugue pushes after the gate."""
-        unit, parent, worktree = state.read_ticket, state.read_parent, state.worktree
+        unit, parent, worktree = state.read_ticket, state.parent, state.worktree
         if worktree is None:
             raise FlowError("there is no worktree for the implementation agent to work in")
         plan = await self._github.artifact.find(unit.number, PLAN_NAME)
@@ -212,7 +212,12 @@ class SdkUnitAgents(UnitAgents):
         )
 
     @staticmethod
-    def _plan_input(unit: Ticket, parent: Ticket, logic: str | None) -> str:
+    def _plan_input(unit: Ticket, parent: Ticket | None, logic: str | None) -> str:
+        if parent is None:
+            return (
+                "Plan this unit. It has no M ticket above it: the ticket is the whole contract.\n\n"
+                f"# Ticket #{unit.number}: {unit.title}\n\n{unit.body}\n"
+            )
         found = logic or (
             f"There is no `{LOGIC_NAME}` on #{parent.number}. Plan from the ticket and from the "
             f"M ticket above, and say in the plan what you could not find."

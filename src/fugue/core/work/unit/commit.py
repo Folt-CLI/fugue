@@ -10,8 +10,8 @@ class CommitMessage:
     """The rules for the commits of a unit: `<Tag>[#<unit>]: <title>`, a blank line, then a body.
 
     The tag is the type of the M for a Task (`Feature`, `Bug`, `Maintenance`), and the unit's own
-    type for a Test or a Documentation. The number is the unit's own, so each unit finds its
-    commits.
+    type for a Test or a Documentation, or for any unit that has no M. The number is the unit's
+    own, so each unit finds its commits.
 
         message = CommitMessage(unit, parent)
         message.expected                  # `Feature[#12]: `, what every subject starts with
@@ -24,14 +24,14 @@ class CommitMessage:
         r"\b(claude|codex|anthropic|openai|chatgpt|gpt-?\d*|gemini|copilot|llm)\b", re.IGNORECASE
     )
 
-    def __init__(self, unit: Ticket, parent: Ticket) -> None:
+    def __init__(self, unit: Ticket, parent: Ticket | None) -> None:
         self._unit = unit
         self._parent = parent
 
     @property
     def tag(self) -> str:
         """The type written before the number."""
-        if self._unit.issue_type in self.OWN_TAG:
+        if self._parent is None or self._unit.issue_type in self.OWN_TAG:
             return self._unit.issue_type
         return self._parent.issue_type
 
