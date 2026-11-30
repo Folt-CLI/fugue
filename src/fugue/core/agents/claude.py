@@ -1,0 +1,191 @@
+"""The Claude adapter: runs a job on the Claude Agent SDK, which drives the local Claude Code.
+
+It uses the login Claude Code already has; Fugue never handles credentials. Claude Code's own
+settings of the user are not loaded (`setting_sources=["project"]` loads only the repository's own
+CLAUDE.md and project settings), and the session is told not to add a co-author line.
+"""
+
+import json
+import os
+import re
+from collections.abc import Sequence
+from typing import Any, ClassVar, cast
+
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ClaudeSDKClient,
+    ClaudeSDKError,
+    CLINotFoundError,
+    HookContext,
+    HookInput,
+    HookJSONOutput,
+    HookMatcher,
+    ResultMessage,
+    TextBlock,
+    ToolUseBlock,
+    create_sdk_mcp_server,
+    tool,
+)
+
+from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output
+from fugue.core.agents.job import Access, Job
+from fugue.core.agents.tools import Tool
+from fugue.errors import AgentError
+
+SERVER = "fugue"
+"""The name of the server that carries Fugue's own tools; a tool is `mcp__fugue__<name>`."""
+
+
+class ClaudeSession(AgentSession):
+    def __init__(self, client: ClaudeSDKClient, job: Job, output: Output) -> None:
+        self._client = client
+        self._job = job
+        self._output = output
+
+    async def send(self, message: str) -> str:
+        try:
+            await self._client.query(message)
+            return await self._answer()
+        except CLINotFoundError as error:
+            raise AgentError(
+                "Claude Code was not found: install it and sign in with `claude`"
+            ) from error
+        except ClaudeSDKError as error:
+            raise AgentError(f"the {self._job.name} agent failed: {error}") from error
+
+    async def close(self) -> None:
+        await self._client.disconnect()
+
+    async def _answer(self) -> str:
+        spoken: list[str] = []
+        async for message in self._client.receive_response():
+            if isinstance(message, AssistantMessage):
+                for block in message.content:
+                    if isinstance(block, TextBlock) and block.text.strip():
+                        spoken.append(block.text)
+                        await self._output(block.text)
+                    elif isinstance(block, ToolUseBlock):
+                        await self._output(f"▸ {block.name} {self._brief(block.input)}")
+            elif isinstance(message, ResultMessage):
+                if message.is_error:
+                    raise AgentError(self._failure(message))
+                return (message.result or "\n\n".join(spoken)).strip()
+        raise AgentError(f"the {self._job.name} agent ended without an answer")
+
+    def _failure(self, result: ResultMessage) -> str:
+        reason = result.result or "; ".join(result.errors or []) or result.subtype
+        hint = ""
+        if result.api_error_status in (401, 403) or "login" in reason.casefold():
+            hint = ". Sign in with `claude` and try again"
+        return f"the {self._job.name} agent failed: {reason}{hint}"
+
+    @staticmethod
+    def _brief(arguments: dict[str, Any]) -> str:
+        """What a tool was asked, in one short line."""
+        text = " ".join(str(value) for value in arguments.values())
+        return text if len(text) <= 100 else text[:97] + "..."
+
+
+class ClaudeAdapter(AgentAdapter):
+    name = "claude"
+
+    READ_TOOLS: ClassVar[tuple[str, ...]] = ("Read", "Glob", "Grep")
+    WRITE_TOOLS: ClassVar[tuple[str, ...]] = ("Read", "Edit", "Write", "Glob", "Grep", "Bash")
+    READ_COMMANDS: ClassVar[tuple[str, ...]] = (
+        "git log",
+        "git diff",
+        "git show",
+        "git status",
+        "git blame",
+        "git ls-files",
+        "git rev-parse",
+        "ls",
+    )
+    """The only commands a read-only agent may run."""
+    FORBIDDEN: ClassVar[re.Pattern[str]] = re.compile(r"\bgit\b[^;&|]*\bpush\b|(^|[;&|\s])gh\b")
+    """What an agent that may write must never run: pushing is Fugue's job, and `gh` reaches
+    GitHub with the person's own login."""
+    SETTINGS: ClassVar[str] = json.dumps({"attribution": {"commit": "", "pr": ""}})
+    """No `Co-Authored-By` line on commits, and no footer on pull requests."""
+
+    async def open(self, job: Job, output: Output) -> AgentSession:
+        client = ClaudeSDKClient(self._options(job))
+        try:
+            await client.connect()
+        except CLINotFoundError as error:
+            raise AgentError(
+                "Claude Code was not found: install it and sign in with `claude`"
+            ) from error
+        except ClaudeSDKError as error:
+            raise AgentError(f"the {job.name} agent could not start: {error}") from error
+        return ClaudeSession(client, job, output)
+
+    # ----- inside -----
+
+    def _options(self, job: Job) -> ClaudeAgentOptions:
+        writes = job.access is Access.WORKTREE
+        built_in = self.WRITE_TOOLS if writes else (*self.READ_TOOLS, "Bash")
+        allowed = (
+            list(self.WRITE_TOOLS)
+            if writes
+            else [
+                *self.READ_TOOLS,
+                *(f"Bash({command}:*)" for command in self.READ_COMMANDS),
+            ]
+        )
+        servers: dict[str, Any] = {}
+        if job.tools:
+            servers[SERVER] = self._server(job.tools)
+            allowed += [f"mcp__{SERVER}__{item.name}" for item in job.tools]
+        for server in job.servers:
+            servers[server.name] = {
+                "type": "stdio",
+                "command": server.command,
+                "args": list(server.args),
+                "env": {name: os.environ[name] for name in server.env_vars if name in os.environ},
+            }
+            allowed.append(f"mcp__{server.name}")
+        return ClaudeAgentOptions(
+            system_prompt={"type": "preset", "preset": "claude_code", "append": job.instructions},
+            cwd=job.cwd,
+            tools=list(built_in),
+            allowed_tools=allowed,
+            permission_mode="dontAsk",
+            mcp_servers=servers,
+            strict_mcp_config=True,
+            setting_sources=["project"],
+            settings=self.SETTINGS,
+            model=job.model,
+            max_turns=job.max_turns,
+            hooks={"PreToolUse": [HookMatcher(matcher="Bash", hooks=[self._guard])]}
+            if writes
+            else None,
+        )
+
+    async def _guard(
+        self, data: HookInput, tool_use_id: str | None, context: HookContext
+    ) -> HookJSONOutput:
+        """Refuse a command that pushes or reaches GitHub."""
+        command = str((cast(dict[str, Any], data).get("tool_input") or {}).get("command", ""))
+        if self.FORBIDDEN.search(command):
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": "Pushing and GitHub are done by Fugue, not by you.",
+                }
+            }
+        return {}
+
+    @staticmethod
+    def _server(tools: Sequence[Tool]) -> Any:
+        wrapped = []
+        for item in tools:
+
+            @tool(item.name, item.description, item.schema)
+            async def call(arguments: dict[str, Any], _item: Tool = item) -> dict[str, Any]:
+                return {"content": [{"type": "text", "text": await _item.run(arguments)}]}
+
+            wrapped.append(call)
+        return create_sdk_mcp_server(SERVER, tools=wrapped)

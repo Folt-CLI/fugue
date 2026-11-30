@@ -1,0 +1,112 @@
+"""Run a job on the adapter that is set for its role, and make sure the answer is right."""
+
+import asyncio
+import re
+from collections.abc import Mapping
+
+from fugue.core.agents.adapter import AgentAdapter, AgentSession
+from fugue.core.agents.job import Job
+from fugue.core.agents.prompts import Role
+from fugue.core.reporting import AgentFinished, AgentStarted, Output, Reporter
+from fugue.errors import AgentError, ConfigError
+
+DEFAULT_PROVIDERS: Mapping[Role, str] = {
+    Role.INTERVIEW: "claude",
+    Role.LOGIC: "claude",
+    Role.PLAN: "claude",
+    Role.IMPLEMENTATION: "codex",
+    Role.REVIEWER: "codex",
+}
+"""The SDK that takes each role unless it is set otherwise: Claude analyses, Codex builds and
+reviews."""
+
+
+class AgentRunner:
+    """Runs jobs.
+
+        runner = AgentRunner({"claude": ClaudeAdapter(), "codex": CodexAdapter()})
+        answer = await runner.run(job, reporter)
+
+    The adapter is chosen by the job's role. The agent is reported as started and finished, and
+    what it writes is passed on as it is written. When the job has a template and the answer
+    does not follow it, the agent is told what is missing in the same session and asked for the
+    whole answer again, up to `RETRIES` times; after that the job fails.
+    """
+
+    RETRIES = 3
+
+    def __init__(
+        self,
+        adapters: Mapping[str, AgentAdapter],
+        providers: Mapping[Role, str] | None = None,
+    ) -> None:
+        self._adapters = dict(adapters)
+        self._providers = {**DEFAULT_PROVIDERS, **(providers or {})}
+
+    def adapter_for(self, role: Role) -> AgentAdapter:
+        """The adapter that takes this role."""
+        provider = self._providers[role]
+        adapter = self._adapters.get(provider)
+        if adapter is None:
+            raise ConfigError(
+                f"the {role.value} agent is set to {provider!r}, which is not available. "
+                f"Available: {', '.join(self._adapters) or 'none'}"
+            )
+        return adapter
+
+    async def run(self, job: Job, reporter: Reporter) -> str:
+        """The agent's answer to the job, checked against its template."""
+        adapter = self.adapter_for(job.role)
+        await reporter.report(AgentStarted(agent=job.name, role=job.role.value))
+        failed = True
+        try:
+
+            async def show(text: str) -> None:
+                await reporter.report(Output(stream="ai", text=text, agent=job.name))
+
+            session = await adapter.open(job, show)
+            try:
+                answer = await self._ask(session, job, job.input)
+                for attempt in range(self.RETRIES + 1):
+                    problems = self._problems(job, answer)
+                    if not problems:
+                        failed = False
+                        return answer
+                    if attempt == self.RETRIES:
+                        raise AgentError(
+                            f"the {job.name} agent's answer still does not follow "
+                            f"{job.template.name if job.template else 'its template'} after "
+                            f"{self.RETRIES} tries: {'; '.join(problems)}"
+                        )
+                    answer = await self._ask(session, job, self._correction(problems))
+                raise AssertionError("unreachable")  # the loop always returns or raises
+            finally:
+                await session.close()
+        finally:
+            await reporter.report(AgentFinished(agent=job.name, failed=failed))
+
+    @staticmethod
+    def _problems(job: Job, answer: str) -> list[str]:
+        if job.template is None or (job.also_accepts and re.match(job.also_accepts, answer)):
+            return []
+        problems = job.template.missing(answer)
+        if not problems and job.check is not None:
+            problems = job.check(answer)
+        return problems
+
+    @staticmethod
+    async def _ask(session: AgentSession, job: Job, message: str) -> str:
+        try:
+            return await asyncio.wait_for(session.send(message), job.timeout)
+        except TimeoutError:
+            raise AgentError(
+                f"the {job.name} agent did not answer in {job.timeout:.0f} seconds"
+            ) from None
+
+    @staticmethod
+    def _correction(problems: list[str]) -> str:
+        return (
+            "Your answer does not follow the template:\n"
+            + "\n".join(f"- {problem}" for problem in problems)
+            + "\n\nSend the whole answer again, following the template exactly."
+        )
