@@ -121,7 +121,7 @@ The developer's definition: "a RESPONSE and an ARTIFACT. Response: directly for 
 ### Artifacts
 
 - `artifacts/logic.md`: the specifics of an M's logic. Builds on (optional), Flow (Mermaid), States (optional), Rules (a table), Edge and failure cases (a table), Constraints with ids, Context (optional).
-- `artifacts/plan.md`: the unit's plan, which is the agent-facing Details of the unit's ticket. Context, Changes (where it is expected, not a limit), Edge cases (only when there are any), Backwards compatibility (only when the M or L ticket or their logic calls for it), Do not change (only when something depends on it), Verification (command, expected output, and which expected behavior example, edge case or compatibility item it proves). It has no opening line naming the ticket.
+- `artifacts/plan.md`: the unit's plan, which is the agent-facing Details of the unit's ticket. Context (the files the implementer opens), Changes (one checked place per entry, citing the Work To Be Done item, where it is expected and not a limit), Edge cases (only when there are any), Backwards compatibility (only when the M or L ticket or their logic calls for it), Do not change (only when something depends on it), Verification (command, expected output, and which expected behavior example, edge case or compatibility item it proves). It has no opening line naming the ticket.
 
 
 ## Research behind the templates

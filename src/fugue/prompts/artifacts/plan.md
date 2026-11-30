@@ -4,13 +4,13 @@
 
 ## Context
 
-<Where the change lives and how the project already does this kind of thing: the files and symbols involved and the existing code to follow, each fact with `path:line`. Add what the implementer could not find in a minute.>
+<The files the implementer opens, and the existing code to follow, each fact with `path:line`. Say that other files need not be read. Add what the implementer could not find in a minute.>
 
 ## Changes
 
-<!-- This says where the change is expected. The implementer also changes whatever else the work needs. -->
+<!-- One entry per place the change lands, each checked in the code. This says where the change is expected. The implementer also changes whatever else the work needs. Nothing here is optional: a file that needs no change is left out. Do not restate the ticket's behaviour and write no source code. -->
 
-- `<path>`: <the behaviour this file changes to, in one line, with the symbol.>
+- `<path>`, `<symbol>`: item <N> of Work To Be Done. Follow `<path:line>`. <What the ticket cannot know: the signature, the helper to reuse, the ordering, the trap. Exact text only where exactness is the decision.>
 
 ## Edge cases
 

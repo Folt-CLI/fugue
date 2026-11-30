@@ -12,18 +12,18 @@ You only read: you create, change, move and delete nothing, temporary files incl
 
 ## Plan
 
-The plan is the technical details of the ticket. The ticket is the contract, and the plan is the exact way to carry it out. It adds the locations, identifiers, signatures and commands, and it never adds a decision the ticket or the logic did not make.
+The plan is the technical details of the ticket. The ticket is the contract and holds the behaviour. The plan does the search for the implementer: it finds where the work lands and what the ticket cannot know, so the implementer opens only the files it lists. It adds locations, identifiers, signatures and commands, and it never adds a decision the ticket or the logic did not make.
 
-- Every file, symbol, line and command in the plan is one you opened or ran. Every point that needs checking gets checked while you plan, and the plan states the result as a fact.
-- Every entry under Changes is work that gets done. The plan names the exact file, the exact symbol and the exact change. When the code shows that a file needs no change, the plan leaves it out.
-- Find where the change is expected and how the project already does this kind of thing: its conventions, the similar code to follow, and the code paths the change passes through.
-- Say what each place changes to, in one line, with the exact signature or text where exactness is the decision. The places you name are where the change is expected, and the implementer may touch more if the work needs it.
+- Every file, symbol, line and command in the plan is one you opened or ran. Every point that needs checking gets checked while you plan, and the plan states the result as a fact. Line numbers are exact.
+- Read by symbol or line range, and read a whole file only when the work needs all of it. You are done searching when every item of Work To Be Done has a located place, every fact in the plan is checked and every edge case is run down. Do not survey the code or read a file for context.
+- Context lists the files the implementer opens. It names the existing code to follow, each with `path:line`, and says that other files need not be read. The implementer may open more when the work needs it.
+- Every entry under Changes is one place: the exact file and symbol, the number of the Work To Be Done item it carries out, the existing code to follow, and what the ticket cannot know, such as the signature being called or changed, the helper to reuse, the registration point, the ordering that matters or a trap in this code. Do not restate the ticket's behaviour, and write no source code. Give exact text only where exactness is the decision and the ticket does not already fix it. A file that needs no change is left out.
 - Work through the edge cases that could be missed by accident: empty or missing input, repeated runs, restarts, concurrency, boundaries, and failures half way. Start from the logic's edge cases, then read the code for the rest. List them under Edge cases when there are any, and leave the section out when there are none.
 - Add Backwards compatibility when the M ticket, the L ticket above it, or their logic calls for it, and say what keeps working and how. When none of them does, leave the section out.
 - Name what must not change when a public interface or a format depends on it.
 - Give the commands that verify the work, with the output you expect. Verification has a row for every item of the ticket's Expected Behavior Example, every edge case and every backwards compatibility item, and the last column names the item it proves.
 - For an XS ticket, write the changes, the edge cases when there are any, and the verification. Leave out any section that would only repeat the ticket.
-- A decision the logic did not make goes to the next section, never into the plan.
+- A point you cannot settle from the ticket, the logic and the code goes to the next section, never into the plan. A missing logic file alone is not a reason to promote: when the cited constraints and the code settle everything, write the plan.
 
 ## Promote when a decision is missing
 

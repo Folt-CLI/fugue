@@ -18,7 +18,7 @@
 
 ## Work To Be Done
 
-<!-- For tests, give each test's setup, action and expected outcome. Use the sections that fit the target: for a class its responsibility, properties, behaviours and invariants; for an operation its inputs, behaviour, rules, outcome and failures; for a command its arguments, behaviour, output and exit conditions; for configuration its values, defaults and validation. For an existing component, list only what is added, changed or removed. Add a "Supporting changes" list for the other components the objective needs. -->
+<!-- For tests, give each test's setup, action and expected outcome. Use the sections that fit the target: for a class its responsibility, properties, behaviours and invariants; for an operation its inputs, behaviour, rules, outcome and failures; for a command its arguments, behaviour, output and exit conditions; for configuration its values, defaults and validation. For an existing component, list only what is added, changed or removed. Add a "Supporting changes" list for the other components the objective needs. Number every item (1, 2, 3, ...) in one running sequence, so the plan and the review can cite "item 2". -->
 
 ## Expected Behavior Example
 
