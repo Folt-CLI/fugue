@@ -4,6 +4,13 @@
 
 <The exact work, in one or two sentences. The change to the code, not the feature around it.>
 
+<!-- Keep this block quick to read: one line of one sentence for each label. Existing behavior is what it does today and is left out when the unit creates something new. New behavior is what the user sees afterwards, and is left out when it would only repeat the sentence above. Who benefits is "who, because why": the reader of the document. Impact on existing use says what changes for current users, and says "None" when nothing does. -->
+
+- **Existing behavior:** <What it does today.>
+- **New behavior:** <What it does after this unit.>
+- **Who benefits:** <Who, because why.>
+- **Impact on existing use:** <What changes for current users, or None.>
+
 ## Agreed in #<M>
 
 <!-- The constraints of the M ticket that this unit carries out, by id, each with a short line saying what it means for this unit. Cite the id and do not copy the constraint's text. -->
