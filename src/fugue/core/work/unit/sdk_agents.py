@@ -14,10 +14,10 @@ from fugue.core.agents.mcp import McpServer
 from fugue.core.agents.toolsets import BLOCKING, PullTools
 from fugue.core.github import Github
 from fugue.core.gitops import Commits
-from fugue.core.reporting import Reporter
+from fugue.core.reporting import Message, Reporter
 from fugue.core.work.unit.agents import Review, UnitAgents
 from fugue.core.work.unit.commit import CommitMessage
-from fugue.errors import FlowError
+from fugue.errors import FlowError, GitHubError
 from fugue.models import Ticket
 
 if TYPE_CHECKING:
@@ -55,8 +55,8 @@ class SdkUnitAgents(UnitAgents):
 
     async def plan(self, state: "UnitState", reporter: Reporter) -> str:
         """Read the ticket and the M's logic and the code, and write the plan on the unit's
-        ticket. A plan agent that finds the unit is bigger than sized says so and the run
-        stops, because promotion is not built."""
+        ticket. If the plan agent calls for promotion, post its evidence on the ticket before
+        stopping the run."""
         unit, parent = state.read_ticket, state.parent
         worktree = state.worktree
         if worktree is None:
@@ -79,6 +79,7 @@ class SdkUnitAgents(UnitAgents):
         )
         answer = await self._runner.run(job, reporter)
         if answer.lstrip().startswith("PROMOTE"):
+            await self._post_promotion(unit, answer, reporter)
             raise FlowError(f"the plan agent says #{unit.number} must be promoted:\n{answer}")
         state.plan = answer
         stored = await self._github.artifact.put(unit.number, PLAN_NAME, answer, type="plan")
@@ -148,6 +149,24 @@ class SdkUnitAgents(UnitAgents):
         return Review(blocking=blocking, non_blocking=self._non_blocking(answer))
 
     # ----- inside -----
+
+    async def _post_promotion(self, unit: Ticket, answer: str, reporter: Reporter) -> None:
+        first_line, *rest = answer.lstrip().split("\n", 1)
+        target = first_line.removeprefix("PROMOTE").strip()
+        evidence = rest[0].strip() if rest else ""
+        destination = f" to {target}" if target else ""
+        body = f"#{unit.number} must be promoted{destination}."
+        if evidence:
+            body += f"\n\n{evidence}"
+        try:
+            await self._github.issue.comment(unit.number, body)
+        except GitHubError as error:
+            await reporter.report(
+                Message(
+                    text=f"Could not post the promotion note on #{unit.number}: {error}",
+                    level="warning",
+                )
+            )
 
     def _author_tools(self, state: "UnitState") -> tuple[McpServer, ...]:
         """The author's tools on the pull request, once there is one, so the implementation can
