@@ -49,5 +49,5 @@ class Route:
 
     @classmethod
     def is_logic(cls, issue_type: str) -> bool:
-        """Whether the type is an M type: the only parents a unit may have."""
+        """Whether the type is an M type: a parent that includes a unit in the M's delivery."""
         return cls.TIERS.get(issue_type) is Tier.LOGIC

@@ -1,4 +1,4 @@
-"""Read the M ticket a unit belongs to, if it has one."""
+"""Read a unit's M parent; an Epic or L parent is only a grouping."""
 
 import re
 
@@ -14,12 +14,12 @@ class ReadParent(Action):
     BUILDS_ON = re.compile(r"Builds on[:\s]+((?:#\d+[,\s]*(?:and\s+)?)+)", re.IGNORECASE)
 
     async def perform(self, unit: Ticket) -> Ticket | None:
-        """The parent of a unit, or None when it has none: a unit may stand alone, and then it is
-        its own delivery. A parent must be an M (a Feature, Bug or Maintenance) and open. An M
+        """The M parent of a unit, or None when it has no M: a unit may stand alone or under an
+        Epic or L grouping, and then it is its own delivery. An M parent must be open. An M
         that builds on another M waits until that one is closed, since its branch would be missing
         that code."""
         # Imported here: `core.work` uses the flow package, so the route cannot be a top import.
-        from fugue.core.work.route import Route
+        from fugue.core.work.route import Route, Tier
 
         async with self.part(self.PARTS[0]):
             parent = await self.github.issue.parent(unit.number)
@@ -28,11 +28,19 @@ class ReadParent(Action):
                 Message(text=f"#{unit.number} has no parent: it is its own delivery")
             )
             return None
+        if Route.TIERS.get(parent.issue_type) in (Tier.EPIC, Tier.QUESTION):
+            await self.reporter.report(
+                Message(
+                    text=f"#{unit.number} is under {parent.issue_type} #{parent.number}, "
+                    "which only groups it: it is its own delivery"
+                )
+            )
+            return None
         if not Route.is_logic(parent.issue_type):
             kind = parent.issue_type or "ticket with no type"
             raise FlowError(
                 f"#{unit.number}'s parent #{parent.number} is a {kind}: "
-                f"a unit's parent must be a Feature, Bug or Maintenance"
+                "a unit's parent must be a Feature, Bug, Maintenance, Epic, Question or Incident"
             )
         if parent.state == "closed":
             raise FlowError(f"#{parent.number} is closed: reopen it to work on #{unit.number}")
