@@ -87,7 +87,8 @@ class Projects(Area):
     async def item(
         self, issue: int, project: int | None = None, *, columns: Sequence[str] | None = None
     ) -> ProjectItem:
-        """The item for issue or pull request `issue`."""
+        """The item for issue or pull request `issue` of this repository. A project can hold
+        items of several repositories, and their numbers repeat."""
         number = self._number(project)
         fields = await self.fields(number)
         wanted = self._choose(fields, columns or self.DEFAULT_COLUMNS)
@@ -95,7 +96,7 @@ class Projects(Area):
         while True:
             page, cursor = await self._items_page(number, wanted, f"#{issue}", cursor)
             for item in page:
-                if item.number == issue:
+                if item.number == issue and self._is_here(item):
                     return item
             if cursor is None:
                 raise GitHubError(f"#{issue} is not on project {number}")
@@ -170,6 +171,10 @@ class Projects(Area):
         await self._request("DELETE", f"/{number}/items/{item.id}", f"#{issue} on project {number}")
 
     # ----- internals -----
+
+    def _is_here(self, item: ProjectItem) -> bool:
+        """Whether the item belongs to this repository, by its address."""
+        return not item.url or f"/{self._owner}/{self._name}/" in item.url
 
     async def _is_org(self) -> bool:
         if self._org is None:
