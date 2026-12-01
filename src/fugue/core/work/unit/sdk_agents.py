@@ -7,6 +7,9 @@ and what they write goes back to a ticket. The plan is an artifact on the unit's
 import re
 from typing import TYPE_CHECKING
 
+from githubkit.exception import RequestError
+from httpx import TransportError
+
 from fugue.core.agents import Access, AgentRunner, Job, Prompts, Role
 from fugue.core.agents.claude import ClaudeAdapter
 from fugue.core.agents.codex import CodexAdapter
@@ -160,7 +163,9 @@ class SdkUnitAgents(UnitAgents):
             body += f"\n\n{evidence}"
         try:
             await self._github.issue.comment(unit.number, body)
-        except GitHubError as error:
+        except (GitHubError, RequestError) as error:
+            if isinstance(error, RequestError) and not isinstance(error.exc, TransportError):
+                raise
             await reporter.report(
                 Message(
                     text=f"Could not post the promotion note on #{unit.number}: {error}",

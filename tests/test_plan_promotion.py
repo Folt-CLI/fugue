@@ -5,6 +5,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
+from githubkit.exception import RequestError, RequestTimeout
+from httpx import ConnectError, ReadTimeout, Request
 
 from fugue.core.agents import AgentRunner, Prompts, Role, Template
 from fugue.core.github import Github
@@ -99,8 +101,21 @@ def test_promotion_stops(github: MagicMock, agents: SdkUnitAgents, state: UnitSt
     github.artifact.put.assert_not_awaited()
 
 
-def test_post_fails(github: MagicMock, agents: SdkUnitAgents, state: UnitState) -> None:
-    github.issue.comment.side_effect = GitHubError("permission denied")
+@pytest.mark.parametrize(
+    "error",
+    [
+        GitHubError("permission denied"),
+        RequestTimeout(
+            ReadTimeout("request timed out", request=Request("POST", "https://api.github.com"))
+        ),
+        RequestError(ConnectError("connection refused")),
+    ],
+    ids=["github-error", "timeout", "connection-error"],
+)
+def test_post_fails(
+    error: Exception, github: MagicMock, agents: SdkUnitAgents, state: UnitState
+) -> None:
+    github.issue.comment.side_effect = error
     reporter = RecordingReporter()
 
     with pytest.raises(FlowError) as raised:
@@ -108,19 +123,20 @@ def test_post_fails(github: MagicMock, agents: SdkUnitAgents, state: UnitState) 
 
     assert str(raised.value) == f"the plan agent says #282 must be promoted:\n{PROMOTION}"
     assert reporter.events == [
-        Message(
-            text="Could not post the promotion note on #282: permission denied", level="warning"
-        )
+        Message(text=f"Could not post the promotion note on #282: {error}", level="warning")
     ]
 
 
+@pytest.mark.parametrize(
+    "error", [RuntimeError("unexpected failure"), RequestError(RuntimeError("unexpected failure"))]
+)
 def test_post_fails_with_unexpected_error(
-    github: MagicMock, agents: SdkUnitAgents, state: UnitState
+    error: Exception, github: MagicMock, agents: SdkUnitAgents, state: UnitState
 ) -> None:
-    github.issue.comment.side_effect = RuntimeError("unexpected failure")
+    github.issue.comment.side_effect = error
     reporter = RecordingReporter()
 
-    with pytest.raises(RuntimeError, match="unexpected failure"):
+    with pytest.raises(type(error), match="unexpected failure"):
         asyncio.run(agents.plan(state, reporter))
 
     assert reporter.events == []
