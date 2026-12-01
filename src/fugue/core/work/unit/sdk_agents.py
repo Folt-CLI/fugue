@@ -8,7 +8,8 @@ import re
 from typing import TYPE_CHECKING
 
 from githubkit.exception import RequestError
-from httpx import TransportError
+from httpx import TransportError as LegacyTransportError
+from httpx2 import TransportError
 
 from fugue.core.agents import Access, AgentRunner, Job, Prompts, Role
 from fugue.core.agents.claude import ClaudeAdapter
@@ -164,7 +165,9 @@ class SdkUnitAgents(UnitAgents):
         try:
             await self._github.issue.comment(unit.number, body)
         except (GitHubError, RequestError) as error:
-            if isinstance(error, RequestError) and not isinstance(error.exc, TransportError):
+            if isinstance(error, RequestError) and not isinstance(
+                error.exc, (TransportError, LegacyTransportError)
+            ):
                 raise
             await reporter.report(
                 Message(

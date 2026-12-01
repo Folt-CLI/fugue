@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from githubkit.exception import RequestError, RequestTimeout
-from httpx import ConnectError, ReadTimeout, Request
+from httpx import ConnectError as LegacyConnectError
+from httpx2 import ConnectError, ReadTimeout, Request
 
 from fugue.core.agents import AgentRunner, Prompts, Role, Template
 from fugue.core.github import Github
@@ -109,8 +110,9 @@ def test_promotion_stops(github: MagicMock, agents: SdkUnitAgents, state: UnitSt
             ReadTimeout("request timed out", request=Request("POST", "https://api.github.com"))
         ),
         RequestError(ConnectError("connection refused")),
+        RequestError(LegacyConnectError("connection refused")),
     ],
-    ids=["github-error", "timeout", "connection-error"],
+    ids=["github-error", "timeout", "connection-error", "legacy-connection-error"],
 )
 def test_post_fails(
     error: Exception, github: MagicMock, agents: SdkUnitAgents, state: UnitState
