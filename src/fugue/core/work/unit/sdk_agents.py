@@ -82,19 +82,7 @@ class SdkUnitAgents(UnitAgents):
             raise FlowError(f"the plan agent says #{unit.number} must be promoted:\n{answer}")
         state.plan = answer
         stored = await self._github.artifact.put(unit.number, PLAN_NAME, answer, type="plan")
-        body = self._with_details(unit.body, stored.url)
-        if body != unit.body:
-            await self._github.issue.edit(unit.number, body=body)
         return f"{PLAN_NAME} on #{unit.number} (artifact {stored.number})"
-
-    @staticmethod
-    def _with_details(body: str, link: str) -> str:
-        """The ticket's body with its Details section holding the link to the plan."""
-        section = f"## Details\n\n{link}\n"
-        found = re.search(r"^## Details\s*\n.*?(?=^## |\Z)", body, re.MULTILINE | re.DOTALL)
-        if found is None:
-            return f"{body.rstrip()}\n\n{section}"
-        return f"{body[: found.start()]}{section}{body[found.end() :]}".rstrip() + "\n"
 
     async def implement(self, state: "UnitState", feedback: str, reporter: Reporter) -> str:
         """Change the code in the worktree and commit it there. The agent reads the plan from the
