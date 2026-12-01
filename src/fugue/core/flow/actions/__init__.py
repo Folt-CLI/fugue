@@ -8,6 +8,7 @@ from fugue.core.flow.actions.merge_pull_request import MergePullRequest
 from fugue.core.flow.actions.move_status import MoveStatus
 from fugue.core.flow.actions.open_pull_request import OpenPullRequest
 from fugue.core.flow.actions.prepare_branch import PrepareBranch
+from fugue.core.flow.actions.read_blockers import ReadBlockers
 from fugue.core.flow.actions.read_details import ReadDetails
 from fugue.core.flow.actions.read_parent import ReadParent
 from fugue.core.flow.actions.read_ticket import ReadTicket
@@ -24,6 +25,7 @@ __all__ = [
     "MoveStatus",
     "OpenPullRequest",
     "PrepareBranch",
+    "ReadBlockers",
     "ReadDetails",
     "ReadParent",
     "ReadTicket",

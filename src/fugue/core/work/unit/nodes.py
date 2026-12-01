@@ -21,6 +21,7 @@ from fugue.core.flow import (
     Naming,
     OpenPullRequest,
     PrepareBranch,
+    ReadBlockers,
     ReadDetails,
     ReadParent,
     ReadTicket,
@@ -66,7 +67,7 @@ class ReadTicketNode(UnitStep):
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
-        return (*ReadTicket.PARTS, *ReadDetails.PARTS)
+        return (*ReadTicket.PARTS, *ReadDetails.PARTS, *ReadBlockers.PARTS)
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         state.ticket = await ReadTicket(deps.github, deps.reporter).perform(state.number)
@@ -76,6 +77,7 @@ class ReadTicketNode(UnitStep):
                 f"#{state.number} is a {state.ticket.issue_type}, not a Task, Test or Documentation"
             )
         self._check_status(state, deps)
+        await ReadBlockers(deps.github, deps.reporter).perform(state.number)
         state.size = await self._size(state, deps)
         state.pipeline = PIPELINES[state.size]
         await deps.reporter.report(OutlineChanged(steps=outline(deps.config, state.pipeline)))
