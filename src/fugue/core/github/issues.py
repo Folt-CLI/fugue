@@ -107,6 +107,14 @@ class Issues(Area):
             )
         return [self._to_ticket(issue) for issue in self._each(response.parsed_data)][:limit]
 
+    async def blocked_by(self, number: int, *, limit: int = 100) -> Sequence[Ticket]:
+        """The first page of open and closed issues that block this issue."""
+        with self._github.guard(f"{self._slug}#{number}"):
+            response = await self._client.rest.issues.async_list_dependencies_blocked_by(
+                self._owner, self._name, number, per_page=self._page(limit)
+            )
+        return [self._to_ticket(issue) for issue in self._each(response.parsed_data)][:limit]
+
     async def comment(self, number: int, body: str) -> Comment:
         """Add a comment to an issue or a pull request."""
         with self._github.guard(f"{self._slug}#{number}"):
