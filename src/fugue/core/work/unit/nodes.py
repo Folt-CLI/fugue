@@ -116,7 +116,8 @@ class ReadTicketNode(UnitStep):
 @dataclass
 class ReadParentNode(UnitStep):
     """A unit may belong to an M ticket: its branch, worktree and pull request are the M's. A unit
-    with no M is its own delivery, with a branch and a pull request of its own."""
+    with no M, including one under an Epic or L grouping, is its own delivery, with a branch
+    and a pull request of its own."""
 
     name = "Check the parent"
 
