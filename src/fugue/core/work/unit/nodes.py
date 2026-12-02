@@ -26,6 +26,7 @@ from fugue.core.flow import (
     ReadParent,
     ReadTicket,
     RunGate,
+    StartParent,
     Step,
     WaitForChecks,
 )
@@ -202,6 +203,17 @@ class StartAnalysisNode(StatusStage):
     name = "Start the analysis"
     stage = "start_analysis"
     setting = "analysis_status"
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        """Move the unit to S1, and its M from S2 to S3 when this is the M's first unit."""
+        note = await super().act(state, deps)
+        moved = await StartParent(deps.github, deps.reporter).perform(
+            state.parent,
+            field=deps.config.status_field,
+            ready=deps.config.ready_status,
+            started=deps.config.started_status,
+        )
+        return f"{note}; #{state.parent.number} = {moved.value}" if state.parent and moved else note
 
 
 @dataclass
