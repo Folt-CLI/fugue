@@ -15,6 +15,7 @@ from fugue.core.flow.actions import (
     ReadParent,
     ReadTicket,
     RunGate,
+    StartParent,
     UnitsLeft,
     WaitForChecks,
 )
@@ -48,6 +49,7 @@ __all__ = [
     "ReadTicket",
     "RunGate",
     "RunReporter",
+    "StartParent",
     "Step",
     "StepOutline",
     "TicketState",
