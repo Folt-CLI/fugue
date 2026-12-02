@@ -1,9 +1,17 @@
 """How a flow talks to whoever runs it."""
 
 from abc import ABC, abstractmethod
+from typing import Protocol
 
-from fugue.core.reporting.events import Event
+from fugue.core.reporting.events import ConversationEvent, Event
 from fugue.core.reporting.questions import Answer, Question
+
+
+class ConversationReporter(Protocol):
+    """Receives thread events. A run uses its RunReporter to record and forward them."""
+
+    async def report(self, event: ConversationEvent) -> None:
+        """Record and show an event without waiting for input."""
 
 
 class Reporter(ABC):

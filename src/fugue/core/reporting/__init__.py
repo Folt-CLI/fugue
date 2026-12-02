@@ -4,6 +4,12 @@ from fugue.core.reporting.events import (
     AgentFinished,
     AgentStarted,
     Answered,
+    ConversationEnded,
+    ConversationEvent,
+    ConversationInterrupt,
+    ConversationMessage,
+    ConversationOutput,
+    ConversationReply,
     Event,
     Message,
     OutlineChanged,
@@ -36,7 +42,7 @@ from fugue.core.reporting.questions import (
     Question,
     Select,
 )
-from fugue.core.reporting.reporter import Reporter, SilentReporter
+from fugue.core.reporting.reporter import ConversationReporter, Reporter, SilentReporter
 
 __all__ = [
     "HOLD",
@@ -47,6 +53,13 @@ __all__ = [
     "Answered",
     "Ask",
     "Chat",
+    "ConversationEnded",
+    "ConversationEvent",
+    "ConversationInterrupt",
+    "ConversationMessage",
+    "ConversationOutput",
+    "ConversationReply",
+    "ConversationReporter",
     "Event",
     "Form",
     "Message",

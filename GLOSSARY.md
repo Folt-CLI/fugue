@@ -22,6 +22,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [choice prompt](#choice-prompt)
 - [Component](#component)
 - [conversation attachment](#conversation-attachment)
+- [conversation thread](#conversation-thread)
 - [cool-down](#cool-down)
 - [Disposition](#disposition)
 - [Epic](#epic)
@@ -293,6 +294,12 @@ Status: decided.
 ### conversation attachment
 
 the `<N>-conversation.md` file uploaded by `fugue new` or `fugue question`: verbatim turns with strings matching known token patterns redacted. The creation form holds the final preview and decision; the Question form holds the mode and decision.
+
+Status: decided.
+
+### conversation thread
+
+The developer's messages and an agent's replies and tool actions in a run, with waiting messages delivered together in order when a reply ends. Its events stay in the run's local record.
 
 Status: decided.
 

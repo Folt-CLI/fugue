@@ -125,6 +125,43 @@ class AgentFinished(Event):
     failed: bool = False
 
 
+class ConversationEvent(Event):
+    """Something that happened in a named conversation thread in the run."""
+
+    thread: str
+
+
+class ConversationMessage(ConversationEvent):
+    """A developer message accepted by the thread, including one waiting for its turn."""
+
+    kind: Literal["conversation_message"] = "conversation_message"
+    text: str
+
+
+class ConversationOutput(ConversationEvent):
+    """Output as the session reports it, including descriptions of tool actions."""
+
+    kind: Literal["conversation_output"] = "conversation_output"
+    text: str
+
+
+class ConversationReply(ConversationEvent):
+    """The session's answer for the turn, including any text kept after an interruption."""
+
+    kind: Literal["conversation_reply"] = "conversation_reply"
+    text: str
+    interrupted: bool = False
+
+
+class ConversationInterrupt(ConversationEvent):
+    kind: Literal["conversation_interrupt"] = "conversation_interrupt"
+
+
+class ConversationEnded(ConversationEvent):
+    kind: Literal["conversation_ended"] = "conversation_ended"
+    error: str = ""
+
+
 class TicketRead(Event):
     kind: Literal["ticket_read"] = "ticket_read"
     repository: str
