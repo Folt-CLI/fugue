@@ -83,7 +83,11 @@ class Flow[ConfigT: FlowConfig, StateT, ResultT](ABC):
         )
         await scoped.report(RunStarted(subject=subject))
         try:
-            result = await self._graph.run(state=state, deps=deps, inputs=self.start())
+            try:
+                result = await self._graph.run(state=state, deps=deps, inputs=self.start())
+                await run.wait_for_conversation_writes()
+            finally:
+                await run.stop_conversation_writes()
         except FlowStopped as stopped:
             await scoped.report(RunStopped(reason=StopReason.DECLINED, message=str(stopped)))
             raise

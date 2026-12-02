@@ -194,6 +194,16 @@ class ConversationEnded(ConversationEvent):
     error: str = ""
 
 
+class ConversationWorktreeChanged(ConversationEvent):
+    """A file edit or commit made through the conversation."""
+
+    kind: Literal["conversation_worktree_changed"] = "conversation_worktree_changed"
+    action: Literal["written", "deleted", "committed"]
+    files: tuple[str, ...]
+    uncommitted: tuple[str, ...]
+    commit: str | None = None
+
+
 class TicketRead(Event):
     kind: Literal["ticket_read"] = "ticket_read"
     repository: str

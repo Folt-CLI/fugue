@@ -176,6 +176,10 @@ class PrepareBranchNode(UnitStep):
         )
         token = deps.github.config.token.get_secret_value()
         state.base_head = await Commits(state.worktree.path, token).head()
+        if deps.run is not None:
+            deps.run.prepare_conversation_writes(
+                state.worktree.path, CommitMessage(state.read_ticket, state.parent)
+            )
         return state.worktree.branch
 
     async def run(self, ctx: Context) -> Next:

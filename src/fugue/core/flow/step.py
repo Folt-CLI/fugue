@@ -61,8 +61,13 @@ class Step[StateT, DepsT: FlowDeps[Any], ResultT](BaseNode[StateT, DepsT, Result
     async def execute(self, ctx: GraphRunContext[StateT, DepsT]) -> None:
         """Run `act` between the started and finished events; a failure is reported and raised."""
         reporter = ctx.deps.reporter
+        run = ctx.deps.run
+        if run is not None:
+            await run.wait_for_conversation_writes()
         if self.checkpoint:
             await ctx.deps.checkpoint.pass_(self.name)
+            if run is not None:
+                await run.wait_for_conversation_writes()
         await reporter.report(StepStarted(step=self.name))
         try:
             detail = await self.act(ctx.state, ctx.deps)

@@ -3,12 +3,13 @@
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from fugue.core.agents.conversation import ConversationThread
 from fugue.core.agents.conversation_agent import ConversationAgent
+from fugue.core.agents.conversation_worktree import ConversationWorktree
 from fugue.core.agents.tools import Tool
 from fugue.core.agents.work_thread import WorkAgentThread
 from fugue.core.flow.records import RunReporter
@@ -37,6 +38,9 @@ from fugue.core.reporting import (
 from fugue.errors import FlowStopped, FugueError
 from fugue.models import PullRequest, Ticket
 
+if TYPE_CHECKING:
+    from fugue.core.work.unit.commit import CommitMessage
+
 
 class RunActivity(BaseModel):
     """A snapshot of the run as its steps and agents report their progress."""
@@ -55,6 +59,9 @@ class RunActivity(BaseModel):
     repository: Path
     worktree: Path | None
     pull_request: int | None = None
+    conversation_commit_prefix: str | None = None
+    conversation_worktree_held: bool = False
+    conversation_uncommitted: tuple[str, ...] = ()
 
 
 class AgentLogInput(BaseModel):
@@ -95,9 +102,11 @@ class Run:
         self._conversation: ConversationThread | None = None
         self._conversation_lock = asyncio.Lock()
         self._conversations_closed = False
+        self._flow_conversation = False
         self.reporter = RunReporter(
             reporter, run_id=run_id, flow=flow, record=record, auto=auto, observe=self._observe
         )
+        self._conversation_worktree = ConversationWorktree(self.reporter, ConversationAgent.name)
 
     @property
     def activity(self) -> RunActivity:
@@ -117,6 +126,9 @@ class Run:
             repository=self._github.repository.root,
             worktree=self._worktree,
             pull_request=self._pull.number if self._pull is not None else None,
+            conversation_commit_prefix=self._conversation_worktree.commit_prefix,
+            conversation_worktree_held=self._conversation_worktree.held and not self._step_running,
+            conversation_uncommitted=self._conversation_worktree.files,
         )
 
     def agent_log(self, agent: str) -> tuple[str, ...]:
@@ -142,6 +154,7 @@ class Run:
         """Release the sessions owned by the screen."""
         self._conversations_closed = True
         self.reporter.keep_work_sessions = False
+        await self.stop_conversation_writes()
         async with self._conversation_lock:
             close = [thread.close() for thread in self.reporter.work_agents.values()]
             if self._conversation is not None:
@@ -177,20 +190,41 @@ class Run:
         if not self.reporter.can_converse or self.read_only:
             raise FlowStopped("Stopped: no answer was given.")
         thread = await self.open_conversation(agent, flow_opened=True)
-        await thread.converse(purpose, self.reporter.read_conversation)
+        self._flow_conversation = True
+        try:
+            await thread.converse(purpose, self.reporter.read_conversation)
+        finally:
+            self._flow_conversation = False
+
+    def prepare_conversation_writes(self, path: Path, message: "CommitMessage") -> None:
+        """Give the conversation access to the prepared unit's worktree and commit rules."""
+        self._conversation_worktree.prepare(path, message)
+
+    async def wait_for_conversation_writes(self) -> None:
+        await self._conversation_worktree.wait()
+
+    async def stop_conversation_writes(self) -> None:
+        await self._conversation_worktree.stop()
 
     def _observe(self, event: Event) -> None:
         if event.state is not None:
             self._state = event.state
             self._stop_reason = event.reason if isinstance(event, RunStopped) else None
+            if self.read_only:
+                self._conversation_worktree.close()
         match event:
             case OutlineChanged(steps=steps):
                 self._steps = tuple(step.name for step in steps)
             case StepStarted(step=step):
                 self._step = step
                 self._step_running = True
-            case StepFinished() | StepFailed():
+                self._conversation_worktree.step_started()
+            case StepFinished():
                 self._step_running = False
+                self._conversation_worktree.step_finished()
+            case StepFailed():
+                self._step_running = False
+                self._conversation_worktree.close()
             case RunStopped(step=step) | RunResumed(step=step) if step:
                 self._step = step
                 self._step_running = False
@@ -237,6 +271,9 @@ class Run:
                 AgentLogInput.model_json_schema(),
                 self._read_agent_log,
                 read_only=True,
+            ),
+            *self._conversation_worktree.tools(
+                lambda: self._flow_conversation and self._step_running
             ),
         )
 
