@@ -22,6 +22,7 @@ from fugue.core.reporting import (
     Event,
     OutlineChanged,
     Output,
+    PullRequestReady,
     Reporter,
     RunResumed,
     RunState,
@@ -34,7 +35,7 @@ from fugue.core.reporting import (
     WorktreeReady,
 )
 from fugue.errors import FlowStopped, FugueError
-from fugue.models import Ticket
+from fugue.models import PullRequest, Ticket
 
 
 class RunActivity(BaseModel):
@@ -53,6 +54,7 @@ class RunActivity(BaseModel):
     agents_with_logs: tuple[str, ...]
     repository: Path
     worktree: Path | None
+    pull_request: int | None = None
 
 
 class AgentLogInput(BaseModel):
@@ -87,6 +89,7 @@ class Run:
         self._step: str | None = None
         self._step_running = False
         self._worktree: Path | None = None
+        self._pull: PullRequest | None = None
         self._active_agents: dict[str, None] = {}
         self._logs: dict[str, list[str]] = {}
         self._conversation: ConversationThread | None = None
@@ -113,6 +116,7 @@ class Run:
             agents_with_logs=tuple(self._logs),
             repository=self._github.repository.root,
             worktree=self._worktree,
+            pull_request=self._pull.number if self._pull is not None else None,
         )
 
     def agent_log(self, agent: str) -> tuple[str, ...]:
@@ -163,6 +167,8 @@ class Run:
                     self.reporter,
                     flow_opened=flow_opened,
                     run_is_read_only=lambda: self.read_only,
+                    github=self._github,
+                    current_pull=lambda: self._pull,
                 )
             return self._conversation
 
@@ -192,6 +198,8 @@ class Run:
                 self._ticket = ticket
             case WorktreeReady(path=path):
                 self._worktree = Path(path)
+            case PullRequestReady(pull=pull):
+                self._pull = pull
             case AgentStarted(agent=agent):
                 self._active_agents[agent] = None
                 self._logs.setdefault(agent, [])

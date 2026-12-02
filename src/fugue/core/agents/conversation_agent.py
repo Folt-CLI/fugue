@@ -1,4 +1,4 @@
-"""The read-only agent that talks with the developer during a run."""
+"""The agent that talks with the developer during a run."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -9,7 +9,10 @@ from fugue.core.agents.conversation import ConversationThread
 from fugue.core.agents.job import Access, Job
 from fugue.core.agents.prompts import Prompts, Role
 from fugue.core.agents.tools import Tool, UserTools
+from fugue.core.agents.toolsets import ConversationPullTools
+from fugue.core.github import Github
 from fugue.core.reporting import Answer, ConversationReporter, Question
+from fugue.models import PullRequest
 
 
 class ConversationAgent:
@@ -27,14 +30,22 @@ class ConversationAgent:
         *,
         flow_opened: bool = False,
         run_is_read_only: Callable[[], bool] = lambda: False,
+        github: Github | None = None,
+        current_pull: Callable[[], PullRequest | None] = lambda: None,
     ) -> ConversationThread:
         class ThreadQuestions:
             async def ask(self, question: Question) -> Answer:
                 # The adapter opens the session before the thread starts its first turn.
                 return await thread.ask(question)
 
-        questions = UserTools.for_role(
-            Role.CONVERSATION, ThreadQuestions(), self.name, flow_opened=flow_opened
+        port = ThreadQuestions()
+        questions = UserTools.for_role(Role.CONVERSATION, port, self.name, flow_opened=flow_opened)
+        pull_tools = (
+            ConversationPullTools(
+                github, current_pull, port.ask, reporter, self.name, run_is_read_only
+            ).tools()
+            if github is not None
+            else ()
         )
         job = Job(
             role=Role.CONVERSATION,
@@ -43,7 +54,9 @@ class ConversationAgent:
             input="",
             cwd=cwd,
             access=Access.READ_TOOLS,
-            tools=tuple(tool.during_run(run_is_read_only) for tool in (*tools, *questions)),
+            tools=tuple(
+                tool.during_run(run_is_read_only) for tool in (*tools, *questions, *pull_tools)
+            ),
         )
         thread = await ConversationThread.open(self._adapter, job, reporter, recover=True)
         return thread

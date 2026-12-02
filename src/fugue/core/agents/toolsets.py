@@ -11,18 +11,24 @@ What they write must not name an AI tool, model or provider.
 """
 
 import argparse
+import asyncio
 import re
 import sys
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from mcp.server.mcpserver import MCPServer
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from fugue.core.agents.mcp import McpServer
+from fugue.core.agents.tools import Tool
 from fugue.core.github import Github
 from fugue.core.gitops import Repository
-from fugue.models import ReviewComment, ReviewThread
+from fugue.core.reporting import Answer, Ask, ConversationOutput, ConversationReporter, Question
+from fugue.errors import FlowError
+from fugue.models import PullRequest, ReviewComment, ReviewThread
 
 PROVIDERS = re.compile(
     r"\b(claude|codex|anthropic|openai|chatgpt|gpt-?\d*|gemini|copilot|llm)\b", re.IGNORECASE
@@ -35,6 +41,9 @@ class InlineComment(BaseModel):
     path: str
     line: int
     body: str
+
+
+type Verdict = Literal["request_changes", "approve"]
 
 
 class PullTools:
@@ -99,23 +108,41 @@ class PullTools:
         """Submit your review of the pull request. Use `request_changes` with one comment for
         each blocking finding, on the line of the changed code it is about, or `approve` with no
         comments when nothing blocks. Do not put non-blocking findings in a review."""
-        found = comments or []
-        self._clean(summary, *(c.body for c in found))
-        if verdict == "approve" and found:
-            raise ValueError("an approval has no comments: use request_changes for findings")
-        if verdict == "request_changes" and not found:
-            raise ValueError("request_changes needs a comment for each blocking finding")
+        found = self._review_comments(verdict, summary, comments)
+        return await self._post_review(verdict, summary, found)
+
+    # ----- inside -----
+
+    async def _post_review(
+        self,
+        verdict: Verdict,
+        summary: str,
+        comments: list[ReviewComment],
+        *,
+        commit: str | None = None,
+    ) -> str:
         review = await self._github.review.submit(
             self._number,
             summary,
             event="APPROVE" if verdict == "approve" else "REQUEST_CHANGES",
-            comments=[
-                ReviewComment(path=c.path, line=c.line, body=f"{BLOCKING}: {c.body}") for c in found
-            ],
+            comments=comments,
+            commit=commit,
         )
         return f"Submitted: {review.state}."
 
-    # ----- inside -----
+    @classmethod
+    def _review_comments(
+        cls, verdict: Verdict, summary: str, comments: list[InlineComment] | None
+    ) -> list[ReviewComment]:
+        found = comments or []
+        cls._clean(summary, *(c.body for c in found))
+        if verdict == "approve" and found:
+            raise ValueError("an approval has no comments: use request_changes for findings")
+        if verdict == "request_changes" and not found:
+            raise ValueError("request_changes needs a comment for each blocking finding")
+        return [
+            ReviewComment(path=c.path, line=c.line, body=f"{BLOCKING}: {c.body}") for c in found
+        ]
 
     @staticmethod
     def _clean(*texts: str) -> None:
@@ -130,6 +157,207 @@ class PullTools:
         lines = [f"[{thread.id}] {where} ({state})"]
         lines += [f"  {comment.author}: {comment.body}" for comment in thread.comments]
         return "\n".join(lines)
+
+
+class PullInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ThreadInput(PullInput):
+    thread_id: str
+
+
+class ReplyInput(ThreadInput):
+    body: str
+
+
+class ReviewInput(PullInput):
+    verdict: Verdict
+    summary: str
+    comments: list[InlineComment] | None = None
+
+
+class ConversationPullTools:
+    """The run's pull request tools, with confirmation inside the conversation thread."""
+
+    def __init__(
+        self,
+        github: Github,
+        current_pull: Callable[[], PullRequest | None],
+        ask: Callable[[Question], Awaitable[Answer]],
+        reporter: ConversationReporter,
+        thread: str,
+        run_is_read_only: Callable[[], bool],
+    ) -> None:
+        self._github = github
+        self._current_pull = current_pull
+        self._ask = ask
+        self._reporter = reporter
+        self._thread = thread
+        self._run_is_read_only = run_is_read_only
+
+    def tools(self) -> tuple[Tool, ...]:
+        return (
+            Tool(
+                "list_threads",
+                "List review conversations on the run's pull request, including resolved ones.",
+                PullInput.model_json_schema(),
+                self._list_threads,
+                read_only=True,
+                available=self._available,
+            ),
+            Tool(
+                "reply_as_author",
+                "Propose a reply as the author to a review conversation from list_threads.",
+                ReplyInput.model_json_schema(),
+                self._author_reply,
+                available=self._available,
+            ),
+            Tool(
+                "reply_as_reviewer",
+                "Propose a reply as the reviewer to a review conversation from list_threads.",
+                ReplyInput.model_json_schema(),
+                self._reviewer_reply,
+                available=self._available,
+            ),
+            Tool(
+                "resolve_thread",
+                "Propose resolving a review conversation from list_threads as the author.",
+                ThreadInput.model_json_schema(),
+                self._resolve,
+                available=self._available,
+            ),
+            Tool(
+                "submit_review",
+                "Propose a review as the reviewer. Approve without comments or request changes "
+                "with one inline comment per blocking finding.",
+                ReviewInput.model_json_schema(),
+                self._submit,
+                available=self._available,
+            ),
+        )
+
+    def _available(self) -> bool:
+        return self._current_pull() is not None
+
+    def _pull(self) -> PullRequest:
+        pull = self._current_pull()
+        if pull is None:
+            raise FlowError("The run has no pull request yet, so its review tools are unavailable.")
+        return pull
+
+    async def _list_threads(self, _: dict[str, Any]) -> str:
+        return await PullTools(self._github, self._pull().number, reviewer=True).list_threads()
+
+    async def _review_thread(self, pull: PullRequest, thread_id: str) -> ReviewThread:
+        for thread in await self._github.review.threads(pull.number):
+            if thread.id == thread_id:
+                return thread
+        raise FlowError(f"Review conversation {thread_id!r} is not on pull request #{pull.number}.")
+
+    async def _author_reply(self, args: dict[str, Any]) -> str:
+        return await self._reply(ReplyInput.model_validate(args), reviewer=False)
+
+    async def _reviewer_reply(self, args: dict[str, Any]) -> str:
+        return await self._reply(ReplyInput.model_validate(args), reviewer=True)
+
+    async def _reply(self, args: ReplyInput, *, reviewer: bool) -> str:
+        PullTools._clean(args.body)
+        pull = self._pull()
+        thread = await self._review_thread(pull, args.thread_id)
+        role = "reviewer" if reviewer else "author"
+        action = (
+            f"Reply as {role} to review conversation {thread.id} on pull request #{pull.number}"
+        )
+        preview = self._preview(f"{PullTools._show(thread)}\n\nReply:\n{args.body}")
+        tools = PullTools(self._github, pull.number, reviewer=reviewer)
+        return await self._confirm(pull, action, preview, lambda: tools.reply(thread.id, args.body))
+
+    async def _resolve(self, args: dict[str, Any]) -> str:
+        pull = self._pull()
+        thread = await self._review_thread(pull, ThreadInput.model_validate(args).thread_id)
+        if thread.resolved:
+            return "This review conversation is already resolved."
+        action = f"Resolve review conversation {thread.id} on pull request #{pull.number}"
+        tools = PullTools(self._github, pull.number, reviewer=True)
+        return await self._confirm(
+            pull,
+            action,
+            self._preview(PullTools._show(thread)),
+            lambda: tools.resolve_thread(thread.id),
+        )
+
+    async def _submit(self, args: dict[str, Any]) -> str:
+        request = ReviewInput.model_validate(args)
+        comments = PullTools._review_comments(request.verdict, request.summary, request.comments)
+        pull = self._pull()
+        action = f"Submit a review as reviewer on pull request #{pull.number}"
+        verdict = request.verdict.replace("_", " ").capitalize()
+        details = [
+            f"{verdict} on commit {pull.sha}",
+            request.summary,
+            *(f"{comment.path}:{comment.line}\n{comment.body}" for comment in comments),
+        ]
+        tools = PullTools(self._github, pull.number, reviewer=True)
+        return await self._confirm(
+            pull,
+            action,
+            self._preview("\n\n".join(details)),
+            lambda: tools._post_review(request.verdict, request.summary, comments, commit=pull.sha),
+            head=pull.sha,
+        )
+
+    async def _confirm(
+        self,
+        pull: PullRequest,
+        action: str,
+        preview: str,
+        perform: Callable[[], Awaitable[str]],
+        *,
+        head: str | None = None,
+    ) -> str:
+        if self._run_is_read_only():
+            raise FlowError("The run has ended and is read-only.")
+        answer = await self._ask(Ask(text=f"{action}?", body=preview, asked_by=self._thread))
+        if answer.other or answer.values != ("yes",):
+            return "The developer declined. Nothing was sent."
+        # Keep the result of an already confirmed request even if the agent's reply is stopped.
+        task = asyncio.create_task(self._perform(pull, action, perform, head=head))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            with suppress(Exception):
+                await asyncio.shield(task)
+            raise
+
+    async def _perform(
+        self,
+        pull: PullRequest,
+        action: str,
+        perform: Callable[[], Awaitable[str]],
+        *,
+        head: str | None,
+    ) -> str:
+        if self._run_is_read_only():
+            raise FlowError("The run has ended and is read-only.")
+        current = self._pull()
+        if current.number != pull.number or (head is not None and current.sha != head):
+            raise FlowError(
+                "The pull request changed while awaiting confirmation. Propose it again."
+            )
+        result = await perform()
+        await self._reporter.report(
+            ConversationOutput(
+                thread=self._thread,
+                text=f"{action}. Confirmed by the developer. {result}",
+            )
+        )
+        return result
+
+    @staticmethod
+    def _preview(text: str) -> str:
+        fence = "`" * max(3, 1 + max(map(len, re.findall(r"`+", text)), default=0))
+        return f"{fence}\n{text}\n{fence}"
 
 
 def main(argv: list[str] | None = None) -> None:

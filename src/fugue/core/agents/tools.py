@@ -39,6 +39,7 @@ class Tool:
     schema: dict[str, Any]
     run: Handler
     read_only: bool = False
+    available: Callable[[], bool] | None = None
 
     def during_run(self, run_is_read_only: Callable[[], bool]) -> "Tool":
         """Check the run's current access each time a tool can change it."""

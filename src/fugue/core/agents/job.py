@@ -52,6 +52,10 @@ class Job(BaseModel):
     servers: tuple[McpServer, ...] = ()
     check: Callable[[str], list[str]] | None = None
 
+    def available_tools(self) -> tuple[Tool, ...]:
+        """The tools currently offered to the agent."""
+        return tuple(tool for tool in self.tools if tool.available is None or tool.available())
+
     def for_read_only_talk(self, access: Access) -> "Job":
         """Keep the job's context without its write access or work tools."""
         return self.model_copy(

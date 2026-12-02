@@ -31,7 +31,7 @@ from fugue.core.flow import (
     WaitForChecks,
 )
 from fugue.core.gitops import Commits
-from fugue.core.reporting import Ask, Message, OutlineChanged, PlannedStep
+from fugue.core.reporting import Ask, Message, OutlineChanged, PlannedStep, PullRequestReady
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
@@ -480,6 +480,7 @@ class PushNode(UnitStep):
             owner=state.owner,
             unit=state.read_ticket,
         )
+        await deps.reporter.report(PullRequestReady(pull=state.pull))
         return f"#{state.pull.number}"
 
     async def run(self, ctx: Context) -> Next:

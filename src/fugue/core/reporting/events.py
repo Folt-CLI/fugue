@@ -7,7 +7,7 @@ from typing import ClassVar, Literal
 from pydantic import BaseModel, ConfigDict
 
 from fugue.core.reporting.questions import Answer, Ask, Chat, Form, Select
-from fugue.models import FieldChange, Ticket
+from fugue.models import FieldChange, PullRequest, Ticket
 
 
 class RunState(StrEnum):
@@ -223,6 +223,13 @@ class WorktreeReady(Event):
     base: str
     new_branch: bool
     reused: bool
+
+
+class PullRequestReady(Event):
+    """The run found or opened its pull request."""
+
+    kind: Literal["pull_request_ready"] = "pull_request_ready"
+    pull: PullRequest
 
 
 class RunStarted(Event):

@@ -40,7 +40,12 @@ SERVER = "fugue"
 
 class ClaudeSession(AgentSession):
     def __init__(
-        self, client: ClaudeSDKClient, job: Job, output: Output, adapter: "ClaudeAdapter"
+        self,
+        client: ClaudeSDKClient,
+        job: Job,
+        output: Output,
+        adapter: "ClaudeAdapter",
+        connected_tools: tuple[Tool, ...],
     ) -> None:
         super().__init__()
         self._client = client
@@ -49,6 +54,7 @@ class ClaudeSession(AgentSession):
         self._adapter = adapter
         self._session_id: str | None = None
         self._read_only_connected = False
+        self._connected_tools = connected_tools
 
     async def _send_read_only(self, message: str, pending: PendingReply) -> Reply:
         if not self._read_only_connected:
@@ -62,6 +68,8 @@ class ClaudeSession(AgentSession):
 
     async def _send(self, message: str, pending: PendingReply) -> Reply:
         try:
+            if not self._read_only_connected:
+                await self._refresh_tools()
             await self._client.query(message)
             pending.started(self._client.interrupt)
             return await self._answer(pending)
@@ -71,6 +79,16 @@ class ClaudeSession(AgentSession):
             ) from error
         except ClaudeSDKError as error:
             raise AgentError(f"the {self._job.name} agent failed: {error}") from error
+
+    async def _refresh_tools(self) -> None:
+        tools = self._job.available_tools()
+        if tools == self._connected_tools:
+            return
+        # The SDK fixes the in-process MCP tool list at connection time.
+        await self._client.disconnect()
+        job = self._job.model_copy(update={"tools": tools})
+        self._client = await self._adapter._connect(job, resume=self._session_id)
+        self._connected_tools = tools
 
     async def _close(self) -> None:
         await self._client.disconnect()
@@ -163,7 +181,9 @@ class ClaudeAdapter(AgentAdapter):
     """No `Co-Authored-By` line on commits, and no footer on pull requests."""
 
     async def open(self, job: Job, output: Output) -> AgentSession:
-        return ClaudeSession(await self._connect(job), job, output, self)
+        tools = job.available_tools()
+        initial = job.model_copy(update={"tools": tools})
+        return ClaudeSession(await self._connect(initial), job, output, self, tools)
 
     async def _connect(self, job: Job, *, resume: str | None = None) -> ClaudeSDKClient:
         options = self._options(job)
