@@ -19,7 +19,7 @@ A ticket with no type, or a type with no flow, is refused with a message that sa
 
 The unit flow has these steps:
 
-1. Read the ticket, and the project's fields for it. A closed ticket is refused, and so is one whose status is not `S0: To Do`. Its Size must be XS or S (it is asked when missing).
+1. Read the ticket, and the project's fields for it. A closed ticket is refused, and so is one whose status is not `S0: To Do`. Its Size must be XS or S (it is asked when missing). A ticket that an open ticket blocks is refused, except when the blocker is a unit of the same M and is `S5: Done`: its commits are already on the M's branch, although it stays open until the M is merged.
 2. Check the parent. A unit may have none: it is then its own delivery, with its own branch, lock and pull request. A parent must be a Feature, Bug or Maintenance, and it must be open. When the M says `Builds on #N` and #N is still open, the run is refused until #N is closed, because the M's code would be missing from the base branch.
 3. Lock the branch. The lock is a file in Git's own folder, so it never shows as a change. A branch worked by a live run is refused. A lock left by a run that is gone is taken over only when the developer says yes.
 4. Prepare the branch and the worktree, for the M: `<type>/<M>-<slug>`, or for a unit with no M, its own: `<unit type>/<N>-<slug>`. Fugue fetches the branch from origin. When it exists there and the worktree exists, the worktree is reset to it. When the worktree is missing it is created from it. When the branch is not on origin it is created from the base branch. A worktree with uncommitted changes, or a branch with commits origin does not have, is refused, so nothing local is lost.
