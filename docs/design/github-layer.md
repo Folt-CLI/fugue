@@ -41,7 +41,7 @@ The organisation has nine issue types, which the tiers use in full: Task (a spec
 - Create an issue with a **type**, a **milestone** and project fields (Priority, Size, Status).
 - Read a ticket's **parent**, its **sub-issues** and its **blocked-by** links, to check that a unit's parent, when it has one, is an M or an Epic or L grouping, and to order units. An Epic or L parent is only a grouping; the unit is its own delivery. githubkit 0.17.1 has `get_parent`, `list_sub_issues`, `add_sub_issue` and `add_blocked_by_dependency`.
 - **Search** open tickets, to find earlier logic to build on and to dedupe backlog follow-ups.
-- **Apply an analysis** to a ticket: edit the body sections and attach the logic file, then refetch. **Agreed.** The logic file and the plan are issue artifacts (`github.artifact`), not uploads: the old `gh-attach` extension needed a signed-in browser session, and GitHub has no upload API. Artifacts are in public preview and may change.
+- **Apply an analysis** to a ticket: edit the body sections, then refetch. **Agreed.** The plan is an issue artifact (`github.artifact`), not uploads: the old `gh-attach` extension needed a signed-in browser session, and GitHub has no upload API. Artifacts are in public preview and may change.
 
 The `Ticket` model has no parent, children or milestone yet.
 

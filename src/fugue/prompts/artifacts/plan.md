@@ -1,4 +1,4 @@
-<!-- The plan for one unit of work: the agent-facing technical details of the ticket, written for an agent that cannot ask questions. It adds to the ticket and to the logic and repeats neither: cite the ticket's expected behavior examples as "example 2" and the logic's constraints as "C2". Follow this template exactly: keep the headings in this order, and replace each <placeholder>. A section marked "only when" is present only when its condition holds, and is left out entirely otherwise. Every statement is a fact you checked in the code or an exact instruction: every file, symbol and line is checked before it is written, and every entry under Changes is work that gets done. Where a point needs checking, check it while you plan and write the result. Give exact text where exactness is the decision: public signatures, error variants, vocabulary and output formats. Use no emojis. -->
+<!-- The plan for one unit of work: the agent-facing technical details of the ticket, written for an agent that cannot ask questions. It adds to the ticket and to the M ticket and repeats neither: cite the ticket's expected behavior examples as "example 2" and the logic's constraints as "C2". Follow this template exactly: keep the headings in this order, and replace each <placeholder>. A section marked "only when" is present only when its condition holds, and is left out entirely otherwise. Every statement is a fact you checked in the code or an exact instruction: every file, symbol and line is checked before it is written, and every entry under Changes is work that gets done. Where a point needs checking, check it while you plan and write the result. Give exact text where exactness is the decision: public signatures, error variants, vocabulary and output formats. Use no emojis. -->
 
 # Plan: <short name>
 
@@ -16,7 +16,7 @@
 
 <!-- optional -->
 
-<!-- Only when there are edge cases to note. They come from the logic's edge cases and from reading the code: empty or missing input, restarts, repeated runs, concurrency, boundaries, failures half way. -->
+<!-- Only when there are edge cases to note. They come from the M ticket's edge cases and from reading the code: empty or missing input, restarts, repeated runs, concurrency, boundaries, failures half way. -->
 
 1. **Given** <the state>, **when** <the action>, **then** <the observable result>.
 
@@ -24,7 +24,7 @@
 
 <!-- optional -->
 
-<!-- Only when the M ticket, the L ticket or their logic calls for it. Name what keeps working and how it is kept: formats, interfaces, stored data, settings. -->
+<!-- Only when the M ticket, or the L ticket calls for it. Name what keeps working and how it is kept: formats, interfaces, stored data, settings. -->
 
 - <What must keep working, and how the change keeps it working.>
 
