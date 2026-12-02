@@ -32,7 +32,7 @@ from fugue.core.reporting import (
     TicketRead,
     WorktreeReady,
 )
-from fugue.errors import FugueError
+from fugue.errors import FlowStopped, FugueError
 from fugue.models import Ticket
 
 
@@ -130,6 +130,13 @@ class Run:
                     flow_opened=flow_opened,
                 )
             return self._conversation
+
+    async def converse(self, purpose: str, *, agent: ConversationAgent | None = None) -> None:
+        """Open the run's conversation agent for a flow and wait for the developer to end it."""
+        if not self.reporter.can_converse:
+            raise FlowStopped("Stopped: no answer was given.")
+        thread = await self.open_conversation(agent, flow_opened=True)
+        await thread.converse(purpose, self.reporter.read_conversation)
 
     def _observe(self, event: Event) -> None:
         if event.state is not None:

@@ -18,6 +18,7 @@ from fugue.core.reporting import (
     ConversationEnded,
     ConversationInterrupt,
     ConversationMessage,
+    ConversationOpened,
     ConversationOutput,
     ConversationQuestion,
     ConversationReply,
@@ -57,6 +58,9 @@ class ConversationThread:
         self._turn_output: list[str] = []
         self._turn_questions: list[ConversationQuestion | ConversationAnswer] = []
         self._restore_history = False
+        self._flow_inputs: (
+            asyncio.Queue[ConversationQuestion | ConversationReply | ConversationEnded] | None
+        ) = None
         self._worker = asyncio.create_task(self._run())
 
     @classmethod
@@ -88,6 +92,47 @@ class ConversationThread:
     @property
     def ended(self) -> bool:
         return self._worker.done()
+
+    async def converse(
+        self,
+        purpose: str,
+        read: Callable[[ConversationQuestion | ConversationReply], Awaitable[str]],
+    ) -> None:
+        """Start with the flow's purpose and take turns until the developer ends the thread."""
+        if self._flow_inputs is not None or self._ending:
+            raise FlowError("The conversation thread cannot start another flow conversation.")
+        inputs: asyncio.Queue[ConversationQuestion | ConversationReply | ConversationEnded] = (
+            asyncio.Queue()
+        )
+        self._flow_inputs = inputs
+        try:
+            await self._reporter.report(ConversationOpened(thread=self._name, purpose=purpose))
+            if self._question is not None:
+                inputs.put_nowait(self._question.event)
+            self._waiting.append(
+                "The flow has opened this conversation for the following purpose. "
+                "Speak to the developer first and help them talk it through. "
+                "The flow waits until the developer ends the conversation.\n\n"
+                f"{purpose}"
+            )
+            self._ready.set()
+            while True:
+                event = await inputs.get()
+                if isinstance(event, ConversationEnded):
+                    if event.error:
+                        raise AgentError(event.error)
+                    return
+                if isinstance(event, ConversationQuestion) and (
+                    self._question is None or self._question.event is not event
+                ):
+                    continue
+                text = await read(event)
+                while not text.strip():
+                    text = await read(event)
+                await self.send(text)
+        finally:
+            self._flow_inputs = None
+            await self.end()
 
     async def send(self, text: str) -> None:
         """Accept a message without waiting for an answer."""
@@ -123,6 +168,8 @@ class ConversationThread:
         try:
             self._turn_questions.append(event)
             await self._reporter.report(event)
+            if self._flow_inputs is not None:
+                self._flow_inputs.put_nowait(event)
             answer = await pending.answer
         finally:
             if self._question is pending:
@@ -209,9 +256,11 @@ class ConversationThread:
                     if self._ending:
                         break
                     messages = [self._waiting.pop(0)]
-                await self._turn(messages)
+                reply = await self._turn(messages)
                 messages, self._waiting = self._waiting, []
                 self._ready.clear()
+                if not messages and not self._ending and self._flow_inputs is not None:
+                    self._flow_inputs.put_nowait(reply)
         except Exception as failure:
             error = str(failure)
         finally:
@@ -221,9 +270,14 @@ class ConversationThread:
                 await self._session.close()
             except Exception as failure:
                 error = error or str(failure)
-            await self._reporter.report(ConversationEnded(thread=self._name, error=error))
+            ended = ConversationEnded(thread=self._name, error=error)
+            try:
+                await self._reporter.report(ended)
+            finally:
+                if self._flow_inputs is not None:
+                    self._flow_inputs.put_nowait(ended)
 
-    async def _turn(self, messages: list[str]) -> None:
+    async def _turn(self, messages: list[str]) -> ConversationReply:
         message = "\n\n".join(messages)
         if self._restore_history:
             history = json.dumps(self._history, ensure_ascii=False)
@@ -253,12 +307,12 @@ class ConversationThread:
             )
             self._turn_output.clear()
         self._turn_questions.clear()
-        await self._reporter.report(
-            ConversationReply(thread=self._name, text=reply.text, interrupted=reply.interrupted)
-        )
+        event = ConversationReply(thread=self._name, text=reply.text, interrupted=reply.interrupted)
+        await self._reporter.report(event)
         if timed_out and not self._ending and self._reopen is not None:
             self._session = await self._reopen()
             self._restore_history = True
+        return event
 
     async def _reply(self, message: str) -> Reply:
         self._replying = True

@@ -3,8 +3,14 @@
 from abc import ABC, abstractmethod
 from typing import Protocol
 
-from fugue.core.reporting.events import ConversationEvent, Event
+from fugue.core.reporting.events import (
+    ConversationEvent,
+    ConversationQuestion,
+    ConversationReply,
+    Event,
+)
 from fugue.core.reporting.questions import Answer, Question
+from fugue.errors import FlowStopped
 
 
 class ConversationReporter(Protocol):
@@ -27,6 +33,15 @@ class Reporter(ABC):
     can_hold: bool = False
     """Whether the interface can leave a question waiting and bring it back later. A terminal
     prompt cannot, so a run that is declined there ends and is run again to continue."""
+
+    @property
+    def can_converse(self) -> bool:
+        """Whether a developer is available to talk to a flow."""
+        return False
+
+    async def read_conversation(self, event: ConversationQuestion | ConversationReply) -> str:
+        """Show the agent's turn and read text. An unavailable answer stops the flow."""
+        raise FlowStopped("Stopped: no answer was given.")
 
     @abstractmethod
     async def report(self, event: Event) -> None:

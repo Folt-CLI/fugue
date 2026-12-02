@@ -132,6 +132,13 @@ class ConversationEvent(Event):
     thread: str
 
 
+class ConversationOpened(ConversationEvent):
+    """A flow opened the thread to talk through a purpose."""
+
+    kind: Literal["conversation_opened"] = "conversation_opened"
+    purpose: str
+
+
 class ConversationMessage(ConversationEvent):
     """A developer message accepted by the thread, including one waiting for its turn."""
 

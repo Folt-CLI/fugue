@@ -6,6 +6,8 @@ from pathlib import Path
 from fugue.core.reporting import (
     Answer,
     Answered,
+    ConversationQuestion,
+    ConversationReply,
     Event,
     Message,
     PartFinished,
@@ -46,6 +48,13 @@ class RunReporter(Reporter):
     @property
     def can_hold(self) -> bool:  # type: ignore[override]
         return self._inner.can_hold
+
+    @property
+    def can_converse(self) -> bool:
+        return self._inner.can_converse
+
+    async def read_conversation(self, event: ConversationQuestion | ConversationReply) -> str:
+        return await self._inner.read_conversation(event)
 
     @property
     def record(self) -> Path | None:

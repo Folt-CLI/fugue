@@ -1,9 +1,12 @@
 """Shows what a core flow reports, with Rich."""
 
+import sys
+
 import typer
 from rich.console import Console
 from rich.status import Status
 
+from fugue.cli.conversation import ConversationPrompt
 from fugue.cli.views import TicketView, WorkView
 from fugue.cli.views.markdown import MarkdownBody
 from fugue.core.reporting import (
@@ -12,6 +15,8 @@ from fugue.core.reporting import (
     Answer,
     Ask,
     Chat,
+    ConversationQuestion,
+    ConversationReply,
     Event,
     Form,
     Message,
@@ -41,6 +46,13 @@ class RichReporter(Reporter):
         self._work = WorkView(self._console)
         self._quiet = quiet
         self._spinner: Status | None = None
+
+    @property
+    def can_converse(self) -> bool:
+        return sys.stdin.isatty()
+
+    async def read_conversation(self, event: ConversationQuestion | ConversationReply) -> str:
+        return (await self.ask(ConversationPrompt.for_event(event))).value
 
     async def report(self, event: Event) -> None:
         if self._quiet:

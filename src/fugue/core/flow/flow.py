@@ -79,6 +79,7 @@ class Flow[ConfigT: FlowConfig, StateT, ResultT](ABC):
             reporter=scoped,
             checkpoint=Checkpoint(scoped),
             run_id=run_id,
+            run=run,
         )
         await scoped.report(RunStarted(subject=subject))
         try:

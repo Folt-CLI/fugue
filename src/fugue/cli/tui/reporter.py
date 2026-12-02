@@ -2,7 +2,15 @@
 
 from typing import TYPE_CHECKING
 
-from fugue.core.reporting import Answer, Event, Question, Reporter
+from fugue.cli.conversation import ConversationPrompt
+from fugue.core.reporting import (
+    Answer,
+    ConversationQuestion,
+    ConversationReply,
+    Event,
+    Question,
+    Reporter,
+)
 
 if TYPE_CHECKING:
     from fugue.cli.tui.app import WorkApp
@@ -16,6 +24,13 @@ class TuiReporter(Reporter):
 
     def __init__(self, app: "WorkApp") -> None:
         self._app = app
+
+    @property
+    def can_converse(self) -> bool:
+        return True
+
+    async def read_conversation(self, event: ConversationQuestion | ConversationReply) -> str:
+        return (await self.ask(ConversationPrompt.for_event(event))).value
 
     async def report(self, event: Event) -> None:
         await self._app.show(event)
