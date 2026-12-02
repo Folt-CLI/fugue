@@ -32,6 +32,7 @@ def github() -> MagicMock:
     github.slug = "Folt-CLI/fugue"
     github.issue = MagicMock()
     github.issue.blocked_by = AsyncMock(return_value=[])
+    github.issue.parent = AsyncMock(return_value=None)
     return github
 
 

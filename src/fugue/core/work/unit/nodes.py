@@ -78,7 +78,11 @@ class ReadTicketNode(UnitStep):
                 f"#{state.number} is a {state.ticket.issue_type}, not a Task, Test or Documentation"
             )
         self._check_status(state, deps)
-        await ReadBlockers(deps.github, deps.reporter).perform(state.number)
+        await ReadBlockers(deps.github, deps.reporter).perform(
+            state.number,
+            status_field=deps.config.status_field,
+            done_status=deps.config.done_status,
+        )
         state.size = await self._size(state, deps)
         state.pipeline = PIPELINES[state.size]
         await deps.reporter.report(OutlineChanged(steps=outline(deps.config, state.pipeline)))
