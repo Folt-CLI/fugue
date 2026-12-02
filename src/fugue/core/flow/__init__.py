@@ -4,7 +4,9 @@ shapes of state, dependencies and configuration."""
 from fugue.core.flow.actions import (
     Action,
     AskToFix,
+    CheckNoUnits,
     CloseDeveloped,
+    GatherBuildsOn,
     LockBranch,
     MergePullRequest,
     MoveStatus,
@@ -30,11 +32,13 @@ from fugue.core.flow.step import Step, StepOutline
 __all__ = [
     "Action",
     "AskToFix",
+    "CheckNoUnits",
     "Checkpoint",
     "CloseDeveloped",
     "Flow",
     "FlowConfig",
     "FlowDeps",
+    "GatherBuildsOn",
     "LockBranch",
     "MergePullRequest",
     "MoveStatus",
