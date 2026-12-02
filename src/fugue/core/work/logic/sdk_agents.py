@@ -4,21 +4,24 @@ Agents are given everything they need in the job: the M ticket and what it build
 tool to search tickets, and what they write goes back to the ticket.
 """
 
+import re
+
 from fugue.core.agents import Access, AgentRunner, Job, Prompts, Role
 from fugue.core.agents.claude import ClaudeAdapter
 from fugue.core.agents.codex import CodexAdapter
 from fugue.core.agents.tools import UserTools
-from fugue.core.flow import RecordAnswer
+from fugue.core.flow import RecordAnswer, Sections
 from fugue.core.github import Github
 from fugue.core.reporting import Reporter
 from fugue.core.work.logic.agents import LogicAgents
 from fugue.core.work.logic.state import LogicState
+from fugue.core.work.logic.units import UnitList, UnitProposal
 from fugue.core.work.logic.versions import Analysis, VersionAnswer
 from fugue.models import Ticket
 
 
 class SdkLogicAgents(LogicAgents):
-    """The analysis agent of an M, as a job for the runner.
+    """The analysis agent and the Delegator of an M, as jobs for the runner.
 
     agents = SdkLogicAgents.default(github)
     """
@@ -71,6 +74,55 @@ class SdkLogicAgents(LogicAgents):
             check=lambda answer: VersionAnswer.problems(answer, first=first, template=version),
         )
         return VersionAnswer.parse(await self._runner.run(job, reporter))
+
+    async def delegate(self, state: LogicState, reporter: Reporter) -> tuple[UnitProposal, ...]:
+        """Read the M with its Solution and propose the unit tickets that build it. The Delegator
+        has no question tool, and its answer is checked for what a unit needs before it is shown."""
+        ticket = state.read_ticket
+        github = self._github
+        field = await github.field.find("Component")
+        components = field.options if field else ()
+        solution = Sections.get(ticket.body, "Solution") or ""
+        constraints = len(re.findall(r"^\s*\d+[.)]\s", self._constraints(solution), re.M))
+        templates = "\n\n".join(
+            f"### The ticket for a {kind}\n\n{self._prompts.response(kind).text}"
+            for kind in ("Task", "Test", "Documentation")
+        )
+        job = Job(
+            role=Role.DELEGATOR,
+            name="delegator",
+            instructions=(
+                f"{self._prompts.agent(Role.DELEGATOR)}\n\n## The unit templates\n\n{templates}"
+            ),
+            input=self._delegate_input(ticket, components, constraints),
+            cwd=github.repository.root,
+            access=Access.READ_ONLY,
+            max_turns=self.TURNS,
+            timeout=self.SECONDS,
+            check=lambda answer: UnitList.problems(
+                answer,
+                parent=ticket.number,
+                constraints=constraints,
+                components=components,
+                template=self._prompts.response,
+            ),
+        )
+        return UnitList.parse(await self._runner.run(job, reporter))
+
+    @staticmethod
+    def _constraints(solution: str) -> str:
+        """The text of the Solution's Constraints section."""
+        found = re.search(r"###\s+Constraints\s*\n(.*?)(?=^###\s|\Z)", solution, re.M | re.S)
+        return found.group(1) if found else ""
+
+    @staticmethod
+    def _delegate_input(ticket: Ticket, components: tuple[str, ...], constraints: int) -> str:
+        names = ", ".join(components) if components else "any that fits"
+        return (
+            f"Split the logic of this M ticket into units.\n\n"
+            f"The Solution has {constraints} numbered constraints. The components are: {names}.\n\n"
+            f"# The M ticket #{ticket.number}: {ticket.title}\n\n{ticket.body}\n"
+        )
 
     @staticmethod
     def _input(ticket: Ticket, state: LogicState, first: int, request: str) -> str:

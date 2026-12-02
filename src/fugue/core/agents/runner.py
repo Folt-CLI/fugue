@@ -13,6 +13,7 @@ from fugue.errors import AgentError, ConfigError
 DEFAULT_PROVIDERS: Mapping[Role, str] = {
     Role.INTERVIEW: "claude",
     Role.LOGIC: "claude",
+    Role.DELEGATOR: "claude",
     Role.PLAN: "claude",
     Role.IMPLEMENTATION: "codex",
     Role.REVIEWER: "codex",
@@ -87,9 +88,9 @@ class AgentRunner:
 
     @staticmethod
     def _problems(job: Job, answer: str) -> list[str]:
-        if job.template is None or (job.also_accepts and re.match(job.also_accepts, answer)):
+        if job.also_accepts and re.match(job.also_accepts, answer):
             return []
-        problems = job.template.missing(answer)
+        problems = job.template.missing(answer) if job.template is not None else []
         if not problems and job.check is not None:
             problems = job.check(answer)
         return problems

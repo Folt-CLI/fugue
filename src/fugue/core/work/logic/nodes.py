@@ -268,6 +268,28 @@ class WriteSolutionNode(LogicStep):
         )
         return f"{version.file} is the Solution of #{state.number}"
 
+    async def run(self, ctx: Context) -> ProposeUnitsNode:
+        await self.execute(ctx)
+        return ProposeUnitsNode()
+
+
+@dataclass
+class ProposeUnitsNode(LogicStep):
+    """The Delegator splits the Solution into units. Nothing is created yet: the developer
+    confirms the list first."""
+
+    name = "Propose the units"
+    PARTS = ("Run the delegator",)
+
+    @classmethod
+    def parts(cls, config: Any) -> tuple[str, ...]:
+        return cls.PARTS
+
+    async def act(self, state: LogicState, deps: Deps) -> str:
+        async with self.part(deps, self.PARTS[0]):
+            state.proposals = await state.agents.delegate(state, deps.reporter)
+        return f"{len(state.proposals)} units"
+
     async def run(self, ctx: Context) -> Finish:
         await self.execute(ctx)
         return Finish()
@@ -292,6 +314,7 @@ PIPELINE: tuple[type[LogicStep], ...] = (
     AnalyseNode,
     DecideNode,
     WriteSolutionNode,
+    ProposeUnitsNode,
 )
 """The steps of the flow in order, as the checklist lists them."""
 
@@ -301,6 +324,7 @@ __all__: list[Any] = [
     "DecideNode",
     "Finish",
     "LogicStep",
+    "ProposeUnitsNode",
     "ReadTicketNode",
     "StartAnalysisNode",
     "WriteSolutionNode",
