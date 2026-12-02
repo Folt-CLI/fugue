@@ -9,6 +9,7 @@ without a circular import.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from pydantic_graph import BaseNode, End, GraphRunContext
@@ -23,9 +24,11 @@ from fugue.core.flow import (
     ReadDetails,
     ReadTicket,
     Step,
+    WriteSection,
 )
 from fugue.core.reporting import Answer, Ask, Chat
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.logic.solution import Solution
 from fugue.core.work.logic.state import LogicState
 from fugue.core.work.logic.versions import Version, VersionAnswer
 from fugue.core.work.result import WorkResult
@@ -238,6 +241,33 @@ class DecideNode(VersionStep):
     def _summary(state: LogicState) -> str:
         return "\n".join(f"- `{v.file}`: {v.name}" for v in state.versions)
 
+    async def run(self, ctx: Context) -> WriteSolutionNode:
+        await self.execute(ctx)
+        return WriteSolutionNode()
+
+
+@dataclass
+class WriteSolutionNode(LogicStep):
+    """Write the accepted version into the Solution: its flow, rules, edge cases and numbered
+    constraints. The units are built from the Solution and the Analysis and Details are left as
+    they are."""
+
+    name = "Write the Solution"
+
+    @classmethod
+    def parts(cls, config: Any) -> tuple[str, ...]:
+        return WriteSection.PARTS
+
+    async def act(self, state: LogicState, deps: Deps) -> str:
+        version = state.accepted
+        if version is None:
+            raise FlowError(f"no version has been accepted for #{state.number}")
+        text = Solution.build(version, "the developer", date.today())
+        state.ticket = await WriteSection(deps.github, deps.reporter).perform(
+            state.number, "Solution", text
+        )
+        return f"{version.file} is the Solution of #{state.number}"
+
     async def run(self, ctx: Context) -> Finish:
         await self.execute(ctx)
         return Finish()
@@ -261,6 +291,7 @@ PIPELINE: tuple[type[LogicStep], ...] = (
     StartAnalysisNode,
     AnalyseNode,
     DecideNode,
+    WriteSolutionNode,
 )
 """The steps of the flow in order, as the checklist lists them."""
 
@@ -272,4 +303,5 @@ __all__: list[Any] = [
     "LogicStep",
     "ReadTicketNode",
     "StartAnalysisNode",
+    "WriteSolutionNode",
 ]

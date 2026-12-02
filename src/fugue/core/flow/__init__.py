@@ -21,6 +21,7 @@ from fugue.core.flow.actions import (
     RunGate,
     UnitsLeft,
     WaitForChecks,
+    WriteSection,
 )
 from fugue.core.flow.checkpoint import Checkpoint
 from fugue.core.flow.config import FlowConfig
@@ -64,4 +65,5 @@ __all__ = [
     "UnitsLeft",
     "WaitForChecks",
     "WorktreeState",
+    "WriteSection",
 ]

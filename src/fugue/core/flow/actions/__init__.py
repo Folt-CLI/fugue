@@ -19,6 +19,7 @@ from fugue.core.flow.actions.record_answer import RecordAnswer
 from fugue.core.flow.actions.run_gate import RunGate
 from fugue.core.flow.actions.units_left import UnitsLeft
 from fugue.core.flow.actions.wait_for_checks import WaitForChecks
+from fugue.core.flow.actions.write_section import WriteSection
 
 __all__ = [
     "Action",
@@ -40,4 +41,5 @@ __all__ = [
     "RunGate",
     "UnitsLeft",
     "WaitForChecks",
+    "WriteSection",
 ]
