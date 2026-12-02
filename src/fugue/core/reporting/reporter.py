@@ -8,7 +8,10 @@ from fugue.core.reporting.questions import Answer, Question
 
 
 class ConversationReporter(Protocol):
-    """Receives thread events. A run uses its RunReporter to record and forward them."""
+    """Receives thread events, including questions and their resolution.
+
+    A run uses its RunReporter to record and forward them. The thread receives input separately.
+    """
 
     async def report(self, event: ConversationEvent) -> None:
         """Record and show an event without waiting for input."""

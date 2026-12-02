@@ -16,12 +16,12 @@ The tools are defined here once, apart from any agent. An adapter for an agent S
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from fugue.core.agents.prompts import Role
-from fugue.core.reporting import Ask, Chat, Form, Reporter, Select
+from fugue.core.reporting import Answer, Ask, Chat, Form, Question, Select
 from fugue.errors import FlowError
 
 type Handler = Callable[[dict[str, Any]], Awaitable[str]]
@@ -112,6 +112,10 @@ class ReadyInput(_Input):
     )
 
 
+class QuestionReporter(Protocol):
+    async def ask(self, question: Question) -> Answer: ...
+
+
 class UserTools:
     """The question tools of one agent, bound to the reporter that shows them.
 
@@ -137,7 +141,7 @@ class UserTools:
 
     def __init__(
         self,
-        reporter: Reporter,
+        reporter: QuestionReporter,
         agent: str,
         *,
         limit: int | None = None,
@@ -153,14 +157,19 @@ class UserTools:
     def for_role(
         cls,
         role: Role,
-        reporter: Reporter,
+        reporter: QuestionReporter,
         agent: str,
         *,
         limit: int | None = None,
         record: Record | None = None,
+        flow_opened: bool = False,
     ) -> list[Tool]:
         """The tools this role may use, or none."""
         bound = cls(reporter, agent, limit=limit, record=record)
+        if role is Role.CONVERSATION:
+            return [
+                tool for tool in bound.tools() if flow_opened or tool.name != "ready_to_analyse"
+            ]
         names = cls.ALLOWED.get(role, ())
         return [tool for tool in bound.tools() if tool.name in names]
 
@@ -281,6 +290,8 @@ class UserTools:
         answer = await self._reporter.ask(
             Form(text=data.title, body=data.context, fields=tuple(fields), asked_by=self._agent)
         )
+        if answer.other and not answer.answers:
+            return self._json({"answer": answer.value, "typed_by_the_developer": True})
         result = {
             field.name: (list(each.values) if field.kind == "select" else each.value)
             for field, each in zip(data.fields, answer.answers, strict=True)
@@ -290,7 +301,7 @@ class UserTools:
         return self._json({"answers": result})
 
     async def _tell(self, data: TellInput) -> str:
-        await self._reporter.ask(
+        answer = await self._reporter.ask(
             Ask(
                 text=data.message.splitlines()[0] if data.message else "",
                 body=data.message,
@@ -299,6 +310,8 @@ class UserTools:
                 asked_by=self._agent,
             )
         )
+        if answer.other:
+            return self._json({"acknowledged": True, "answer": answer.value})
         return self._json({"acknowledged": True})
 
     async def _ready(self, data: ReadyInput) -> str:
@@ -313,6 +326,8 @@ class UserTools:
         )
         if answer.value == "yes":
             return self._json({"proceed": True})
+        if answer.other:
+            return self._json({"proceed": False, "answer": answer.value})
         return self._json(
             {
                 "proceed": False,

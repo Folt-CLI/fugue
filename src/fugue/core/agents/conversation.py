@@ -4,19 +4,35 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import Self
+from uuid import uuid4
 
 from fugue.core.agents.adapter import AgentAdapter, AgentSession, InterruptTimeout, Reply
 from fugue.core.agents.job import Job
 from fugue.core.reporting import (
+    Answer,
+    Ask,
+    Chat,
+    ConversationAnswer,
     ConversationEnded,
     ConversationInterrupt,
     ConversationMessage,
     ConversationOutput,
+    ConversationQuestion,
     ConversationReply,
     ConversationReporter,
+    Form,
+    Question,
+    Select,
 )
-from fugue.errors import AgentError
+from fugue.errors import AgentError, FlowError
+
+
+@dataclass
+class _PendingQuestion:
+    event: ConversationQuestion
+    answer: asyncio.Future[Answer | None]
 
 
 class ConversationThread:
@@ -35,9 +51,11 @@ class ConversationThread:
         self._replying = False
         self._ending = False
         self._interruption: asyncio.Task[None] | None = None
+        self._question: _PendingQuestion | None = None
         self._reopen: Callable[[], Awaitable[AgentSession]] | None = None
-        self._history: list[dict[str, str | bool | list[str]]] = []
+        self._history: list[dict[str, object]] = []
         self._turn_output: list[str] = []
+        self._turn_questions: list[ConversationQuestion | ConversationAnswer] = []
         self._restore_history = False
         self._worker = asyncio.create_task(self._run())
 
@@ -78,9 +96,94 @@ class ConversationThread:
         if text.strip() == "/end":
             await self.end()
             return
+        if self._question is not None and self._interruption is None:
+            pending = self._question
+            question = pending.event.question
+            if isinstance(question, Ask | Select) and text.strip() in question.options:
+                answer = Answer(values=(text.strip(),))
+            else:
+                answer = Answer(values=(text,), other=not isinstance(question, Chat))
+            await self._resolve_question(pending, answer)
+            return
         self._waiting.append(text)
         self._ready.set()
         await self._reporter.report(ConversationMessage(thread=self._name, text=text))
+
+    async def ask(self, question: Question) -> Answer:
+        """Publish a tool question and wait for input sent after it appears."""
+        if not isinstance(question, Ask | Select | Chat | Form):
+            raise FlowError("This kind of question is not supported in a conversation.")
+        if not self._replying or self._ending or self._interruption is not None:
+            raise FlowError("The question was withdrawn unanswered.")
+        if self._question is not None:
+            raise FlowError("This thread already has a question. Ask again after it is answered.")
+        event = ConversationQuestion(thread=self._name, question_id=uuid4().hex, question=question)
+        pending = _PendingQuestion(event, asyncio.get_running_loop().create_future())
+        self._question = pending
+        try:
+            self._turn_questions.append(event)
+            await self._reporter.report(event)
+            answer = await pending.answer
+        finally:
+            if self._question is pending:
+                await self._resolve_question(pending, None)
+        if answer is None:
+            raise FlowError("The question was withdrawn unanswered.")
+        return answer
+
+    async def answer_question(self, question_id: str, answer: Answer) -> bool:
+        """Submit a choice or form answer for the displayed question."""
+        pending = self._question
+        if (
+            pending is None
+            or pending.event.question_id != question_id
+            or self._ending
+            or self._interruption is not None
+            or not self._valid_answer(pending.event.question, answer)
+        ):
+            return False
+        await self._resolve_question(pending, answer)
+        return True
+
+    @classmethod
+    def _valid_answer(cls, question: Ask | Select | Chat | Form, answer: Answer) -> bool:
+        if isinstance(question, Form):
+            return (
+                not answer.values
+                and len(question.fields) == len(answer.answers)
+                and all(
+                    cls._valid_answer(field, each)
+                    for field, each in zip(question.fields, answer.answers, strict=True)
+                )
+            )
+        if answer.answers:
+            return False
+        if isinstance(question, Chat):
+            return len(answer.values) == 1 and bool(answer.value.strip())
+        if isinstance(question, Ask) and len(answer.values) != 1:
+            return False
+        choices = answer.values
+        if answer.other:
+            if not choices or not choices[-1].strip():
+                return False
+            choices = choices[:-1]
+        return all(choice in question.options for choice in choices)
+
+    async def _resolve_question(self, pending: _PendingQuestion, answer: Answer | None) -> None:
+        self._question = None
+        event = ConversationAnswer(
+            thread=self._name, question_id=pending.event.question_id, answer=answer
+        )
+        self._turn_questions.append(event)
+        try:
+            await self._reporter.report(event)
+        finally:
+            if not pending.answer.done():
+                pending.answer.set_result(answer)
+
+    async def _withdraw_question(self) -> None:
+        if self._question is not None:
+            await self._resolve_question(self._question, None)
 
     async def interrupt(self) -> None:
         """Request an interrupt once for the current reply, if there is one."""
@@ -143,11 +246,13 @@ class ConversationThread:
                 {
                     "messages": messages,
                     "output": self._turn_output.copy(),
+                    "questions": [event.model_dump(mode="json") for event in self._turn_questions],
                     "reply": reply.text,
                     "interrupted": reply.interrupted,
                 }
             )
             self._turn_output.clear()
+        self._turn_questions.clear()
         await self._reporter.report(
             ConversationReply(thread=self._name, text=reply.text, interrupted=reply.interrupted)
         )
@@ -165,8 +270,16 @@ class ConversationThread:
                 # A late interrupt belongs to this turn even if the answer just arrived.
                 await self._interruption
                 self._interruption = None
+            await self._withdraw_question()
 
     async def _interrupt(self) -> None:
-        with suppress(AgentError):  # The same failure comes back through send.
-            await self._session.interrupt()
+        withdrawal = (
+            asyncio.create_task(self._withdraw_question()) if self._question is not None else None
+        )
+        try:
+            with suppress(AgentError):  # The same failure comes back through send.
+                await self._session.interrupt()
+        finally:
+            if withdrawal is not None:
+                await withdrawal
         await self._reporter.report(ConversationInterrupt(thread=self._name))

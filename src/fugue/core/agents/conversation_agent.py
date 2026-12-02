@@ -7,8 +7,8 @@ from fugue.core.agents.claude import ClaudeAdapter
 from fugue.core.agents.conversation import ConversationThread
 from fugue.core.agents.job import Access, Job
 from fugue.core.agents.prompts import Prompts, Role
-from fugue.core.agents.tools import Tool
-from fugue.core.reporting import ConversationReporter
+from fugue.core.agents.tools import Tool, UserTools
+from fugue.core.reporting import Answer, ConversationReporter, Question
 
 
 class ConversationAgent:
@@ -19,8 +19,21 @@ class ConversationAgent:
         self._prompts = prompts or Prompts()
 
     async def open(
-        self, cwd: Path, tools: tuple[Tool, ...], reporter: ConversationReporter
+        self,
+        cwd: Path,
+        tools: tuple[Tool, ...],
+        reporter: ConversationReporter,
+        *,
+        flow_opened: bool = False,
     ) -> ConversationThread:
+        class ThreadQuestions:
+            async def ask(self, question: Question) -> Answer:
+                # The adapter opens the session before the thread starts its first turn.
+                return await thread.ask(question)
+
+        questions = UserTools.for_role(
+            Role.CONVERSATION, ThreadQuestions(), self.name, flow_opened=flow_opened
+        )
         job = Job(
             role=Role.CONVERSATION,
             name=self.name,
@@ -28,6 +41,7 @@ class ConversationAgent:
             input="",
             cwd=cwd,
             access=Access.READ_TOOLS,
-            tools=tools,
+            tools=(*tools, *questions),
         )
-        return await ConversationThread.open(self._adapter, job, reporter, recover=True)
+        thread = await ConversationThread.open(self._adapter, job, reporter, recover=True)
+        return thread

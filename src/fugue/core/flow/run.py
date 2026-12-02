@@ -114,12 +114,20 @@ class Run:
         """The agent's visible text and tool calls in the order they were reported."""
         return tuple(self._logs.get(agent, ()))
 
-    async def open_conversation(self, agent: ConversationAgent | None = None) -> ConversationThread:
-        """Open the run's conversation thread, or return the one already open."""
+    async def open_conversation(
+        self, agent: ConversationAgent | None = None, *, flow_opened: bool = False
+    ) -> ConversationThread:
+        """Open the run's conversation thread, or return the one already open.
+
+        A new thread opened by a flow also gets the ready tool.
+        """
         async with self._conversation_lock:
             if self._conversation is None or self._conversation.ended:
                 self._conversation = await (agent or ConversationAgent()).open(
-                    self._worktree or self._github.repository.root, self._tools(), self.reporter
+                    self._worktree or self._github.repository.root,
+                    self._tools(),
+                    self.reporter,
+                    flow_opened=flow_opened,
                 )
             return self._conversation
 

@@ -6,6 +6,7 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from fugue.core.reporting.questions import Answer, Ask, Chat, Form, Select
 from fugue.models import FieldChange, Ticket
 
 
@@ -143,6 +144,22 @@ class ConversationOutput(ConversationEvent):
 
     kind: Literal["conversation_output"] = "conversation_output"
     text: str
+
+
+class ConversationQuestion(ConversationEvent):
+    """A question waiting for an answer in this thread."""
+
+    kind: Literal["conversation_question"] = "conversation_question"
+    question_id: str
+    question: Ask | Select | Chat | Form
+
+
+class ConversationAnswer(ConversationEvent):
+    """The answer to a thread question. None means it was withdrawn unanswered."""
+
+    kind: Literal["conversation_answer"] = "conversation_answer"
+    question_id: str
+    answer: Answer | None
 
 
 class ConversationReply(ConversationEvent):
