@@ -29,7 +29,7 @@ class UnitAgents(ABC):
 
     @abstractmethod
     async def plan(self, state: "UnitState", reporter: Reporter) -> str:
-        """Read the M's logic and write the unit's plan. Returns a short note."""
+        """Read the M ticket and write the unit's plan. Returns a short note."""
 
     @abstractmethod
     async def implement(self, state: "UnitState", feedback: str, reporter: Reporter) -> str:

@@ -29,8 +29,6 @@ if TYPE_CHECKING:
 
 PLAN_NAME = "plan.md"
 """The name of a unit's plan, and of its artifact on the unit's ticket."""
-LOGIC_NAME = "logic.md"
-"""The name of an M's logic, an artifact on the M's ticket."""
 
 
 class SdkUnitAgents(UnitAgents):
@@ -58,7 +56,7 @@ class SdkUnitAgents(UnitAgents):
         )
 
     async def plan(self, state: "UnitState", reporter: Reporter) -> str:
-        """Read the ticket and the M's logic and the code, and write the plan on the unit's
+        """Read the ticket and the M ticket and the code, and write the plan on the unit's
         ticket. If the plan agent calls for promotion, post its evidence on the ticket before
         stopping the run."""
         unit, parent = state.read_ticket, state.parent
@@ -66,14 +64,13 @@ class SdkUnitAgents(UnitAgents):
         if worktree is None:
             raise FlowError("there is no worktree for the plan agent to read")
         template = self._prompts.artifact("plan")
-        logic = await self._github.artifact.find(parent.number, LOGIC_NAME) if parent else None
         job = Job(
             role=Role.PLAN,
             name="plan",
             instructions=(
                 f"{self._prompts.agent(Role.PLAN)}\n\n## The plan template\n\n{template.text}"
             ),
-            input=self._plan_input(unit, parent, logic.body if logic else None),
+            input=self._plan_input(unit, parent),
             cwd=worktree.path,
             access=Access.READ_ONLY,
             template=template,
@@ -227,20 +224,15 @@ class SdkUnitAgents(UnitAgents):
         )
 
     @staticmethod
-    def _plan_input(unit: Ticket, parent: Ticket | None, logic: str | None) -> str:
+    def _plan_input(unit: Ticket, parent: Ticket | None) -> str:
         if parent is None:
             return (
                 "Plan this unit. It has no M ticket above it: the ticket is the whole contract.\n\n"
                 f"# Ticket #{unit.number}: {unit.title}\n\n{unit.body}\n"
             )
-        found = logic or (
-            f"There is no `{LOGIC_NAME}` on #{parent.number}. Plan from the ticket and from the "
-            f"M ticket above, and say in the plan what you could not find."
-        )
         return (
             f"Plan this unit.\n\n# Ticket #{unit.number}: {unit.title}\n\n{unit.body}\n\n"
-            f"# The M ticket #{parent.number}: {parent.title}\n\n{parent.body}\n\n"
-            f"# The M's logic\n\n{found}\n"
+            f"# The M ticket #{parent.number}: {parent.title}\n\n{parent.body}\n"
         )
 
     @staticmethod

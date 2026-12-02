@@ -234,7 +234,7 @@ class StartReviewNode(StatusStage):
 
 @dataclass
 class PlanNode(UnitStep):
-    """Read the M's logic and plan the unit: what to change and where. Only the plan agent may
+    """Read the M ticket and plan the unit: what to change and where. Only the plan agent may
     promote a unit (XS to S, S to M)."""
 
     name = "Plan the unit"

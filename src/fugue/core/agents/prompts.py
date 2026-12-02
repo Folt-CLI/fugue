@@ -5,12 +5,10 @@ They are plain Markdown in `fugue/prompts`:
 - `agents/<role>.md`: what an agent is told: interview, logic, plan, implementation and
   reviewer. General on purpose, so it can be reused anywhere.
 - `responses/ticket-format/<type>.md`: how a ticket is created, one template per issue type.
-- `responses/logic.md` and `responses/question.md`: the sections the logic agent and the
-  interview add to a ticket for the person who decides. `responses/review.md` is what the
-  reviewer ends with. The ticket is the overview; the
-  specifics go in the logic file and the plan.
-- `artifacts/<name>.md`: a file an agent writes for another agent: the logic of an M ticket
-  and the plan of a unit.
+- `responses/question.md`: the sections the interview adds to a ticket for the person who
+  decides. `responses/review.md` is what the reviewer ends with. The M ticket holds the logic
+  and its numbered constraints; the specifics of a unit go in the plan.
+- `artifacts/<name>.md`: a file an agent writes for another agent: the plan of a unit.
 
 An agent's instructions are, in this order: the general rules of writing and communicating
 (`system.md`, the same for every agent), the built-in prompt for its role, and the person's own
@@ -176,10 +174,6 @@ class Prompts:
             )
         return Template(name=f"response/{name}", text=self._read(path))
 
-    def logic_response(self) -> Template:
-        """The sections the logic agent adds to an M ticket: Analysis, Solution and Details."""
-        return Template(name="response/logic", text=self._read(ROOT / "responses" / "logic.md"))
-
     def review_response(self) -> Template:
         """What the reviewer ends with: its non-blocking findings and what lies outside the change.
         The blocking ones are posted on the pull request."""
@@ -192,7 +186,7 @@ class Prompts:
         )
 
     def artifact(self, name: str) -> Template:
-        """An artifact template: `logic` for an M ticket, `plan` for a unit."""
+        """An artifact template: `plan` for a unit."""
         path = ROOT / "artifacts" / f"{name}.md"
         if not path.is_file():
             raise ConfigError(f"there is no artifact template {name!r}")
