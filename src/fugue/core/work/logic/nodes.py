@@ -16,17 +16,20 @@ from pydantic_graph import BaseNode, End, GraphRunContext
 
 from fugue.core.flow import (
     CheckNoUnits,
+    CreateTickets,
     FlowDeps,
     GatherBuildsOn,
     MoveStatus,
+    NewTicket,
     PublishDocuments,
     ReadBlockers,
     ReadDetails,
     ReadTicket,
+    Sections,
     Step,
     WriteSection,
 )
-from fugue.core.reporting import Answer, Ask, Chat
+from fugue.core.reporting import PERMISSION, Answer, Ask, Chat
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.logic.solution import Solution
 from fugue.core.work.logic.state import LogicState
@@ -290,6 +293,106 @@ class ProposeUnitsNode(LogicStep):
             state.proposals = await state.agents.delegate(state, deps.reporter)
         return f"{len(state.proposals)} units"
 
+    async def run(self, ctx: Context) -> CreateUnitsNode:
+        await self.execute(ctx)
+        return CreateUnitsNode()
+
+
+@dataclass
+class CreateUnitsNode(LogicStep):
+    """The developer confirms the list, and the units are created: each a sub-issue of the M with
+    its type, milestone, assignees, blockers, Size and Component, and Status To Do. A Units table
+    with their numbers is added to the M's Solution. The confirmation is a permission, so `--auto`
+    approves it. A failure half way stops the run and names the tickets that exist."""
+
+    name = "Create the units"
+    checkpoint = False
+
+    @classmethod
+    def parts(cls, config: Any) -> tuple[str, ...]:
+        return (*CreateTickets.PARTS, *WriteSection.PARTS)
+
+    async def act(self, state: LogicState, deps: Deps) -> str:
+        if not state.proposals:
+            raise FlowError(f"the delegator proposed no unit for #{state.number}")
+        answer = await deps.reporter.ask(
+            Ask(
+                text=f"Create these {len(state.proposals)} units under #{state.number}?",
+                body=self._table(
+                    state, ["Unit", "Title", "Type", "Size", "Component", "Depends on"]
+                ),
+                options=("yes", "no"),
+                default="yes",
+                tags=(PERMISSION,),
+            )
+        )
+        if answer.value != "yes":
+            raise FlowStopped(
+                f"Stopped before the units were created. The Solution stays on #{state.number}."
+            )
+        await CreateTickets(deps.github, deps.reporter).perform(
+            state.read_ticket,
+            [
+                NewTicket(
+                    title=unit.title,
+                    body=unit.body,
+                    type=unit.type,
+                    size=unit.size,
+                    component=unit.component,
+                    depends_on=unit.depends_on,
+                )
+                for unit in state.proposals
+            ],
+            created=state.units,
+            status_field=deps.config.status_field,
+            status=deps.config.todo_status,
+        )
+        solution = Sections.get(state.read_ticket.body, "Solution") or ""
+        units = self._units(state)
+        state.ticket = await WriteSection(deps.github, deps.reporter).perform(
+            state.number, "Solution", f"{solution}\n\n### Units\n\n{units}"
+        )
+        return ", ".join(f"#{unit.number}" for unit in state.units)
+
+    @staticmethod
+    def _table(state: LogicState, head: list[str]) -> str:
+        rows = [f"| {' | '.join(head)} |", f"| {' | '.join('---' for _ in head)} |"]
+        rows += [
+            f"| {u.number} | {u.title} | {u.type} | {u.size} | {u.component} | {u.depends} |"
+            for u in state.proposals
+        ]
+        return "\n".join(rows)
+
+    @staticmethod
+    def _units(state: LogicState) -> str:
+        rows = ["| Ticket | Title | Type | Size | Depends on |", "| --- | --- | --- | --- | --- |"]
+        for unit, ticket in zip(state.proposals, state.units, strict=True):
+            needs = ", ".join(f"#{state.units[n - 1].number}" for n in unit.depends_on) or "none"
+            rows.append(
+                f"| #{ticket.number} | {unit.title} | {unit.type} | {unit.size} | {needs} |"
+            )
+        return "\n".join(rows)
+
+    async def run(self, ctx: Context) -> MarkReadyNode:
+        await self.execute(ctx)
+        return MarkReadyNode()
+
+
+@dataclass
+class MarkReadyNode(LogicStep):
+    """Move the M to S2: its logic is decided and its units exist, ready for the unit flow."""
+
+    name = "Mark ready for implementation"
+
+    async def act(self, state: LogicState, deps: Deps) -> str:
+        change = await MoveStatus(deps.github, deps.reporter).perform(
+            state.number, field=deps.config.status_field, to=deps.config.ready_status
+        )
+        if change is None:
+            return "skipped"
+        state.status = change.value
+        return f"{change.field} = {change.value}"
+
     async def run(self, ctx: Context) -> Finish:
         await self.execute(ctx)
         return Finish()
@@ -315,15 +418,19 @@ PIPELINE: tuple[type[LogicStep], ...] = (
     DecideNode,
     WriteSolutionNode,
     ProposeUnitsNode,
+    CreateUnitsNode,
+    MarkReadyNode,
 )
 """The steps of the flow in order, as the checklist lists them."""
 
 __all__: list[Any] = [
     "PIPELINE",
     "AnalyseNode",
+    "CreateUnitsNode",
     "DecideNode",
     "Finish",
     "LogicStep",
+    "MarkReadyNode",
     "ProposeUnitsNode",
     "ReadTicketNode",
     "StartAnalysisNode",
