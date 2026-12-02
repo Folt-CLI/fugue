@@ -8,6 +8,7 @@ not do (push) rests on the sandbox, and on Fugue's own checks of what it committ
 """
 
 import asyncio
+from contextlib import suppress
 from typing import Any, cast
 
 from openai_codex import (
@@ -19,9 +20,13 @@ from openai_codex import (
     CodexError,
     Sandbox,
 )
-from openai_codex.models import ItemCompletedNotification, TurnCompletedNotification
+from openai_codex.models import (
+    AgentMessageDeltaNotification,
+    ItemCompletedNotification,
+    TurnCompletedNotification,
+)
 
-from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output
+from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, PendingReply, Reply
 from fugue.core.agents.job import Access, Job
 from fugue.errors import AgentError
 
@@ -30,13 +35,14 @@ class CodexSession(AgentSession):
     def __init__(
         self, codex: AsyncCodex, thread: AsyncThread, job: Job, output: Output, sandbox: Sandbox
     ) -> None:
+        super().__init__()
         self._codex = codex
         self._thread = thread
         self._job = job
         self._output = output
         self._sandbox = sandbox
 
-    async def send(self, message: str) -> str:
+    async def _send(self, message: str, pending: PendingReply) -> Reply:
         try:
             turn = await self._thread.turn(
                 message,
@@ -45,27 +51,36 @@ class CodexSession(AgentSession):
                 model=self._job.model,
                 sandbox=self._sandbox,
             )
+            pending.started(turn.interrupt)
             try:
                 return await self._answer(turn)
             except asyncio.CancelledError:
-                await turn.interrupt()  # a timeout cancels the wait: stop the agent too
+                if pending.failure is None:
+                    with suppress(TimeoutError, CodexError):
+                        async with asyncio.timeout(self.INTERRUPT_TIMEOUT):
+                            await turn.interrupt()  # a job timeout stops the agent too
                 raise
         except CodexError as error:
             raise AgentError(f"the {self._job.name} agent failed: {error}") from error
 
-    async def close(self) -> None:
+    async def _close(self) -> None:
         await self._codex.close()
 
-    async def _answer(self, turn: AsyncTurnHandle) -> str:
+    async def _answer(self, turn: AsyncTurnHandle) -> Reply:
         final: str | None = None
         fallback: str | None = None
+        interrupted = False
+        spoken: dict[str, list[str]] = {}
         async for event in turn.stream():
             payload = event.payload
-            if isinstance(payload, ItemCompletedNotification) and payload.turn_id == turn.id:
+            if isinstance(payload, AgentMessageDeltaNotification) and payload.turn_id == turn.id:
+                spoken.setdefault(payload.item_id, []).append(payload.delta)
+            elif isinstance(payload, ItemCompletedNotification) and payload.turn_id == turn.id:
                 item = cast(Any, getattr(payload.item, "root", payload.item))
                 match item.type:
                     case "agentMessage":
                         if item.text.strip():
+                            spoken[item.id] = [item.text]
                             await self._output(item.text)
                             fallback = item.text
                             if getattr(item.phase, "value", None) == "final_answer":
@@ -78,13 +93,16 @@ class CodexSession(AgentSession):
                         await self._output(f"▸ {item.server}.{item.tool}")
             elif isinstance(payload, TurnCompletedNotification) and payload.turn.id == turn.id:
                 done = payload.turn
-                if getattr(done.status, "value", "") == "failed":
+                interrupted = done.status.value == "interrupted"
+                if done.status.value == "failed":
                     reason = done.error.message if done.error else "the turn failed"
                     raise AgentError(f"the {self._job.name} agent failed: {reason}")
+        if interrupted:
+            return Reply(text="\n\n".join(map("".join, spoken.values())), interrupted=True)
         answer = final or fallback
         if answer is None:
             raise AgentError(f"the {self._job.name} agent ended without an answer")
-        return answer.strip()
+        return Reply(text=answer.strip())
 
 
 class CodexAdapter(AgentAdapter):

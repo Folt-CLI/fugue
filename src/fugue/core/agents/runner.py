@@ -98,11 +98,14 @@ class AgentRunner:
     @staticmethod
     async def _ask(session: AgentSession, job: Job, message: str) -> str:
         try:
-            return await asyncio.wait_for(session.send(message), job.timeout)
+            reply = await asyncio.wait_for(session.send(message), job.timeout)
         except TimeoutError:
             raise AgentError(
                 f"the {job.name} agent did not answer in {job.timeout:.0f} seconds"
             ) from None
+        if reply.interrupted:
+            raise AgentError(f"the {job.name} agent's reply was interrupted")
+        return reply.text
 
     @staticmethod
     def _correction(problems: list[str]) -> str:

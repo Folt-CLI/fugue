@@ -4,9 +4,10 @@ It is for testing: the runner, the template retry and the flows can be tried wit
 a cost or a wait. It is never chosen by a setting.
 """
 
+import asyncio
 from collections.abc import Callable, Sequence
 
-from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output
+from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, PendingReply, Reply
 from fugue.core.agents.job import Job
 
 type Script = Callable[[Job, int, str], str]
@@ -16,19 +17,39 @@ answer."""
 
 class FakeSession(AgentSession):
     def __init__(self, job: Job, script: Script, output: Output) -> None:
+        super().__init__()
         self.job = job
         self.sent: list[str] = []
         self.closed = False
         self._script = script
         self._output = output
 
-    async def send(self, message: str) -> str:
+    async def _send(self, message: str, pending: PendingReply) -> Reply:
         answer = self._script(self.job, len(self.sent), message)
         self.sent.append(message)
-        await self._output(answer)
-        return answer
+        text = ""
 
-    async def close(self) -> None:
+        async def show() -> None:
+            nonlocal text
+            text = answer
+            await self._output(answer)
+
+        output = asyncio.create_task(show())
+        interrupted = False
+
+        async def interrupt() -> None:
+            nonlocal interrupted
+            interrupted = output.cancel()
+
+        pending.started(interrupt)
+        try:
+            await output
+        except asyncio.CancelledError:
+            if not interrupted:
+                raise
+        return Reply(text=text, interrupted=interrupted)
+
+    async def _close(self) -> None:
         self.closed = True
 
 

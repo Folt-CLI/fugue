@@ -22,13 +22,14 @@ from claude_agent_sdk import (
     HookJSONOutput,
     HookMatcher,
     ResultMessage,
+    StreamEvent,
     TextBlock,
     ToolUseBlock,
     create_sdk_mcp_server,
     tool,
 )
 
-from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output
+from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, PendingReply, Reply
 from fugue.core.agents.job import Access, Job
 from fugue.core.agents.tools import Tool
 from fugue.errors import AgentError
@@ -39,13 +40,15 @@ SERVER = "fugue"
 
 class ClaudeSession(AgentSession):
     def __init__(self, client: ClaudeSDKClient, job: Job, output: Output) -> None:
+        super().__init__()
         self._client = client
         self._job = job
         self._output = output
 
-    async def send(self, message: str) -> str:
+    async def _send(self, message: str, pending: PendingReply) -> Reply:
         try:
             await self._client.query(message)
+            pending.started(self._client.interrupt)
             return await self._answer()
         except CLINotFoundError as error:
             raise AgentError(
@@ -54,23 +57,55 @@ class ClaudeSession(AgentSession):
         except ClaudeSDKError as error:
             raise AgentError(f"the {self._job.name} agent failed: {error}") from error
 
-    async def close(self) -> None:
+    async def _close(self) -> None:
         await self._client.disconnect()
 
-    async def _answer(self) -> str:
+    async def _answer(self) -> Reply:
         spoken: list[str] = []
+        partial: dict[tuple[str | None, int], list[str]] = {}
+        message_id: str | None = None
         async for message in self._client.receive_response():
-            if isinstance(message, AssistantMessage):
+            if isinstance(message, StreamEvent) and message.parent_tool_use_id is None:
+                event = message.event
+                if event["type"] == "message_start":
+                    message_id = event["message"]["id"]
+                elif (
+                    event["type"] == "content_block_start"
+                    and event["content_block"]["type"] == "text"
+                    and event["content_block"]["text"]
+                ):
+                    partial[message_id, event["index"]] = [event["content_block"]["text"]]
+                elif (
+                    event["type"] == "content_block_delta"
+                    and event["delta"]["type"] == "text_delta"
+                ):
+                    partial.setdefault((message_id, event["index"]), []).append(
+                        event["delta"]["text"]
+                    )
+            elif isinstance(message, AssistantMessage):
                 for block in message.content:
                     if isinstance(block, TextBlock) and block.text.strip():
+                        # A complete block supersedes the deltas already received for it.
+                        if message.parent_tool_use_id is None:
+                            for key, parts in partial.items():
+                                if key[0] in (None, message.message_id) and block.text.startswith(
+                                    "".join(parts)
+                                ):
+                                    del partial[key]
+                                    break
                         spoken.append(block.text)
                         await self._output(block.text)
                     elif isinstance(block, ToolUseBlock):
                         await self._output(f"▸ {block.name} {self._brief(block.input)}")
             elif isinstance(message, ResultMessage):
+                if message.terminal_reason in ("aborted_streaming", "aborted_tools"):
+                    return Reply(
+                        text="\n\n".join([*spoken, *map("".join, partial.values())]),
+                        interrupted=True,
+                    )
                 if message.is_error:
                     raise AgentError(self._failure(message))
-                return (message.result or "\n\n".join(spoken)).strip()
+                return Reply(text=(message.result or "\n\n".join(spoken)).strip())
         raise AgentError(f"the {self._job.name} agent ended without an answer")
 
     def _failure(self, result: ResultMessage) -> str:
@@ -158,6 +193,7 @@ class ClaudeAdapter(AgentAdapter):
             settings=self.SETTINGS,
             model=job.model,
             max_turns=job.max_turns,
+            include_partial_messages=True,
             hooks={"PreToolUse": [HookMatcher(matcher="Bash", hooks=[self._guard])]}
             if writes
             else None,
