@@ -18,6 +18,7 @@ from fugue.core.flow import (
     FlowDeps,
     GatherBuildsOn,
     MoveStatus,
+    PublishDocuments,
     ReadBlockers,
     ReadDetails,
     ReadTicket,
@@ -25,6 +26,7 @@ from fugue.core.flow import (
 )
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.logic.state import LogicState
+from fugue.core.work.logic.versions import VersionAnswer
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
 from fugue.errors import FlowError
@@ -99,6 +101,38 @@ class StartAnalysisNode(LogicStep):
         state.status = change.value
         return f"{change.field} = {change.value}"
 
+    async def run(self, ctx: Context) -> AnalyseNode:
+        await self.execute(ctx)
+        return AnalyseNode()
+
+
+@dataclass
+class AnalyseNode(LogicStep):
+    """The analysis agent writes versions of the logic. Each is attached to the M as
+    `logic_<n>.md`, numbered after the ones already there, and the Analysis section compares them.
+    The Solution is not touched: it is written when the developer accepts a version."""
+
+    name = "Write the versions"
+    PARTS = ("Run the analysis agent",)
+
+    @classmethod
+    def parts(cls, config: Any) -> tuple[str, ...]:
+        return (*cls.PARTS, *PublishDocuments.PARTS)
+
+    async def act(self, state: LogicState, deps: Deps) -> str:
+        names = [item.name for item in await deps.github.artifact.list(state.number)]
+        first = VersionAnswer.next_number(names)
+        async with self.part(deps, self.PARTS[0]):
+            analysis = await state.agents.analyse(state, deps.reporter, first=first)
+        await PublishDocuments(deps.github, deps.reporter).perform(
+            state.number,
+            "Analysis",
+            analysis.section,
+            {version.file: version.text for version in analysis.versions},
+        )
+        state.versions += analysis.versions
+        return ", ".join(version.file for version in analysis.versions)
+
     async def run(self, ctx: Context) -> Finish:
         await self.execute(ctx)
         return Finish()
@@ -117,7 +151,14 @@ class Finish(BaseNode[LogicState, Deps, WorkResult]):
         )
 
 
-PIPELINE: tuple[type[LogicStep], ...] = (ReadTicketNode, StartAnalysisNode)
+PIPELINE: tuple[type[LogicStep], ...] = (ReadTicketNode, StartAnalysisNode, AnalyseNode)
 """The steps of the flow in order, as the checklist lists them."""
 
-__all__: list[Any] = ["PIPELINE", "Finish", "LogicStep", "ReadTicketNode", "StartAnalysisNode"]
+__all__: list[Any] = [
+    "PIPELINE",
+    "AnalyseNode",
+    "Finish",
+    "LogicStep",
+    "ReadTicketNode",
+    "StartAnalysisNode",
+]

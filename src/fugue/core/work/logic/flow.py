@@ -1,9 +1,12 @@
 """The flow of an M: a Feature, a Bug or a Maintenance ticket."""
 
 from fugue.core.flow import Flow, MoveStatus, StepOutline
+from fugue.core.github import Github
 from fugue.core.reporting import Message, Reporter
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.logic.agents import LogicAgents
 from fugue.core.work.logic.nodes import PIPELINE, ReadTicketNode
+from fugue.core.work.logic.sdk_agents import SdkLogicAgents
 from fugue.core.work.logic.state import LogicState
 from fugue.core.work.result import WorkResult
 from fugue.errors import FugueError
@@ -24,11 +27,20 @@ class LogicFlow(Flow[WorkConfig, LogicState, WorkResult]):
     result_type = WorkResult
     start = ReadTicketNode
 
+    def __init__(
+        self,
+        github: Github | None = None,
+        config: WorkConfig | None = None,
+        agents: LogicAgents | None = None,
+    ) -> None:
+        super().__init__(github, config)
+        self.agents = agents or SdkLogicAgents.default(self.github)
+
     def steps(self) -> list[StepOutline]:
         return [StepOutline(node.name, node.parts(self.config)) for node in PIPELINE]
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
-        state = LogicState(number=number)
+        state = LogicState(number=number, agents=self.agents)
         try:
             return await self.execute(state, reporter, f"#{number}")
         except FugueError:
