@@ -2,13 +2,15 @@
 
 They are plain Markdown in `fugue/prompts`:
 
-- `agents/<role>.md`: what an agent is told: interview, logic, plan, implementation and
-  reviewer. General on purpose, so it can be reused anywhere.
+- `agents/<role>.md`: what an agent is told: interview, logic, delegator, plan, implementation
+  and reviewer. General on purpose, so it can be reused anywhere.
 - `responses/ticket-format/<type>.md`: how a ticket is created, one template per issue type.
-- `responses/question.md`: the sections the interview adds to a ticket for the person who
-  decides. `responses/review.md` is what the reviewer ends with. The M ticket holds the logic
-  and its numbered constraints; the specifics of a unit go in the plan.
-- `artifacts/<name>.md`: a file an agent writes for another agent: the plan of a unit.
+- `responses/analysis.md` and `responses/question.md`: the sections the analysis agent and the
+  interview add to a ticket for the person who decides. `responses/review.md` is what the
+  reviewer ends with. The M ticket holds the logic and its numbered constraints; the specifics
+  of a unit go in the plan.
+- `artifacts/<name>.md`: a file an agent writes: the plan of a unit, or one version of an M's
+  logic.
 
 An agent's instructions are, in this order: the general rules of writing and communicating
 (`system.md`, the same for every agent), the built-in prompt for its role, and the person's own
@@ -38,7 +40,8 @@ class Role(StrEnum):
 
     INTERVIEW = "interview"  # L: explores an idea with the developer, decides, proposes M tickets
     LOGIC = "logic"  # M: builds the logic, offers versions, the developer picks
-    PLAN = "plan"  # S and XS: reads the logic and plans the unit, automatically
+    DELEGATOR = "delegator"  # M: splits the accepted logic into unit tickets, asks nothing
+    PLAN = "plan"  # S and XS: reads the M ticket and plans the unit, automatically
     IMPLEMENTATION = "implementation"
     REVIEWER = "reviewer"
 
@@ -174,6 +177,12 @@ class Prompts:
             )
         return Template(name=f"response/{name}", text=self._read(path))
 
+    def analysis_response(self) -> Template:
+        """The Analysis section the analysis agent writes on an M ticket."""
+        return Template(
+            name="response/analysis", text=self._read(ROOT / "responses" / "analysis.md")
+        )
+
     def review_response(self) -> Template:
         """What the reviewer ends with: its non-blocking findings and what lies outside the change.
         The blocking ones are posted on the pull request."""
@@ -186,7 +195,7 @@ class Prompts:
         )
 
     def artifact(self, name: str) -> Template:
-        """An artifact template: `plan` for a unit."""
+        """An artifact template: `plan` for a unit, `version` for one version of an M's logic."""
         path = ROOT / "artifacts" / f"{name}.md"
         if not path.is_file():
             raise ConfigError(f"there is no artifact template {name!r}")

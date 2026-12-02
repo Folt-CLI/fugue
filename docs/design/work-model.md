@@ -8,7 +8,7 @@ This document defines the tiers of work, what each tier is for, which issue type
 | --- | --- | --- | --- | --- | --- |
 | XL | Epic | groups a release | none | nothing | no |
 | L | Question, Incident | exploration | interview | decisions, and M tickets | no |
-| M | Feature, Bug, Maintenance | logic | logic | the logic file, and S and XS tickets | no |
+| M | Feature, Bug, Maintenance | logic | logic (analysis), delegator | the logic versions, the Solution, and S and XS tickets | no |
 | S | Task, Test, Documentation | a unit of work, reviewed | plan, implementation, reviewer | commits on the M's branch | yes |
 | XS | Task, Test, Documentation | a unit of work, not reviewed | plan, implementation | commits on the M's branch | yes |
 
@@ -33,8 +33,8 @@ An M ticket builds the logic of one feature, one bug fix or one piece of mainten
 
 - **Agreed.** An M does not need an L above it. The developer's words: "logic feature can be developed on top of previous L level work".
 - **Agreed.** When an M reuses logic that was built earlier, the logic agent names that ticket (`Builds on #N`). It does this only when that logic exists. This is a reference and never a copy.
-- **Agreed.** The logic agent creates a few versions. The developer checks them and mostly just picks. The recommended version is preselected. After the pick, the full logic is written for the picked version only.
-- **Agreed.** Flows and diagrams are key. The developer: "flows and diagrams will be KEY on this agent". The ticket carries the overview with a diagram, and the logic file carries the specifics.
+- **Agreed.** The analysis agent writes a few complete versions, each attached to the ticket as `logic_<n>.md`. The developer reads them and picks one, gives another idea or a note (which becomes a new file), and accepts one. The recommended version is preselected. The accepted version is copied into the Solution.
+- **Agreed.** Flows and diagrams are key. The developer: "flows and diagrams will be KEY on this agent". Every version carries its own diagrams, and the Solution of the ticket holds the accepted flow, rules, edge cases and numbered constraints.
 - **Agreed.** `fugue work M` creates the S and XS tickets. It writes no code. The developer's words: "i want fugue work M to create the tickets, the actual work will be done with fugue work S/XS".
 - **Agreed.** An M is a bug explanation when it is a Bug: it explains the logic gap and gives example fixes.
 - **Open.** The sketch the developer gave for the logic document is: Context ("We don't have a feature in relation to a friends list"), Scenarios, Examples, with a messaging app as the example. The current logic template has flows, states, rules and edge cases but not Context, Scenarios and Examples as sections. See [open points](status-and-open-points.md#open-points).
@@ -101,7 +101,7 @@ Each tier has two parts: **the ticket**, which is the overview for the developer
 | Tier | The ticket (overview) | The file (specifics) |
 | --- | --- | --- |
 | L | the decision, the constraints with ids, consequences, the M tickets created | the conversation record (attached) |
-| M | the decision, the versions with a diagram, the pick, the units created | the logic file |
+| M | the decision, the comparison of the versions, the accepted logic with its numbered constraints, the units created | the versions, attached as `logic_<n>.md` |
 | S, XS | the unit as the implementation unit specification lays it out: summary, target, changes, verification, `Agreed in #M: C2` | the plan, saved as an artifact on the unit's ticket |
 
 Rules:

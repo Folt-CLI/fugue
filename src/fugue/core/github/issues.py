@@ -48,13 +48,40 @@ class Issues(Area):
             page += 1
         return found[:limit]
 
-    async def create(self, title: str, body: str = "", *, labels: Sequence[str] = ()) -> Ticket:
-        """Open a new issue and return it."""
+    async def create(
+        self,
+        title: str,
+        body: str = "",
+        *,
+        labels: Sequence[str] = (),
+        type: str | None = None,
+        milestone: int | None = None,
+        assignees: Sequence[str] = (),
+        parent: Ticket | None = None,
+    ) -> Ticket:
+        """Open a new issue and return it. `type` is an issue type of the organisation,
+        `milestone` the number of a milestone, and `parent` makes the issue a sub-issue."""
+        fields: dict[str, Any] = {}
+        if type is not None:
+            fields["type"] = type
+        if milestone is not None:
+            fields["milestone"] = milestone
+        if assignees:
+            fields["assignees"] = list(assignees)
+        if parent is not None:
+            fields["parent_issue_id"] = parent.id
         with self._github.guard(f"a new issue in {self._slug}"):
             response = await self._client.rest.issues.async_create(
-                self._owner, self._name, title=title, body=body, labels=list(labels)
+                self._owner, self._name, title=title, body=body, labels=list(labels), **fields
             )
         return self._to_ticket(response.parsed_data)
+
+    async def block(self, number: int, blocker: Ticket) -> None:
+        """Make `blocker` block issue `number`: it cannot be worked until the blocker is closed."""
+        with self._github.guard(f"{self._slug}#{number}"):
+            await self._client.rest.issues.async_add_blocked_by_dependency(
+                self._owner, self._name, number, issue_id=blocker.id
+            )
 
     async def edit(
         self,
@@ -151,9 +178,19 @@ class Issues(Area):
             issue_type=getattr(getattr(issue, "type", None), "name", "") or "",
             author=issue.user.login if issue.user else "",
             comments=issue.comments,
+            id=issue.id,
+            milestone=self._milestone(issue),
+            assignees=tuple(a.login for a in (issue.assignees or []) if a),
             updated_at=issue.updated_at,
             url=issue.html_url,
         )
+
+    @staticmethod
+    def _milestone(issue: Any) -> int | None:
+        """The number of the issue's milestone, or None when it has none."""
+        milestone = getattr(issue, "milestone", None)
+        number = getattr(milestone, "number", None)
+        return number if isinstance(number, int) else None
 
     def _to_comment(self, comment: Any) -> Comment:
         return Comment(

@@ -20,7 +20,7 @@ Where a statement quotes the developer, it is marked as theirs. Where it is a re
 flowchart TD
     XL["XL: Epic<br/>groups a release"] --> L
     L["L: Question or Incident<br/>explore an idea (interview agent)"] -->|"decisions C1, C2, ..."| M
-    M["M: Feature, Bug or Maintenance<br/>build the logic (logic agent)"] -->|"logic file + units"| S
+    M["M: Feature, Bug or Maintenance<br/>build the logic (analysis agent)"] -->|"Solution + units"| S
     S["S: Task, Test or Documentation<br/>plan, implement, gate, review"] --> PR["commits on the M's branch"]
     M --> XS["XS: Task, Test or Documentation<br/>plan, implement, gate"]
     XS --> PR

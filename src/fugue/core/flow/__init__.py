@@ -4,20 +4,27 @@ shapes of state, dependencies and configuration."""
 from fugue.core.flow.actions import (
     Action,
     AskToFix,
+    CheckNoUnits,
     CloseDeveloped,
+    CreateTickets,
+    GatherBuildsOn,
     LockBranch,
     MergePullRequest,
     MoveStatus,
+    NewTicket,
     OpenPullRequest,
     PrepareBranch,
+    PublishDocuments,
     ReadBlockers,
     ReadDetails,
     ReadParent,
     ReadTicket,
+    RecordAnswer,
     RunGate,
     StartParent,
     UnitsLeft,
     WaitForChecks,
+    WriteSection,
 )
 from fugue.core.flow.checkpoint import Checkpoint
 from fugue.core.flow.config import FlowConfig
@@ -25,30 +32,38 @@ from fugue.core.flow.flow import Flow
 from fugue.core.flow.naming import Naming
 from fugue.core.flow.pull_body import PullBody
 from fugue.core.flow.records import RunReporter
+from fugue.core.flow.sections import Sections
 from fugue.core.flow.state import FlowDeps, TicketState, WorktreeState
 from fugue.core.flow.step import Step, StepOutline
 
 __all__ = [
     "Action",
     "AskToFix",
+    "CheckNoUnits",
     "Checkpoint",
     "CloseDeveloped",
+    "CreateTickets",
     "Flow",
     "FlowConfig",
     "FlowDeps",
+    "GatherBuildsOn",
     "LockBranch",
     "MergePullRequest",
     "MoveStatus",
     "Naming",
+    "NewTicket",
     "OpenPullRequest",
     "PrepareBranch",
+    "PublishDocuments",
     "PullBody",
     "ReadBlockers",
     "ReadDetails",
     "ReadParent",
     "ReadTicket",
+    "RecordAnswer",
     "RunGate",
     "RunReporter",
+    "Sections",
     "StartParent",
     "Step",
     "StepOutline",
@@ -56,4 +71,5 @@ __all__ = [
     "UnitsLeft",
     "WaitForChecks",
     "WorktreeState",
+    "WriteSection",
 ]

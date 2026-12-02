@@ -25,6 +25,8 @@ from fugue.core.reporting import Ask, Chat, Form, Reporter, Select
 from fugue.errors import FlowError
 
 type Handler = Callable[[dict[str, Any]], Awaitable[str]]
+type Record = Callable[[str, str], Awaitable[None]]
+"""Called with a question and the person's answer, as text, once a question has been answered."""
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,8 @@ class UserTools:
 
     `agent` names the agent, so the screen can say who is asking. `limit` is the most questions
     the agent may ask; past it, a tool refuses and tells the agent to signal that it is ready.
+    `record`, when there is one, is called with each question and its answer, so that they can be
+    kept, for example on the ticket.
     """
 
     ALLOWED: ClassVar[dict[Role, tuple[str, ...]]] = {
@@ -131,18 +135,32 @@ class UserTools:
     """The tools each role gets. The plan, implementation and reviewer agents get none: they run
     on their own, because the logic above them already answered what there was to ask."""
 
-    def __init__(self, reporter: Reporter, agent: str, *, limit: int | None = None) -> None:
+    def __init__(
+        self,
+        reporter: Reporter,
+        agent: str,
+        *,
+        limit: int | None = None,
+        record: Record | None = None,
+    ) -> None:
         self._reporter = reporter
         self._agent = agent
         self._limit = limit
+        self._record = record
         self.asked = 0
 
     @classmethod
     def for_role(
-        cls, role: Role, reporter: Reporter, agent: str, *, limit: int | None = None
+        cls,
+        role: Role,
+        reporter: Reporter,
+        agent: str,
+        *,
+        limit: int | None = None,
+        record: Record | None = None,
     ) -> list[Tool]:
         """The tools this role may use, or none."""
-        bound = cls(reporter, agent, limit=limit)
+        bound = cls(reporter, agent, limit=limit, record=record)
         names = cls.ALLOWED.get(role, ())
         return [tool for tool in bound.tools() if tool.name in names]
 
@@ -204,6 +222,7 @@ class UserTools:
             asked_by=self._agent,
         )
         answer = await self._reporter.ask(question)
+        await self._note(data.question, answer.text)
         return self._json({"answer": answer.value, "typed_by_the_developer": answer.other})
 
     async def _select(self, data: SelectInput) -> str:
@@ -216,6 +235,7 @@ class UserTools:
             asked_by=self._agent,
         )
         answer = await self._reporter.ask(question)
+        await self._note(data.question, answer.text)
         return self._json(
             {"answers": list(answer.values), "last_typed_by_the_developer": answer.other}
         )
@@ -228,6 +248,7 @@ class UserTools:
             asked_by=self._agent,
         )
         answer = await self._reporter.ask(question)
+        await self._note(data.question, answer.text)
         return self._json({"answer": answer.value})
 
     async def _form(self, data: FormInput) -> str:
@@ -264,6 +285,8 @@ class UserTools:
             field.name: (list(each.values) if field.kind == "select" else each.value)
             for field, each in zip(data.fields, answer.answers, strict=True)
         }
+        for field, each in zip(data.fields, answer.answers, strict=True):
+            await self._note(field.question, each.text)
         return self._json({"answers": result})
 
     async def _tell(self, data: TellInput) -> str:
@@ -321,6 +344,11 @@ class UserTools:
         except FlowError as error:
             self.asked -= 1
             return self._json({"error": str(error)})
+
+    async def _note(self, question: str, answer: str) -> None:
+        """Hand a question and its answer to `record`, if there is one."""
+        if self._record is not None:
+            await self._record(question, answer)
 
     @staticmethod
     def _json(value: dict[str, Any]) -> str:
