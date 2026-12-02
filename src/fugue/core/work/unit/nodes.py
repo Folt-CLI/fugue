@@ -65,6 +65,7 @@ class ReadTicketNode(UnitStep):
     run will do."""
 
     name = "Read the ticket"
+    stage = "read_ticket"
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
@@ -127,6 +128,7 @@ class ReadParentNode(UnitStep):
     and a pull request of its own."""
 
     name = "Check the parent"
+    stage = "read_parent"
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
@@ -148,6 +150,7 @@ class LockBranchNode(UnitStep):
     """Two runs must not work the same M's worktree at once."""
 
     name = "Lock the branch"
+    stage = "lock_branch"
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         branch = Naming(deps.config.slug_length).branch(state.owner)
@@ -166,6 +169,7 @@ class PrepareBranchNode(UnitStep):
     """The M's branch, brought up to date with origin, in its worktree."""
 
     name = "Prepare the branch"
+    stage = "prepare_branch"
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         state.worktree = await PrepareBranch(deps.github, deps.reporter).perform(
@@ -374,6 +378,7 @@ class FixNode(UnitStep):
     feedback."""
 
     name = "Fix what failed"
+    stage = "fix"
     checkpoint = False  # it asks its own question
 
     async def act(self, state: UnitState, deps: Deps) -> str:
