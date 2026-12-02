@@ -2,6 +2,7 @@
 
 from fugue.core.reporting.events import (
     AgentFinished,
+    AgentHoldChanged,
     AgentStarted,
     Answered,
     ConversationAnswer,
@@ -51,6 +52,7 @@ __all__ = [
     "HOLD",
     "PERMISSION",
     "AgentFinished",
+    "AgentHoldChanged",
     "AgentStarted",
     "Answer",
     "Answered",

@@ -106,6 +106,9 @@ class Run:
             position=position,
             total_steps=len(self._steps),
             active_agents=tuple(self._active_agents),
+            held_agents=tuple(
+                name for name, thread in self.reporter.work_agents.items() if thread.held
+            ),
             agents_with_logs=tuple(self._logs),
             repository=self._github.repository.root,
             worktree=self._worktree,
@@ -119,6 +122,10 @@ class Run:
         """Return the running work agent's thread, opening it to input on first connection."""
         thread = self.reporter.work_agents.get(agent)
         return thread if thread is not None and thread.connect() else None
+
+    async def stop_held_agents(self) -> None:
+        """Stop held work agents when the interface closes."""
+        await asyncio.gather(*(thread.stop_held() for thread in self.reporter.work_agents.values()))
 
     async def open_conversation(
         self, agent: ConversationAgent | None = None, *, flow_opened: bool = False

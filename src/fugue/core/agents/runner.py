@@ -87,7 +87,7 @@ class AgentRunner:
             error = str(failure)
             raise
         finally:
-            thread.stop()
+            thread.stop(failed=failed)
             if work_agents is not None:
                 work_agents.pop(job.name)
             try:
@@ -95,6 +95,7 @@ class AgentRunner:
                     await session.close()
             except Exception as failure:
                 failed = True
+                thread.stop(failed=True)
                 error = error or str(failure)
                 raise
             finally:

@@ -126,6 +126,14 @@ class AgentFinished(Event):
     failed: bool = False
 
 
+class AgentHoldChanged(Event):
+    """A work agent's step is held or has been handed back."""
+
+    kind: Literal["agent_hold_changed"] = "agent_hold_changed"
+    agent: str
+    held: bool
+
+
 class ConversationEvent(Event):
     """Something that happened in a named conversation thread in the run."""
 

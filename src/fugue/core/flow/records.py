@@ -84,7 +84,11 @@ class RunReporter(Reporter):
             answer = question.default_answer()
             await self.report(Message(text=f"{question.text} {answer.text} (automatic)"))
         else:
-            answer = await self._inner.ask(question)
+            agent = self.work_agents.get(question.asked_by)
+            if agent is None:
+                answer = await self._inner.ask(question)
+            else:
+                answer = await agent.ask(self._inner, question)
         self._write(
             Answered(
                 run_id=self._run_id,
