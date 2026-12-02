@@ -1,7 +1,7 @@
 """How a flow talks to whoever runs it."""
 
 from abc import ABC, abstractmethod
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from fugue.core.reporting.events import (
     ConversationEvent,
@@ -11,6 +11,9 @@ from fugue.core.reporting.events import (
 )
 from fugue.core.reporting.questions import Answer, Question
 from fugue.errors import FlowStopped
+
+if TYPE_CHECKING:
+    from fugue.core.agents.work_thread import WorkAgentThread
 
 
 class ConversationReporter(Protocol):
@@ -33,6 +36,9 @@ class Reporter(ABC):
     can_hold: bool = False
     """Whether the interface can leave a question waiting and bring it back later. A terminal
     prompt cannot, so a run that is declined there ends and is run again to continue."""
+
+    work_agents: dict[str, "WorkAgentThread"] | None = None
+    """The running work agents available to connect to, when attached to a run."""
 
     @property
     def can_converse(self) -> bool:

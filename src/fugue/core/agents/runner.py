@@ -1,13 +1,13 @@
 """Run a job on the adapter that is set for its role, and make sure the answer is right."""
 
-import asyncio
 import re
 from collections.abc import Mapping
 
 from fugue.core.agents.adapter import AgentAdapter, AgentSession
 from fugue.core.agents.job import Job
 from fugue.core.agents.prompts import Role
-from fugue.core.reporting import AgentFinished, AgentStarted, Output, Reporter
+from fugue.core.agents.work_thread import WorkAgentThread
+from fugue.core.reporting import AgentFinished, AgentStarted, Reporter
 from fugue.errors import AgentError, ConfigError
 
 DEFAULT_PROVIDERS: Mapping[Role, str] = {
@@ -59,33 +59,49 @@ class AgentRunner:
     async def run(self, job: Job, reporter: Reporter) -> str:
         """The agent's answer to the job, checked against its template."""
         adapter = self.adapter_for(job.role)
-        await reporter.report(AgentStarted(agent=job.name, role=job.role.value))
+        thread = WorkAgentThread(job, reporter)
+        work_agents = reporter.work_agents
+        if work_agents is not None:
+            work_agents[job.name] = thread
+        session: AgentSession | None = None
         failed = True
+        error = ""
         try:
-
-            async def show(text: str) -> None:
-                await reporter.report(Output(stream="ai", text=text, agent=job.name))
-
-            session = await adapter.open(job, show)
-            try:
-                answer = await self._ask(session, job, job.input)
-                for attempt in range(self.RETRIES + 1):
-                    problems = self._problems(job, answer)
-                    if not problems:
-                        failed = False
-                        return answer
-                    if attempt == self.RETRIES:
-                        raise AgentError(
-                            f"the {job.name} agent's answer still does not follow "
-                            f"{job.template.name if job.template else 'its template'} after "
-                            f"{self.RETRIES} tries: {'; '.join(problems)}"
-                        )
-                    answer = await self._ask(session, job, self._correction(problems))
-                raise AssertionError("unreachable")  # the loop always returns or raises
-            finally:
-                await session.close()
+            await reporter.report(AgentStarted(agent=job.name, role=job.role.value))
+            session = await adapter.open(job, thread.show)
+            answer = await thread.answer(session, job.input)
+            for attempt in range(self.RETRIES + 1):
+                problems = self._problems(job, answer)
+                if not problems:
+                    failed = False
+                    return answer
+                if attempt == self.RETRIES:
+                    raise AgentError(
+                        f"the {job.name} agent's answer still does not follow "
+                        f"{job.template.name if job.template else 'its template'} after "
+                        f"{self.RETRIES} tries: {'; '.join(problems)}"
+                    )
+                answer = await thread.answer(session, self._correction(problems))
+            raise AssertionError("unreachable")  # the loop always returns or raises
+        except Exception as failure:
+            error = str(failure)
+            raise
         finally:
-            await reporter.report(AgentFinished(agent=job.name, failed=failed))
+            thread.stop()
+            if work_agents is not None:
+                work_agents.pop(job.name)
+            try:
+                if session is not None:
+                    await session.close()
+            except Exception as failure:
+                failed = True
+                error = error or str(failure)
+                raise
+            finally:
+                try:
+                    await thread.report_ended(error)
+                finally:
+                    await reporter.report(AgentFinished(agent=job.name, failed=failed))
 
     @staticmethod
     def _problems(job: Job, answer: str) -> list[str]:
@@ -95,18 +111,6 @@ class AgentRunner:
         if not problems and job.check is not None:
             problems = job.check(answer)
         return problems
-
-    @staticmethod
-    async def _ask(session: AgentSession, job: Job, message: str) -> str:
-        try:
-            reply = await asyncio.wait_for(session.send(message), job.timeout)
-        except TimeoutError:
-            raise AgentError(
-                f"the {job.name} agent did not answer in {job.timeout:.0f} seconds"
-            ) from None
-        if reply.interrupted:
-            raise AgentError(f"the {job.name} agent's reply was interrupted")
-        return reply.text
 
     @staticmethod
     def _correction(problems: list[str]) -> str:

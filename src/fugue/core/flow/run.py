@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from fugue.core.agents.conversation import ConversationThread
 from fugue.core.agents.conversation_agent import ConversationAgent
 from fugue.core.agents.tools import Tool
+from fugue.core.agents.work_thread import WorkAgentThread
 from fugue.core.flow.records import RunReporter
 from fugue.core.flow.state import TicketState
 from fugue.core.github import Github
@@ -114,6 +115,11 @@ class Run:
         """The agent's visible text and tool calls in the order they were reported."""
         return tuple(self._logs.get(agent, ()))
 
+    def connect_work_agent(self, agent: str) -> WorkAgentThread | None:
+        """Return the running work agent's thread, opening it to input on first connection."""
+        thread = self.reporter.work_agents.get(agent)
+        return thread if thread is not None and thread.connect() else None
+
     async def open_conversation(
         self, agent: ConversationAgent | None = None, *, flow_opened: bool = False
     ) -> ConversationThread:
@@ -164,7 +170,7 @@ class Run:
                 self._active_agents.pop(agent, None)
             case Output(stream="ai", agent=agent, text=text) if agent:
                 self._logs.setdefault(agent, []).append(text)
-            case ConversationOutput(thread=thread, text=text):
+            case ConversationOutput(thread=thread, text=text) if thread not in self._active_agents:
                 self._logs.setdefault(thread, []).append(text)
             case ConversationReply(thread=thread, text=text, interrupted=True) if text:
                 self._logs.setdefault(thread, []).append(f"{text}\n[Interrupted]")

@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fugue.core.reporting import (
     Answer,
@@ -16,6 +17,9 @@ from fugue.core.reporting import (
     Reporter,
     StepStarted,
 )
+
+if TYPE_CHECKING:
+    from fugue.core.agents.work_thread import WorkAgentThread
 
 
 class RunReporter(Reporter):
@@ -44,6 +48,7 @@ class RunReporter(Reporter):
         self._record = record
         self._step = ""
         self._observe = observe
+        self.work_agents: dict[str, WorkAgentThread] = {}
 
     @property
     def can_hold(self) -> bool:  # type: ignore[override]

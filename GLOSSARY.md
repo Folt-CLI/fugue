@@ -75,6 +75,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [unfinished run](#unfinished-run)
 - [usage record](#usage-record)
 - [waiting for a decision](#waiting-for-a-decision)
+- [work agent](#work-agent)
 - [work item](#work-item)
 - [worktree](#worktree)
 
@@ -525,5 +526,11 @@ Status: decided.
 ### waiting for a decision
 
 an M/L ticket or Question with Analysis and no [Selected Solution], or a run in waiting_for_selection, waiting_for_decision or waiting_for_merge_approval.
+
+Status: decided.
+
+### work agent
+
+An agent that does a run's step. The developer can connect to its conversation thread and send messages without changing its tools or access.
 
 Status: decided.
