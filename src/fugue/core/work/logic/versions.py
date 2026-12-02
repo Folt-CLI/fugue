@@ -97,6 +97,13 @@ class VersionAnswer:
         return max(numbers, default=0) + 1
 
     @classmethod
+    def recommended(cls, section: str) -> int | None:
+        """The number of the version the Analysis recommends, from its Recommendation, or None."""
+        found = re.search(r"###\s+Recommendation\s*\n(.*)", section, re.DOTALL | re.IGNORECASE)
+        match = re.search(r"logic_(\d+)\.md", found.group(1)) if found else None
+        return int(match.group(1)) if match else None
+
+    @classmethod
     def _starts(cls, lines: list[str]) -> list[tuple[int, int, str]]:
         found: list[tuple[int, int, str]] = []
         fenced = False

@@ -24,12 +24,13 @@ from fugue.core.flow import (
     ReadTicket,
     Step,
 )
+from fugue.core.reporting import Answer, Ask, Chat
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.logic.state import LogicState
-from fugue.core.work.logic.versions import VersionAnswer
+from fugue.core.work.logic.versions import Version, VersionAnswer
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
-from fugue.errors import FlowError
+from fugue.errors import FlowError, FlowStopped
 
 Deps = FlowDeps[WorkConfig]
 Context = GraphRunContext[LogicState, Deps]
@@ -37,6 +38,35 @@ Context = GraphRunContext[LogicState, Deps]
 
 class LogicStep(Step[LogicState, Deps, WorkResult]):
     """The base of the steps of this flow: it only fixes the types."""
+
+
+class VersionStep(LogicStep):
+    """A step that has the analysis agent write versions, which `write_versions` attaches."""
+
+    AGENT = "Run the analysis agent"
+
+    @classmethod
+    def parts(cls, config: Any) -> tuple[str, ...]:
+        return (cls.AGENT, *PublishDocuments.PARTS)
+
+    async def write_versions(self, state: LogicState, deps: Deps, request: str = "") -> str:
+        """Have the agent write versions, numbered after the `logic_<n>.md` files already on the
+        ticket, attach them and write the Analysis. Returns the names of the new files."""
+        names = [item.name for item in await deps.github.artifact.list(state.number)]
+        first = VersionAnswer.next_number(names)
+        async with self.part(deps, self.AGENT):
+            analysis = await state.agents.analyse(
+                state, deps.reporter, first=first, request=request
+            )
+        await PublishDocuments(deps.github, deps.reporter).perform(
+            state.number,
+            "Analysis",
+            analysis.section,
+            {version.file: version.text for version in analysis.versions},
+        )
+        state.versions += analysis.versions
+        state.recommended = VersionAnswer.recommended(analysis.section)
+        return ", ".join(version.file for version in analysis.versions)
 
 
 @dataclass
@@ -107,31 +137,106 @@ class StartAnalysisNode(LogicStep):
 
 
 @dataclass
-class AnalyseNode(LogicStep):
+class AnalyseNode(VersionStep):
     """The analysis agent writes versions of the logic. Each is attached to the M as
     `logic_<n>.md`, numbered after the ones already there, and the Analysis section compares them.
     The Solution is not touched: it is written when the developer accepts a version."""
 
     name = "Write the versions"
-    PARTS = ("Run the analysis agent",)
-
-    @classmethod
-    def parts(cls, config: Any) -> tuple[str, ...]:
-        return (*cls.PARTS, *PublishDocuments.PARTS)
 
     async def act(self, state: LogicState, deps: Deps) -> str:
-        names = [item.name for item in await deps.github.artifact.list(state.number)]
-        first = VersionAnswer.next_number(names)
-        async with self.part(deps, self.PARTS[0]):
-            analysis = await state.agents.analyse(state, deps.reporter, first=first)
-        await PublishDocuments(deps.github, deps.reporter).perform(
-            state.number,
-            "Analysis",
-            analysis.section,
-            {version.file: version.text for version in analysis.versions},
+        return await self.write_versions(state, deps)
+
+    async def run(self, ctx: Context) -> DecideNode:
+        await self.execute(ctx)
+        return DecideNode()
+
+
+@dataclass
+class DecideNode(VersionStep):
+    """The developer decides. They pick a version and accept it, give another idea or a note on a
+    version, which the agent writes as a new version, or stop. It goes on until a version is
+    accepted. Every question here is a decision, so `--auto` never answers one."""
+
+    name = "Choose a version"
+    OTHER = "Another idea"
+    NOTE = "A note on a version"
+    STOP = "Stop"
+
+    async def act(self, state: LogicState, deps: Deps) -> str:
+        while True:
+            labels = {self._label(state, version): version for version in state.versions}
+            choice = (await self._ask(state, deps, labels)).value
+            if choice in labels:
+                version = labels[choice]
+                if await self._accepts(deps, version):
+                    state.accepted = version
+                    return version.file
+            elif choice == self.OTHER:
+                idea = await self._write(deps, "Describe your idea for another version.")
+                await self.write_versions(state, deps, f"The developer's idea:\n\n{idea}")
+            elif choice == self.NOTE:
+                version = labels[(await self._which(deps, labels)).value]
+                note = await self._write(deps, f"What should change in {version.file}?")
+                await self.write_versions(
+                    state, deps, f"A note on `{version.file}` from the developer:\n\n{note}"
+                )
+            else:
+                raise FlowStopped(
+                    f"Stopped while choosing a version. The versions stay attached to "
+                    f"#{state.number}."
+                )
+
+    async def _ask(self, state: LogicState, deps: Deps, labels: dict[str, Version]) -> Answer:
+        return await deps.reporter.ask(
+            Ask(
+                text="Which version?",
+                body=self._summary(state),
+                options=(*labels, self.OTHER, self.NOTE, self.STOP),
+                default=self._default(state, labels),
+            )
         )
-        state.versions += analysis.versions
-        return ", ".join(version.file for version in analysis.versions)
+
+    async def _which(self, deps: Deps, labels: dict[str, Version]) -> Answer:
+        return await deps.reporter.ask(
+            Ask(
+                text="Which version is the note about?",
+                options=tuple(labels),
+                default=next(iter(labels)),
+            )
+        )
+
+    @staticmethod
+    async def _write(deps: Deps, text: str) -> str:
+        return (await deps.reporter.ask(Chat(text=text))).value
+
+    @staticmethod
+    async def _accepts(deps: Deps, version: Version) -> bool:
+        answer = await deps.reporter.ask(
+            Ask(
+                text=f"Accept {version.file}?",
+                body=version.text,
+                options=("yes", "no"),
+                default="yes",
+            )
+        )
+        return answer.value == "yes"
+
+    @staticmethod
+    def _label(state: LogicState, version: Version) -> str:
+        recommended = " (recommended)" if version.number == state.recommended else ""
+        return f"{version.file}: {version.name}{recommended}"
+
+    @classmethod
+    def _default(cls, state: LogicState, labels: dict[str, Version]) -> str:
+        for label, version in labels.items():
+            if version.number == state.recommended:
+                return label
+        return next(iter(labels))
+
+    @staticmethod
+    def _summary(state: LogicState) -> str:
+        return "\n".join(f"- `{v.file}`: {v.name}" for v in state.versions)
 
     async def run(self, ctx: Context) -> Finish:
         await self.execute(ctx)
@@ -151,12 +256,18 @@ class Finish(BaseNode[LogicState, Deps, WorkResult]):
         )
 
 
-PIPELINE: tuple[type[LogicStep], ...] = (ReadTicketNode, StartAnalysisNode, AnalyseNode)
+PIPELINE: tuple[type[LogicStep], ...] = (
+    ReadTicketNode,
+    StartAnalysisNode,
+    AnalyseNode,
+    DecideNode,
+)
 """The steps of the flow in order, as the checklist lists them."""
 
 __all__: list[Any] = [
     "PIPELINE",
     "AnalyseNode",
+    "DecideNode",
     "Finish",
     "LogicStep",
     "ReadTicketNode",

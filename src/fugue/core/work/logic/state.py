@@ -14,13 +14,16 @@ class LogicState(TicketState):
 
     `builds_on` are the tickets the M names in its Builds on section, read once at the start: they
     are, with the M, all the analysis agent is given. `started` says the M was moved to S1, so a
-    run that stops puts it back to S0. `versions` are the logic files attached so far and
-    `analyses` counts the rounds of the analysis agent. `units` are the unit tickets created from
-    the logic. `agents` do the analysis."""
+    run that stops puts it back to S0. `agents` do the analysis. `versions` are the logic files
+    attached so far, `analyses` counts the rounds of the analysis agent, `recommended` is the
+    number of the version it recommends and `accepted` the one the developer accepted. `units` are
+    the unit tickets created from the logic."""
 
     builds_on: list[Ticket] = field(default_factory=list)
     started: bool = False
     agents: LogicAgents = field(default_factory=UnsetLogicAgents)
     versions: list[Version] = field(default_factory=list)
     analyses: int = 0
+    recommended: int | None = None
+    accepted: Version | None = None
     units: list[Ticket] = field(default_factory=list)
