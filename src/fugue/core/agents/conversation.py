@@ -1,10 +1,12 @@
 """Turn taking with an agent session, alongside the rest of a run."""
 
 import asyncio
+import json
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from typing import Self
 
-from fugue.core.agents.adapter import AgentAdapter, AgentSession, Reply
+from fugue.core.agents.adapter import AgentAdapter, AgentSession, InterruptTimeout, Reply
 from fugue.core.agents.job import Job
 from fugue.core.reporting import (
     ConversationEnded,
@@ -33,21 +35,48 @@ class ConversationThread:
         self._replying = False
         self._ending = False
         self._interruption: asyncio.Task[None] | None = None
+        self._reopen: Callable[[], Awaitable[AgentSession]] | None = None
+        self._history: list[dict[str, str | bool | list[str]]] = []
+        self._turn_output: list[str] = []
+        self._restore_history = False
         self._worker = asyncio.create_task(self._run())
 
     @classmethod
-    async def open(cls, adapter: AgentAdapter, job: Job, reporter: ConversationReporter) -> Self:
+    async def open(
+        cls,
+        adapter: AgentAdapter,
+        job: Job,
+        reporter: ConversationReporter,
+        *,
+        recover: bool = False,
+    ) -> Self:
         """Open a session and route its text and tool output to the thread."""
+        turn_output: list[str] = []
 
         async def show(text: str) -> None:
+            if recover:
+                turn_output.append(text)
             await reporter.report(ConversationOutput(thread=job.name, text=text))
 
-        session = await adapter.open(job, show)
-        return cls(job.name, session, reporter)
+        async def open_session() -> AgentSession:
+            return await adapter.open(job, show)
+
+        thread = cls(job.name, await open_session(), reporter)
+        if recover:
+            thread._reopen = open_session
+            thread._turn_output = turn_output
+        return thread
+
+    @property
+    def ended(self) -> bool:
+        return self._worker.done()
 
     async def send(self, text: str) -> None:
         """Accept a message without waiting for an answer."""
         if self._ending or not text.strip():
+            return
+        if text.strip() == "/end":
+            await self.end()
             return
         self._waiting.append(text)
         self._ready.set()
@@ -77,12 +106,7 @@ class ConversationThread:
                     if self._ending:
                         break
                     messages = [self._waiting.pop(0)]
-                reply = await self._reply("\n\n".join(messages))
-                await self._reporter.report(
-                    ConversationReply(
-                        thread=self._name, text=reply.text, interrupted=reply.interrupted
-                    )
-                )
+                await self._turn(messages)
                 messages, self._waiting = self._waiting, []
                 self._ready.clear()
         except Exception as failure:
@@ -95,6 +119,41 @@ class ConversationThread:
             except Exception as failure:
                 error = error or str(failure)
             await self._reporter.report(ConversationEnded(thread=self._name, error=error))
+
+    async def _turn(self, messages: list[str]) -> None:
+        message = "\n\n".join(messages)
+        if self._restore_history:
+            history = json.dumps(self._history, ensure_ascii=False)
+            message = (
+                "Your last reply was interrupted by the developer. The session has been replaced. "
+                "Use this conversation history as context.\n\n"
+                f"{history}\n\nNew developer messages:\n{message}"
+            )
+            self._restore_history = False
+        timed_out = False
+        try:
+            reply = await self._reply(message)
+        except InterruptTimeout as failure:
+            if self._reopen is None:
+                raise
+            timed_out = True
+            reply = Reply(text=failure.partial, interrupted=True)
+        if self._reopen is not None:
+            self._history.append(
+                {
+                    "messages": messages,
+                    "output": self._turn_output.copy(),
+                    "reply": reply.text,
+                    "interrupted": reply.interrupted,
+                }
+            )
+            self._turn_output.clear()
+        await self._reporter.report(
+            ConversationReply(thread=self._name, text=reply.text, interrupted=reply.interrupted)
+        )
+        if timed_out and not self._ending and self._reopen is not None:
+            self._session = await self._reopen()
+            self._restore_history = True
 
     async def _reply(self, message: str) -> Reply:
         self._replying = True

@@ -3,7 +3,7 @@
 They are plain Markdown in `fugue/prompts`:
 
 - `agents/<role>.md`: what an agent is told: interview, logic, delegator, plan, implementation
-  and reviewer. General on purpose, so it can be reused anywhere.
+  reviewer and conversation. General on purpose, so it can be reused anywhere.
 - `responses/ticket-format/<type>.md`: how a ticket is created, one template per issue type.
 - `responses/analysis.md` and `responses/question.md`: the sections the analysis agent and the
   interview add to a ticket for the person who decides. `responses/review.md` is what the
@@ -44,6 +44,7 @@ class Role(StrEnum):
     PLAN = "plan"  # S and XS: reads the M ticket and plans the unit, automatically
     IMPLEMENTATION = "implementation"
     REVIEWER = "reviewer"
+    CONVERSATION = "conversation"
 
 
 @dataclass(frozen=True)

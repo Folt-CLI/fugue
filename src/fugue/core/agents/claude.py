@@ -49,7 +49,7 @@ class ClaudeSession(AgentSession):
         try:
             await self._client.query(message)
             pending.started(self._client.interrupt)
-            return await self._answer()
+            return await self._answer(pending)
         except CLINotFoundError as error:
             raise AgentError(
                 "Claude Code was not found: install it and sign in with `claude`"
@@ -60,9 +60,10 @@ class ClaudeSession(AgentSession):
     async def _close(self) -> None:
         await self._client.disconnect()
 
-    async def _answer(self) -> Reply:
+    async def _answer(self, pending: PendingReply) -> Reply:
         spoken: list[str] = []
         partial: dict[tuple[str | None, int], list[str]] = {}
+        pending.partial = lambda: "\n\n".join([*spoken, *map("".join, partial.values())])
         message_id: str | None = None
         async for message in self._client.receive_response():
             if isinstance(message, StreamEvent) and message.parent_tool_use_id is None:
@@ -99,13 +100,14 @@ class ClaudeSession(AgentSession):
                         await self._output(f"▸ {block.name} {self._brief(block.input)}")
             elif isinstance(message, ResultMessage):
                 if message.terminal_reason in ("aborted_streaming", "aborted_tools"):
-                    return Reply(
-                        text="\n\n".join([*spoken, *map("".join, partial.values())]),
-                        interrupted=True,
-                    )
+                    return Reply(text=pending.partial(), interrupted=True)
                 if message.is_error:
                     raise AgentError(self._failure(message))
-                return Reply(text=(message.result or "\n\n".join(spoken)).strip())
+                combined = "\n\n".join(spoken).strip()
+                answer = (message.result or combined).strip()
+                if answer and answer != combined and all(answer != text.strip() for text in spoken):
+                    await self._output(answer)
+                return Reply(text=answer)
         raise AgentError(f"the {self._job.name} agent ended without an answer")
 
     def _failure(self, result: ResultMessage) -> str:
@@ -160,15 +162,19 @@ class ClaudeAdapter(AgentAdapter):
 
     def _options(self, job: Job) -> ClaudeAgentOptions:
         writes = job.access is Access.WORKTREE
-        built_in = self.WRITE_TOOLS if writes else (*self.READ_TOOLS, "Bash")
-        allowed = (
-            list(self.WRITE_TOOLS)
-            if writes
-            else [
+        read_tools_only = job.access is Access.READ_TOOLS
+        if writes:
+            built_in = self.WRITE_TOOLS
+            allowed = list(built_in)
+        elif read_tools_only:
+            built_in = self.READ_TOOLS
+            allowed = list(built_in)
+        else:
+            built_in = (*self.READ_TOOLS, "Bash")
+            allowed = [
                 *self.READ_TOOLS,
                 *(f"Bash({command}:*)" for command in self.READ_COMMANDS),
             ]
-        )
         servers: dict[str, Any] = {}
         if job.tools:
             servers[SERVER] = self._server(job.tools)
@@ -189,7 +195,7 @@ class ClaudeAdapter(AgentAdapter):
             permission_mode="dontAsk",
             mcp_servers=servers,
             strict_mcp_config=True,
-            setting_sources=["project"],
+            setting_sources=[] if read_tools_only else ["project"],
             settings=self.SETTINGS,
             model=job.model,
             max_turns=job.max_turns,

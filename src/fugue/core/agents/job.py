@@ -15,6 +15,7 @@ class Access(StrEnum):
     """What an agent may do to the repository."""
 
     READ_ONLY = "read_only"  # read the code and run read-only commands; change nothing
+    READ_TOOLS = "read_tools"  # read through tools only, with no command access
     WORKTREE = "worktree"  # change files and run commands inside the worktree
 
 

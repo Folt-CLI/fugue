@@ -1,0 +1,212 @@
+"""The live view of one run and its conversation agent."""
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from fugue.core.agents.conversation import ConversationThread
+from fugue.core.agents.conversation_agent import ConversationAgent
+from fugue.core.agents.tools import Tool
+from fugue.core.flow.records import RunReporter
+from fugue.core.flow.state import TicketState
+from fugue.core.github import Github
+from fugue.core.reporting import (
+    AgentFinished,
+    AgentStarted,
+    ConversationOutput,
+    ConversationReply,
+    Event,
+    OutlineChanged,
+    Output,
+    Reporter,
+    RunResumed,
+    RunState,
+    RunStopped,
+    StepFailed,
+    StepFinished,
+    StepStarted,
+    StopReason,
+    TicketRead,
+    WorktreeReady,
+)
+from fugue.errors import FugueError
+from fugue.models import Ticket
+
+
+class RunActivity(BaseModel):
+    """A snapshot of the run as its steps and agents report their progress."""
+
+    model_config = ConfigDict(frozen=True)
+
+    state: RunState
+    stop_reason: StopReason | None
+    step: str | None
+    step_running: bool
+    position: int | None
+    total_steps: int
+    active_agents: tuple[str, ...]
+    held_agents: tuple[str, ...] = ()
+    agents_with_logs: tuple[str, ...]
+    repository: Path
+    worktree: Path | None
+
+
+class AgentLogInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent: str = Field(description="The agent name as listed by read_run.")
+    offset: int = Field(default=0, ge=0, description="How many entries to skip.")
+    limit: int = Field(default=100, gt=0, description="Maximum number of entries to return.")
+
+
+class Run:
+    """Keeps activity and visible agent output in memory whether or not the run is recorded."""
+
+    def __init__(
+        self,
+        github: Github,
+        reporter: Reporter,
+        *,
+        run_id: str,
+        flow: str,
+        record: Path | None,
+        auto: bool,
+        steps: tuple[str, ...],
+        ticket_state: TicketState | None = None,
+    ) -> None:
+        self._github = github
+        self._ticket_state = ticket_state
+        self._ticket: Ticket | None = None
+        self._state = RunState.RUNNING
+        self._stop_reason: StopReason | None = None
+        self._steps = steps
+        self._step: str | None = None
+        self._step_running = False
+        self._worktree: Path | None = None
+        self._active_agents: dict[str, None] = {}
+        self._logs: dict[str, list[str]] = {}
+        self._conversation: ConversationThread | None = None
+        self._conversation_lock = asyncio.Lock()
+        self.reporter = RunReporter(
+            reporter, run_id=run_id, flow=flow, record=record, auto=auto, observe=self._observe
+        )
+
+    @property
+    def activity(self) -> RunActivity:
+        position = next((i for i, name in enumerate(self._steps, 1) if name == self._step), None)
+        return RunActivity(
+            state=self._state,
+            stop_reason=self._stop_reason,
+            step=self._step,
+            step_running=self._step_running,
+            position=position,
+            total_steps=len(self._steps),
+            active_agents=tuple(self._active_agents),
+            agents_with_logs=tuple(self._logs),
+            repository=self._github.repository.root,
+            worktree=self._worktree,
+        )
+
+    def agent_log(self, agent: str) -> tuple[str, ...]:
+        """The agent's visible text and tool calls in the order they were reported."""
+        return tuple(self._logs.get(agent, ()))
+
+    async def open_conversation(self, agent: ConversationAgent | None = None) -> ConversationThread:
+        """Open the run's conversation thread, or return the one already open."""
+        async with self._conversation_lock:
+            if self._conversation is None or self._conversation.ended:
+                self._conversation = await (agent or ConversationAgent()).open(
+                    self._worktree or self._github.repository.root, self._tools(), self.reporter
+                )
+            return self._conversation
+
+    def _observe(self, event: Event) -> None:
+        if event.state is not None:
+            self._state = event.state
+            self._stop_reason = event.reason if isinstance(event, RunStopped) else None
+        match event:
+            case OutlineChanged(steps=steps):
+                self._steps = tuple(step.name for step in steps)
+            case StepStarted(step=step):
+                self._step = step
+                self._step_running = True
+            case StepFinished() | StepFailed():
+                self._step_running = False
+            case RunStopped(step=step) | RunResumed(step=step) if step:
+                self._step = step
+                self._step_running = False
+            case TicketRead(ticket=ticket):
+                self._ticket = ticket
+            case WorktreeReady(path=path):
+                self._worktree = Path(path)
+            case AgentStarted(agent=agent):
+                self._active_agents[agent] = None
+                self._logs.setdefault(agent, [])
+            case AgentFinished(agent=agent):
+                self._active_agents.pop(agent, None)
+            case Output(stream="ai", agent=agent, text=text) if agent:
+                self._logs.setdefault(agent, []).append(text)
+            case ConversationOutput(thread=thread, text=text):
+                self._logs.setdefault(thread, []).append(text)
+            case ConversationReply(thread=thread, text=text, interrupted=True) if text:
+                self._logs.setdefault(thread, []).append(f"{text}\n[Interrupted]")
+
+    def _tools(self) -> tuple[Tool, ...]:
+        no_arguments = {"type": "object", "properties": {}, "additionalProperties": False}
+        return (
+            Tool(
+                "read_run",
+                "Read the current activity and paths of the run.",
+                no_arguments,
+                self._read_run,
+            ),
+            Tool(
+                "read_ticket",
+                "Read the ticket this run is working on.",
+                no_arguments,
+                self._read_ticket,
+            ),
+            Tool(
+                "read_agent_log",
+                "Read visible text and tool calls from an agent in this run.",
+                AgentLogInput.model_json_schema(),
+                self._read_agent_log,
+            ),
+        )
+
+    async def _read_run(self, _: dict[str, Any]) -> str:
+        return self.activity.model_dump_json()
+
+    async def _read_ticket(self, _: dict[str, Any]) -> str:
+        ticket = self._ticket_state.ticket if self._ticket_state else None
+        ticket = ticket or self._ticket
+        if ticket is None and self._ticket_state is not None:
+            try:
+                self._ticket = ticket = await self._github.issue.get(self._ticket_state.number)
+            except FugueError as error:
+                return json.dumps({"error": str(error)})
+        if ticket is None:
+            return json.dumps({"error": "This run has no ticket."})
+        return ticket.model_dump_json()
+
+    async def _read_agent_log(self, args: dict[str, Any]) -> str:
+        try:
+            query = AgentLogInput.model_validate(args)
+        except ValidationError as error:
+            return json.dumps({"error": error.errors()[0]["msg"]})
+        if query.agent not in self._logs:
+            return json.dumps(
+                {"error": f"No log for {query.agent!r}. Use read_run for agent names."}
+            )
+        entries = self._logs[query.agent]
+        end = query.offset + query.limit
+        return json.dumps(
+            {
+                "entries": entries[query.offset : end],
+                "next_offset": end if end < len(entries) else None,
+            },
+            ensure_ascii=False,
+        )

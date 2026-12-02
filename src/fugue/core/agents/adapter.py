@@ -23,12 +23,21 @@ class Reply(BaseModel):
     interrupted: bool = False
 
 
+class InterruptTimeout(AgentError):
+    """The reply could not be stopped and the session had to close."""
+
+    def __init__(self, reason: str, partial: str) -> None:
+        super().__init__(reason)
+        self.partial = partial
+
+
 class PendingReply:
     """Lets a session request an interrupt once the adapter has started the turn."""
 
     def __init__(self) -> None:
         self.ready = asyncio.Event()
         self.interrupt: Callable[[], Awaitable[object]] | None = None
+        self.partial: Callable[[], str] = lambda: ""
         self.failure: AgentError | None = None
 
     def started(self, interrupt: Callable[[], Awaitable[object]]) -> None:
@@ -104,7 +113,9 @@ class AgentSession(ABC):
                 reason = "the agent did not stop in time after interruption"
                 if request_error is not None:
                     reason += f": {request_error}"
-                await self._interrupt_failed(pending, task, AgentError(reason))
+                await self._interrupt_failed(
+                    pending, task, InterruptTimeout(reason, pending.partial())
+                )
         finally:
             self._interruption = None
 

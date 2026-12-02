@@ -21,6 +21,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [child proposal](#child-proposal)
 - [choice prompt](#choice-prompt)
 - [Component](#component)
+- [conversation agent](#conversation-agent)
 - [conversation attachment](#conversation-attachment)
 - [conversation thread](#conversation-thread)
 - [cool-down](#cool-down)
@@ -297,6 +298,12 @@ the `<N>-conversation.md` file uploaded by `fugue new` or `fugue question`: verb
 
 Status: decided.
 
+### conversation agent
+
+The agent the developer talks to about a run in its own conversation thread. It can read the run, ticket, code, worktree and agent logs while the run carries on.
+
+Status: decided.
+
 ### conversation thread
 
 The developer's messages and an agent's replies and tool actions in a run, with waiting messages delivered together in order when a reply ends. Its events stay in the run's local record.
@@ -445,7 +452,7 @@ Status: decided.
 
 ### role
 
-a named job for an agent in a run: analyst, implementer, reviewer or stand-in.
+a named job for an agent in a run: analyst, implementer, reviewer, stand-in or conversation agent.
 
 Status: decided.
 

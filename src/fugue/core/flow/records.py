@@ -1,5 +1,6 @@
 """What happens around every run: events say which run they belong to, and are recorded."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 from fugue.core.reporting import (
@@ -25,7 +26,14 @@ class RunReporter(Reporter):
     """
 
     def __init__(
-        self, inner: Reporter, *, run_id: str, flow: str, record: Path | None, auto: bool = False
+        self,
+        inner: Reporter,
+        *,
+        run_id: str,
+        flow: str,
+        record: Path | None,
+        auto: bool = False,
+        observe: Callable[[Event], None] | None = None,
     ) -> None:
         self._inner = inner
         self._auto = auto
@@ -33,6 +41,7 @@ class RunReporter(Reporter):
         self._flow = flow
         self._record = record
         self._step = ""
+        self._observe = observe
 
     @property
     def can_hold(self) -> bool:  # type: ignore[override]
@@ -50,6 +59,8 @@ class RunReporter(Reporter):
         if isinstance(event, PartStarted | PartFinished) and not event.step:
             update["step"] = self._step  # a part belongs to the step that is running
         stamped = event.model_copy(update=update)
+        if self._observe is not None:
+            self._observe(stamped)
         self._write(stamped)
         await self._inner.report(stamped)
 

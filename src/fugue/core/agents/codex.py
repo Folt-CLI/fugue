@@ -53,7 +53,7 @@ class CodexSession(AgentSession):
             )
             pending.started(turn.interrupt)
             try:
-                return await self._answer(turn)
+                return await self._answer(turn, pending)
             except asyncio.CancelledError:
                 if pending.failure is None:
                     with suppress(TimeoutError, CodexError):
@@ -66,11 +66,12 @@ class CodexSession(AgentSession):
     async def _close(self) -> None:
         await self._codex.close()
 
-    async def _answer(self, turn: AsyncTurnHandle) -> Reply:
+    async def _answer(self, turn: AsyncTurnHandle, pending: PendingReply) -> Reply:
         final: str | None = None
         fallback: str | None = None
         interrupted = False
         spoken: dict[str, list[str]] = {}
+        pending.partial = lambda: "\n\n".join(map("".join, spoken.values()))
         async for event in turn.stream():
             payload = event.payload
             if isinstance(payload, AgentMessageDeltaNotification) and payload.turn_id == turn.id:
@@ -98,7 +99,7 @@ class CodexSession(AgentSession):
                     reason = done.error.message if done.error else "the turn failed"
                     raise AgentError(f"the {self._job.name} agent failed: {reason}")
         if interrupted:
-            return Reply(text="\n\n".join(map("".join, spoken.values())), interrupted=True)
+            return Reply(text=pending.partial(), interrupted=True)
         answer = final or fallback
         if answer is None:
             raise AgentError(f"the {self._job.name} agent ended without an answer")
@@ -127,6 +128,8 @@ class CodexAdapter(AgentAdapter):
         return config or None
 
     async def open(self, job: Job, output: Output) -> AgentSession:
+        if job.access is Access.READ_TOOLS:
+            raise AgentError(f"the {job.name} agent requires tools without command access")
         sandbox = Sandbox.workspace_write if job.access is Access.WORKTREE else Sandbox.read_only
         codex = AsyncCodex(CodexConfig(cwd=str(job.cwd)))
         try:
