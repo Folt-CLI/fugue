@@ -5,7 +5,7 @@ from fugue.core.github import Github
 from fugue.core.reporting import Message, Reporter
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.logic.agents import LogicAgents
-from fugue.core.work.logic.nodes import PIPELINE, ReadTicketNode
+from fugue.core.work.logic.nodes import ReadTicketNode, outline
 from fugue.core.work.logic.sdk_agents import SdkLogicAgents
 from fugue.core.work.logic.state import LogicState
 from fugue.core.work.result import WorkResult
@@ -37,7 +37,7 @@ class LogicFlow(Flow[WorkConfig, LogicState, WorkResult]):
         self.agents = agents or SdkLogicAgents.default(self.github)
 
     def steps(self) -> list[StepOutline]:
-        return [StepOutline(node.name, node.parts(self.config)) for node in PIPELINE]
+        return [StepOutline(step.name, step.parts) for step in outline(self.config)]
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
         state = LogicState(number=number, agents=self.agents)

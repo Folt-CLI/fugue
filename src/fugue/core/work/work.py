@@ -6,6 +6,7 @@ from fugue.core.flow import StepOutline
 from fugue.core.github import Github
 from fugue.core.reporting import Reporter
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.logic import LogicAgents, LogicFlow
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
 from fugue.core.work.unit import UnitAgents, UnitFlow
@@ -18,13 +19,12 @@ class Work:
 
         result = await Work().run(5, reporter)
 
-    Built so far: the unit flow (Task, Test, Documentation). The M and L flows are not built, and
-    an Epic is never worked.
+    Built so far: the unit flow (Task, Test, Documentation) and the M flow (Feature, Bug,
+    Maintenance). The L flow is not built, and an Epic is never worked.
     """
 
     NOT_BUILT: ClassVar[dict[Tier, str]] = {
         Tier.QUESTION: "the L flow (Question, Incident)",
-        Tier.LOGIC: "the M flow (Feature, Bug, Maintenance)",
     }
 
     def __init__(
@@ -32,10 +32,12 @@ class Work:
         github: Github | None = None,
         config: WorkConfig | None = None,
         agents: UnitAgents | None = None,
+        logic_agents: LogicAgents | None = None,
     ) -> None:
         self.github = github or Github()
         self.config = config or WorkConfig.load()
         self.agents = agents
+        self.logic_agents = logic_agents
 
     def steps(self) -> list[StepOutline]:
         """What is known before the ticket is read: the first steps of the unit flow. The rest
@@ -49,7 +51,12 @@ class Work:
             raise FlowError(
                 f"#{number} is a {ticket.issue_type}: {self.NOT_BUILT[tier]} is not built yet"
             )
+        if tier is Tier.LOGIC:
+            return await self._logic().run(number, reporter)
         return await self._unit().run(number, reporter)
 
     def _unit(self) -> UnitFlow:
         return UnitFlow(self.github, self.config, self.agents)
+
+    def _logic(self) -> LogicFlow:
+        return LogicFlow(self.github, self.config, self.logic_agents)

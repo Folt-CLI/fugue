@@ -15,7 +15,8 @@ class PublishDocuments(Action):
         self, number: int, section: str, text: str, documents: Mapping[str, str]
     ) -> Sequence[Artifact]:
         """Attach each document to the ticket under its name, and write `text` as the section of
-        the ticket's body, with every mention of a document's name turned into a link to it.
+        the ticket's body, with every mention of the name of a document on the ticket turned into a
+        link to it.
 
         A document is created and never edited, so a name that is already on the ticket is an
         error of the caller's numbering."""
@@ -26,7 +27,8 @@ class PublishDocuments(Action):
             part.detail = ", ".join(documents)
         async with self.part(self.PARTS[1]):
             ticket = await self.github.issue.get(number)
-            linked = self.link(text, {item.name: item.url for item in stored})
+            known = {item.name: item.url for item in await self.github.artifact.list(number)}
+            linked = self.link(text, known | {item.name: item.url for item in stored})
             await self.github.issue.edit(number, body=Sections.put(ticket.body, section, linked))
         return stored
 

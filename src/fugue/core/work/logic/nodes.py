@@ -29,7 +29,7 @@ from fugue.core.flow import (
     Step,
     WriteSection,
 )
-from fugue.core.reporting import PERMISSION, Answer, Ask, Chat
+from fugue.core.reporting import PERMISSION, Answer, Ask, Chat, OutlineChanged, PlannedStep
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.logic.solution import Solution
 from fugue.core.work.logic.state import LogicState
@@ -103,6 +103,7 @@ class ReadTicketNode(LogicStep):
         await ReadBlockers(deps.github, deps.reporter).perform(state.number)
         await CheckNoUnits(deps.github, deps.reporter).perform(state.ticket)
         state.builds_on = await GatherBuildsOn(deps.github, deps.reporter).perform(state.ticket)
+        await deps.reporter.report(OutlineChanged(steps=outline(deps.config)))
         return f"#{state.ticket.number} {state.ticket.title}"
 
     @staticmethod
@@ -422,6 +423,12 @@ PIPELINE: tuple[type[LogicStep], ...] = (
     MarkReadyNode,
 )
 """The steps of the flow in order, as the checklist lists them."""
+
+
+def outline(config: Any) -> tuple[PlannedStep, ...]:
+    """The steps of the flow, as a checklist lists them."""
+    return tuple(PlannedStep(name=node.name, parts=node.parts(config)) for node in PIPELINE)
+
 
 __all__: list[Any] = [
     "PIPELINE",
