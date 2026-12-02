@@ -2,7 +2,7 @@
 
 ## One branch per M
 
-**Agreed.** An M ticket creates the branch, and units are commits on it. The developer's words: "M -> creates the branch like feature/5-... bug/5-... maintenance/5-... AND S/XS are no longer separate branches, they are commits on that branch". The branch is per M and not per L any more: "Yes i want the branch to be per M not L any more."
+**Agreed.** An M ticket has a branch, created by its first unit, and units are commits on it. The developer's words: "M -> creates the branch like feature/5-... bug/5-... maintenance/5-... AND S/XS are no longer separate branches, they are commits on that branch". The branch is per M and not per L any more: "Yes i want the branch to be per M not L any more."
 
 ```mermaid
 gitGraph
@@ -19,7 +19,7 @@ gitGraph
 
 - The name is `<type>/<M>-<slug>` with the type in lower case: `feature/5-...`, `bug/5-...`, `maintenance/5-...`. The slug is the title cut at 40 characters, as the existing branches are named.
 - It starts from the current head of the base branch. The base is the repository's default branch (`develop` here) unless `work.base_branch` says otherwise. `work.base_branch` is local-only.
-- `fugue work M` creates the branch when it creates the units. **Open.** Whether it is pushed at that moment or by the first unit.
+- `fugue work M` creates no branch. The first unit's run creates it, as it is the first to need it.
 - **Built, older form.** Today `PrepareBranch` creates a branch per ticket named `<issue type>/<number>-<slug>`. That is the form to be replaced: a unit no longer has a branch of its own.
 - Stacks are not used inside an M. A stack was a chain of pull requests with each targeting the one below. Units are commits, so ordering is the order of the commits.
 

@@ -12,7 +12,7 @@ The flows are pydantic-graph graphs of class nodes. Each step reports `StepStart
 | --- | --- | --- |
 | Epic | XL | Refused: an Epic is not worked. |
 | Question, Incident | L | Stops with "not built yet". |
-| Feature, Bug, Maintenance | M | Stops with "not built yet". |
+| Feature, Bug, Maintenance | M | The M flow. |
 | Task, Test, Documentation | S, XS | The unit flow. |
 
 A ticket with no type, or a type with no flow, is refused with a message that says so.
@@ -77,32 +77,43 @@ flowchart TD
 
 ## The M flow: logic
 
-**Agreed, not built.** For a Feature, a Bug or a Maintenance.
+**Built.** For a Feature, a Bug or a Maintenance. It ends at S2 and creates no branch and no worktree: the first unit creates the branch (see [Branches, commits and pull requests](branches-and-commits.md)).
 
 ```mermaid
 flowchart TD
-    A[Read the ticket] --> B[Move the status]
-    B --> C[Gather cited constraints and earlier logic]
-    C --> D[Logic agent: short versions]
-    D --> E[Developer picks a version]
-    E --> F[Logic agent: full logic for that version]
-    F --> G[Preview: apply to the ticket?]
-    G --> H[Propose the S and XS tickets]
-    H --> I{Confirm the list?}
-    I -- yes --> J[Create the S and XS tickets]
-    J --> K[Create the M's branch]
+    A[Read the ticket] --> B{Has units already?}
+    B -- yes --> X1[Stop: refuse]
+    B -- no --> C[Read the Builds on tickets]
+    C --> D{All readable?}
+    D -- no --> X2[Stop: name the ticket]
+    D -- yes --> E[Status S1]
+    E --> F[Analysis agent writes versions, may ask]
+    F --> G[Attach logic_1..N, write the Analysis]
+    G --> H{Developer decides}
+    H -- picks --> I{Accept?}
+    H -- idea or note --> J[Agent writes the next version]
+    J --> G
+    H -- stop --> X3[Stop: status S0]
+    I -- no --> H
+    I -- yes --> K[Write the Solution]
+    K --> L[Delegator proposes the units]
+    L --> M{Confirmed?}
+    M -- no --> X4[Stop: status S0]
+    M -- yes --> N[Create the units, status S2]
 ```
 
-1. Read the ticket and its project fields. Gather the constraints it cites (`Agreed in #<L>: C2`) and any earlier logic it can build on, which the logic agent looks for with read-only ticket tools.
-2. Logic agent, first job: a few short versions. Each has a diagram and only what differs from the others. It recommends one and says roughly how many units each takes. It may ask the developer when it cannot go on.
-3. The developer picks. The recommended version is preselected. The developer: "mainly just picks".
-4. Logic agent, second job: the full logic for the picked version, in the logic file.
-5. **Preview.** The ticket's Analysis, Solution and Details are shown. On yes they are applied to the ticket, the logic file is attached, and the ticket is refetched. The developer's words: "a Preview floating window that asks do we approve of this analysis, if yes, its applied to the Ticket on github and its refetched to load it onto our Ticket window".
-6. The Delegator (agreed, not built, see [Agents](agents.md#the-roles)) splits the M into units: title, Task, Test or Documentation, size, the constraints each carries, what it depends on, and each unit's ticket body in the implementation unit specification's format. XS is for work that needs no thought and S for work that needs a plan.
-7. The developer confirms. Create the units with the M as native parent, blocked-by links, and `Agreed in #<M>: C..`.
-8. Create the M's branch. See [Branches, commits and pull requests](branches-and-commits.md).
+1. Read the ticket and its project fields. Refuse a ticket that is not a Feature, Bug or Maintenance, is not at S0, is blocked, or already has units. Read the tickets it names under `Builds on`: one that cannot be read stops the run and is named. These bodies, with the M's, are all the analysis agent is given.
+2. Move the M to S1.
+3. **Write the versions.** The analysis agent reads the M, the tickets it builds on and the code, and writes two to four complete versions of the logic. Each is attached to the M as `logic_<n>.md`, numbered after the files already there and never reusing a number. The Analysis section holds the decision and a comparison table that links each file. The Solution is untouched. The agent has no tool to search tickets.
+4. **Choose a version.** The developer picks a file (the recommended one is preselected), gives another idea, gives a note on a version, or stops. An idea or a note is written by the agent as a new numbered file and the Analysis is written again; an earlier file is never overwritten. A picked version is shown and accepted or not. There is no limit on the rounds, and `--auto` never answers these questions. Stopping keeps the files and puts the M back to S0.
+5. **Write the Solution.** The accepted version's flow, rules, edge and failure cases and constraints are copied into the Solution, with the constraints as one numbered list. The files stay attached as the record of what was offered. The unit flow reads the logic from the Solution and never from a file.
+6. **Propose the units.** The Delegator splits the Solution into units: a type, a size (XS or S), one aspect, the constraints each carries by number, what it depends on and a Component, and a ticket body in the unit template. The answer is checked before it is shown: its template, the constraints it cites and the order of its dependencies.
+7. **Create the units.** The developer confirms the list. The question is a permission, so `--auto` approves it and says so. On yes each unit is created in order as a sub-issue of the M, with its type, the M's milestone and assignees, its blockers, its Size, its Component and Status To Do. A Units table with their numbers is added to the Solution. A failure half way stops the run and names the units that exist; nothing is retried and the developer finishes by hand. On no, the run stops with the Solution on the ticket and the M back at S0.
+8. Move the M to S2.
 
-**Open.** Whether the preview approval is a permission, so that `--auto` approves it. The pick is a decision and is never automatic.
+**The feedback loop.** The analysis agent has the question tools. It asks one question at a time, only about a point that changes the logic and that the ticket cannot settle, with its reason and its own suggestion. There is no limit on the questions, and they are asked also with `--auto`. Each question and answer is added to the Questions and answers table in the M's Details. The Delegator has no question tool and asks nothing.
+
+**Open.** What happens to an M left in S1 when the process is killed and not stopped by a question. Files from an earlier run stay attached and a later run continues their numbering.
 
 ## The S flow and the XS flow: a unit
 

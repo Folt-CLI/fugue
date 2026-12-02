@@ -28,7 +28,8 @@
 | The Claude adapter and the plan job, which saves `plan.md` on the unit's ticket | Built, tried for real | `core/agents/claude.py`, `core/work/unit/sdk_agents.py` |
 | The Codex adapter and the implementation job, which commits in the worktree | Built, tried for real | `core/agents/codex.py`, `core/work/unit/sdk_agents.py` |
 | Fugue's tools for the agents over MCP, and the review job with the exchange between the reviewer and the implementation on the pull request | Built, tried for real; filing non-blocking findings is not built | `core/agents/toolsets.py`, `core/work/unit/sdk_agents.py` |
-| `fugue work` routes by type; the unit flow reads, checks the parent, locks, prepares the branch and moves the status; L and M say not built | Built, agent stages are empty | `core/work/` |
+| `fugue work` routes by type; the unit flow reads, checks the parent, locks, prepares the branch and moves the status; L says not built | Built | `core/work/` |
+| The M flow: reads the M and what it builds on, the analysis agent writes versions as files, the developer picks or steers, the Solution is written, the Delegator proposes units, and they are created | Built, not yet tried for real | `core/work/logic/` |
 
 The work flow runs: read the ticket, read its project fields, move the status, prepare the branch, then the stages for the Size, with the gate running and the agent stages saying "no agent set".
 
@@ -42,7 +43,6 @@ In the order the developer's decisions suggest building them.
 4. **The agent layer.** Jobs, adapters for the Claude SDK and the Codex SDK, the hook that refuses commits, structured output, the template check with a retry.
 5. **The unit flow end to end.** Plan, implement, gate with repair, review for an S, commit and push.
 6. **Review follow-ups.** The reviewer's typed output, filing nits and gaps in the backlog, dedupe, the comment on the unit.
-7. **The M flow.** Gather constraints and earlier logic, versions, the pick, the full logic, the preview, creating units.
 8. **The L flow.** Interview, decisions, the preview, confirming and creating M tickets.
 9. **GitHub additions.** Create with a type and milestone, parent and blocked-by links, search, apply an analysis to a ticket, attach a file.
 10. **Run records read back.** List runs with their state, resume from the step where a run stopped.
@@ -133,12 +133,17 @@ Everything the developer decided, in order. A quotation is the developer's own w
 64. Flows and diagrams are Mermaid, one source for GitHub and the terminal. GitHub draws it, `termaid` draws it in the terminal, and a diagram that does not fit the window is shown as its source.
 65. The plan is exact: nothing optional, nothing left unverified, every point checked while planning. It has an Edge cases section only when there are edge cases, and a Backwards compatibility section only when the M or L ticket or their logic calls for it. Verification covers both. The plan has no opening line naming the ticket. Enforced by the prompt, worded as what needs to be done, with no banned-word check.
 66. A unit's ticket follows the implementation unit specification (Summary, Agreed in #M, Target, Work To Be Done, Expected Behavior Example), and `plan.md` is attached to it as its technical details. The reviewer checks the code against every edge case and compatibility item.
-67. A Delegator agent, part of the M flow and later of the L flow, splits an M into units and an L into M tickets, and writes the unit tickets. Agreed, not built.
+67. A Delegator agent, part of the M flow and later of the L flow, splits an M into units and an L into M tickets, and writes the unit tickets. Built for the M flow (the L flow is not built).
 68. The Delegator writes a unit's Component, on the Component issue field, when it creates the ticket. A unit has one component, and an M or an L may have several. The plan does not name it, and the unit ticket's Target has no Component line. The plan agent still reads the M ticket and its logic. The unit ticket keeps its short `Agreed in #M` list, and `plan.md` has no agreed section.
 69. The ticket holds the behaviour and the plan does the search. A Changes entry in the plan is one checked place: file and symbol, the number of the Work To Be Done item it carries out, the code to follow, and what the ticket cannot know. The plan restates no behaviour and holds no source code, and Context lists the files the implementer opens. The planner reads by symbol or range and stops when every item has a place. A missing logic file alone does not promote a unit. The ticket's Work To Be Done items are numbered.
 70. An S or XS may stand alone, with no M parent, the way an M may stand without an L when the functionality already exists. A standalone unit is its own delivery: its own branch named by its type, its own ready pull request titled `<unit type>[#N]: <title>` with no `## Units` list, its own commit tag, no `Agreed in #M` section, and `Merged` as its disposition when it is merged to develop. Decision 56 changes: an S or XS needs no M parent. The disposition of a unit under an M is `Developed` (it was `Delivered`), and a standalone unit gets `Merged` when it is merged to develop.
 71. A unit ticket's Summary is a sentence on the change to the code, followed by four one-line labels: Existing behavior (left out for something new), New behavior (left out when it only repeats the sentence), Who benefits (who, because why) and Impact on existing use (None when nothing changes). It has to be quick to read.
 72. A unit ticket has no Details section. The plan is attached to the ticket as `plan.md` and found there by name, so a link in the body added nothing. Fugue no longer edits the unit's body when it saves the plan.
+
+73. The versions of an M's logic are files. The analysis agent writes two to four complete versions, each attached to the M as `logic_<n>.md`, and the Analysis compares them. The developer picks one, gives another idea or a note (a new file, never an overwrite), and accepts one. The accepted version is copied into the Solution with its constraints numbered. The unit flow reads the logic from the Solution and never from a file, so the single `logic.md` of the earlier design is gone.
+74. The analysis agent has question tools, with no limit and also with `--auto`, and each question and answer is recorded in the M's Details. The Delegator asks nothing. The pick and the accept are decisions that `--auto` never answers, and the unit list is a permission it may approve.
+75. The M flow ends at S2 and creates no branch: the first unit creates it, and moves the M from S2 to S3. A run that stops before the units exist puts the M back to S0. An M that already has units is not run again, and a ticket named under `Builds on` that cannot be read stops the run.
+76. A failure half way through creating units stops the run, names the units that exist, and leaves the developer to finish by hand. Files from an earlier run stay attached and a later run continues their numbering.
 
 ### Unaddressed until this write-up
 
@@ -166,7 +171,7 @@ Each is a question that is still to be settled, or a disagreement between the co
 11. **The interview's turn limit.** The old Fugue used 10.
 12. **How nit fixes are batched.** One XS per review round per file type was proposed and neither confirmed nor rejected.
 13. **How the unit's number goes in a commit** when the unit's ticket is promoted or split mid-run.
-14. **How an attachment is uploaded** without `gh`: the logic file on an M, and the conversation record on an L.
+14. **How an attachment is uploaded** without `gh`: the conversation record on an L. The M's versions are issue artifacts.
 15. **What Components change.**
 16. **Whether to warn when a worktree outside the configured root is reused.** It was offered and not answered.
 17. **Drift from the base,** and a sync step.

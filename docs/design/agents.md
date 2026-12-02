@@ -2,17 +2,18 @@
 
 ## The roles
 
-There are five agent roles. Three analyse, one implements, one reviews. The developer named the three analysis agents: "1. Interviewer (walks through and explores with the user about ideas), 2. Logic Builder (creates logic based on what was decided on L, creates a few versions, the USER checks again, but mainly just picks), 3. Implementation Analysers (more concise, doesn't explore that much, it READS THE LOGIC, and sees which files and how it needs to be updated and creates a detailed plan for it). Then the Implementation agent reads it and develops."
+There are six agent roles. Four analyse, one implements, one reviews. The developer named the three analysis agents: "1. Interviewer (walks through and explores with the user about ideas), 2. Logic Builder (creates logic based on what was decided on L, creates a few versions, the USER checks again, but mainly just picks), 3. Implementation Analysers (more concise, doesn't explore that much, it READS THE LOGIC, and sees which files and how it needs to be updated and creates a detailed plan for it). Then the Implementation agent reads it and develops."
 
 | Role | Setting name | Tier | Reads | Writes | May ask the developer |
 | --- | --- | --- | --- | --- | --- |
 | Interview | `interview` | L | the ticket, code, the project's decisions | the record, the decisions, a proposal of M tickets | yes, all the time |
-| Logic | `logic` | M | the ticket, cited constraints, earlier logic, code | versions, the logic file, a proposal of S and XS tickets | only when it cannot go on |
+| Logic (the analysis agent) | `logic` | M | the M ticket, the tickets it builds on, code | versions as `logic_<n>.md` files and the Analysis | yes, one question at a time |
+| Delegator | `delegator` | M | the M ticket and its Solution | a list of unit tickets | never |
 | Plan | `plan` | S, XS | the ticket, the cited logic, code | the unit's plan | never |
 | Implementation | `implementation` | S, XS | the ticket and the plan (read from the ticket) | code and its commits | never |
 | Reviewer | `reviewer` | S | the unit's diff, the ticket, the plan, the CI result | findings | never |
 
-**Agreed, not built: the Delegator.** A sixth role. After an M's logic is decided, a separate agent called the Delegator splits the M into concise units (S and XS), and writes each unit's ticket in the implementation unit specification's format, with `Agreed in #<M>` constraint ids. Down the line it also splits an L ticket into M tickets. This takes over the "proposal of S and XS tickets" from the Logic agent and the "proposal of M tickets" from the Interview agent, so that those two only decide and the Delegator only splits. Its prompt, its template use and its setting are not written.
+**Built: the Delegator.** A sixth role. After an M's logic is decided, a separate agent called the Delegator splits the M into concise units (S and XS), and writes each unit's ticket in the implementation unit specification's format, with `Agreed in #<M>` constraint ids. Down the line it also splits an L ticket into M tickets. This takes over the "proposal of S and XS tickets" from the Logic agent and the "proposal of M tickets" from the Interview agent, so that those two only decide and the Delegator only splits. Its prompt, its setting (`agents.delegator`) and its use of the unit templates are written for the M flow. Splitting an L ticket into M tickets is not built.
 
 **Built.** The prompts, the templates and the roles exist, and so do the job and the runner. **Open.** Nothing sends a prompt to a model yet: the adapters for the Claude and Codex SDKs are not built.
 
@@ -27,7 +28,7 @@ An agent's instructions are four layers, in this order. The first two are always
 
 The prompts are general on purpose, so they can be reused, and they name no project. The developer's words: "These are supposed to be generic for reuse not specific. I want each agent to have a configurable prompt, aka we can attach extra guidance on top of these general ones (They always stay as a system prompt in a way)."
 
-**Built.** The guidance is a setting: `agents.interview`, `agents.logic`, `agents.plan`, `agents.implementation` and `agents.reviewer`, each the path of a Markdown file. A relative path is from the repository root, and a missing file is an error. They are not local-only: they can be set globally.
+**Built.** The guidance is a setting: `agents.interview`, `agents.logic`, `agents.delegator`, `agents.plan`, `agents.implementation` and `agents.reviewer`, each the path of a Markdown file. A relative path is from the repository root, and a missing file is an error. They are not local-only: they can be set globally.
 
 ### What system.md says
 
@@ -42,7 +43,8 @@ The prompts are general on purpose, so they can be reused, and they name no proj
 ### What each prompt adds
 
 - **Interview.** Probe intent, users, boundaries, failure cases, constraints and the code and libraries touched. Pick the control that fits each question. Offer three to five directions, then signal readiness. Return the record, the decisions as constraints with ids, and the proposed M tickets. Propose M tickets only.
-- **Logic.** Build the logic around flows and diagrams. Offer short versions that differ only in what differs, with what each costs in units. Recommend one. Never select. After the pick, write the full logic for that version only, then propose the units. Reuse earlier logic by reference. For a bug, explain the logic gap and give example fixes.
+- **Logic (the analysis agent).** Build the logic around flows and diagrams. Offer two to four complete versions, each a file of its own with its flow, rules, edge cases, numbered constraints and cost, and compare them in the Analysis. Recommend one. Never select. Ask the developer only about a point that changes the logic. Write an idea or a note from the developer as a new version and never rewrite an earlier one. Reuse earlier logic by naming the ticket and the constraint number. For a bug, explain the logic gap in each version.
+- **Delegator.** Split the accepted logic into units, each one aspect, XS or S, with tests in the unit they cover. Cite constraints by number and copy every edge case into the unit that owns it. Write behaviour and no code or paths. Order the units by what they need. Ask nothing.
 - **Plan.** Brief. Find where the change is expected and the project's existing way of doing it. Say what each place changes to. Every statement is checked and exact, and nothing is optional or left unverified. Add the edge cases that could be missed, when there are any, and backwards compatibility only when the M or L ticket or their logic calls for it. Name what must not change. Verification covers every item of the ticket's Expected Behavior Example, every edge case and every compatibility item. For an XS, the changes, the edge cases when there are any, and the verification. Promote one level when logic is missing, and stop.
 - **Implementation.** Make the change the ticket and the plan describe. The plan's places are a starting point and not a limit: change what the work needs and list the extra files in the final message. Stop only for a decision that is not yours. Simplest code that makes the scenarios hold. See a new test fail before the change and pass after. Protect changes you did not make, and run no destructive command. Leave commits and the gate to the orchestrator. Work on the branch and in the worktree given, and build on earlier units' commits.
 - **Reviewer.** Review only the unit's commits. Read the diff, the ticket, the plan and the CI result as given. Check each hunk and the function around it. Verify every finding before reporting it. Two kinds of finding. See [Review and follow-ups](review-and-follow-ups.md).
@@ -119,6 +121,8 @@ The developer's definition: "a RESPONSE and an ARTIFACT. Response: directly for 
 
 ### Artifacts
 
+- `responses/analysis.md`: the Analysis the analysis agent writes on an M ticket: the decision, where we are, a table that compares the versions, and the recommendation.
+- `artifacts/version.md`: one version of an M's logic, attached as `logic_<n>.md`: Flow (Mermaid), Rules, Edge and failure cases, Constraints (numbered) and Cost.
 - `artifacts/plan.md`: the unit's plan, the agent-facing technical details of the unit's ticket, attached to it. Context (the files the implementer opens), Changes (one checked place per entry, citing the Work To Be Done item, where it is expected and not a limit), Edge cases (only when there are any), Backwards compatibility (only when the M or L ticket or their logic calls for it), Do not change (only when something depends on it), Verification (command, expected output, and which expected behavior example, edge case or compatibility item it proves). It has no opening line naming the ticket.
 
 

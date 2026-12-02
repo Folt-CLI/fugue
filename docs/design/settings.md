@@ -63,7 +63,8 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `work.record_runs` | `FUGUE_WORK_RECORD_RUNS` | true | Write the run's events to `.fugue/runs/`. |
 | `work.runs_dir` | `FUGUE_WORK_RUNS_DIR` | `.fugue/runs` | Where the records go. |
 | `agents.interview` | `FUGUE_AGENTS_INTERVIEW` | none | Path of extra guidance for the interview agent. |
-| `agents.logic` | `FUGUE_AGENTS_LOGIC` | none | The same for the logic agent. |
+| `agents.logic` | `FUGUE_AGENTS_LOGIC` | none | The same for the analysis agent. |
+| `agents.delegator` | `FUGUE_AGENTS_DELEGATOR` | none | The same for the Delegator. |
 | `agents.plan` | `FUGUE_AGENTS_PLAN` | none | The same for the plan agent. |
 | `agents.implementation` | `FUGUE_AGENTS_IMPLEMENTATION` | none | The same for the implementation agent. |
 | `agents.reviewer` | `FUGUE_AGENTS_REVIEWER` | none | The same for the reviewer. |
