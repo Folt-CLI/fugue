@@ -51,12 +51,21 @@ class AgentSession(ABC):
 
     INTERRUPT_TIMEOUT = 5.0
     INTERRUPTED_NOTICE = "Your last reply was interrupted by the developer.\n\n"
+    READ_ONLY_NOTICE = (
+        "Your job is finished. Answer the developer using its history and read-only access. "
+        "Do not make changes to files, plans or reviews.\n\n"
+    )
 
     def __init__(self) -> None:
         self._active: tuple[PendingReply, asyncio.Task[Reply]] | None = None
         self._interruption: asyncio.Task[None] | None = None
         self._interrupted = False
         self._closed = False
+        self._read_only = False
+
+    def make_read_only(self) -> None:
+        """Allow only read-only turns from now on."""
+        self._read_only = True
 
     async def send(self, message: str) -> Reply:
         """Send one message and return its reply. Use a separate task to interrupt it."""
@@ -69,7 +78,11 @@ class AgentSession(ABC):
         pending = PendingReply()
         if self._interrupted:
             message = self.INTERRUPTED_NOTICE + message
-        task = asyncio.create_task(self._send(message, pending))
+        if self._read_only:
+            turn = self._send_read_only(self.READ_ONLY_NOTICE + message, pending)
+        else:
+            turn = self._send(message, pending)
+        task = asyncio.create_task(turn)
         self._active = pending, task
         try:
             reply = await task
@@ -139,6 +152,10 @@ class AgentSession(ABC):
     @abstractmethod
     async def _send(self, message: str, pending: PendingReply) -> Reply:
         """Run a turn and register its interrupt request as soon as it starts."""
+
+    async def _send_read_only(self, message: str, pending: PendingReply) -> Reply:
+        """Run a turn with reduced access, when the adapter can enforce it."""
+        raise AgentError("this agent session does not support read-only follow-up")
 
     @abstractmethod
     async def _close(self) -> None:

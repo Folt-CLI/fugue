@@ -87,12 +87,20 @@ class AgentRunner:
             error = str(failure)
             raise
         finally:
-            thread.stop(failed=failed)
-            if work_agents is not None:
-                work_agents.pop(job.name)
+            kept = (
+                not failed
+                and session is not None
+                and work_agents is not None
+                and reporter.keep_work_sessions
+                and thread.keep_finished(session)
+            )
             try:
-                if session is not None:
-                    await session.close()
+                if not kept:
+                    thread.stop(failed=failed)
+                    if work_agents is not None:
+                        work_agents.pop(job.name, None)
+                    if session is not None:
+                        await session.close()
             except Exception as failure:
                 failed = True
                 thread.stop(failed=True)
@@ -100,7 +108,8 @@ class AgentRunner:
                 raise
             finally:
                 try:
-                    await thread.report_ended(error)
+                    if not kept:
+                        await thread.report_ended(error)
                 finally:
                     await reporter.report(AgentFinished(agent=job.name, failed=failed))
 

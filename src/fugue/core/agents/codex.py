@@ -8,6 +8,7 @@ not do (push) rests on the sandbox, and on Fugue's own checks of what it committ
 """
 
 import asyncio
+import json
 from contextlib import suppress
 from typing import Any, cast
 
@@ -20,6 +21,7 @@ from openai_codex import (
     CodexError,
     Sandbox,
 )
+from openai_codex.generated.v2_all import ConfigReadResponse
 from openai_codex.models import (
     AgentMessageDeltaNotification,
     ItemCompletedNotification,
@@ -41,6 +43,48 @@ class CodexSession(AgentSession):
         self._job = job
         self._output = output
         self._sandbox = sandbox
+        self._read_only_connected = False
+
+    async def _send_read_only(self, message: str, pending: PendingReply) -> Reply:
+        if not self._read_only_connected:
+            await self._resume_read_only()
+        return await self._send(message, pending)
+
+    async def _resume_read_only(self) -> None:
+        # Changing the turn sandbox only restricts commands. Resume in a fresh
+        # runtime so tools from the work session cannot run outside that sandbox.
+        cwd = str(self._job.cwd)
+        try:
+            config = await self._codex._client.request(
+                "config/read", {"cwd": cwd}, response_model=ConfigReadResponse
+            )
+            configured = (config.config.model_extra or {}).get("mcp_servers", {})
+            servers = {*configured, *(server.name for server in self._job.servers)}
+            overrides = (
+                "features.apps=false",
+                "features.goals=false",
+                "features.hooks=false",
+                "features.plugins=false",
+                "features.skill_mcp_dependency_install=false",
+                'web_search="disabled"',
+                *(f"mcp_servers.{json.dumps(name)}.enabled=false" for name in sorted(servers)),
+            )
+            thread_id = self._thread.id
+            await self._codex.close()
+            self._codex = AsyncCodex(CodexConfig(cwd=cwd, config_overrides=overrides))
+            self._thread = await self._codex.thread_resume(
+                thread_id,
+                approval_mode=ApprovalMode.deny_all,
+                cwd=cwd,
+                model=self._job.model,
+                sandbox=Sandbox.read_only,
+            )
+        except (CodexError, OSError, RuntimeError) as error:
+            raise AgentError(
+                f"the {self._job.name} agent could not resume read-only: {error}"
+            ) from error
+        self._sandbox = Sandbox.read_only
+        self._read_only_connected = True
 
     async def _send(self, message: str, pending: PendingReply) -> Reply:
         try:

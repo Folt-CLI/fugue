@@ -106,6 +106,10 @@ class WorkApp(App[None]):
         self.title = f"fugue work #{self._number}"
         self.run_worker(self._run(), exit_on_error=False)
 
+    async def on_unmount(self) -> None:
+        if (run := self._work.current_run) is not None:
+            await run.close_conversations()
+
     async def action_answer(self) -> None:
         """Call up the question the run is waiting on, and focus it."""
         actions = self.query_one(ActionWindow)

@@ -46,7 +46,7 @@ class _WorkingTime:
 
 
 class WorkAgentThread:
-    """Queue messages for the job runner, which owns the session and drives every turn."""
+    """Queue messages for the job runner, then own the session for read-only follow-up."""
 
     _CONTINUE = (
         "Carry on with the job, taking the developer's messages into account. "
@@ -66,6 +66,7 @@ class WorkAgentThread:
         self._interruption: asyncio.Task[None] | None = None
         self._clock: _WorkingTime | None = None
         self._questions: set[asyncio.Task[Answer]] = set()
+        self._finished_worker: asyncio.Task[None] | None = None
 
     @property
     def state(self) -> WorkAgentState:
@@ -77,18 +78,23 @@ class WorkAgentThread:
 
     @property
     def ended(self) -> bool:
+        """Whether the job has ended, even if its thread can still take messages."""
         return self._state in (WorkAgentState.FINISHED, WorkAgentState.FAILED)
 
+    @property
+    def read_only(self) -> bool:
+        return self._state is WorkAgentState.FINISHED
+
     def connect(self) -> bool:
-        """Open the thread for input while the job can still take a turn."""
-        if self.ended or self._closing:
+        """Open the thread for input while its session is available."""
+        if self._closing or (self.ended and not self.read_only):
             return False
         self._connected = True
         return True
 
     async def send(self, text: str) -> None:
         """Accept a message for delivery after the current turn."""
-        if not self._connected or self.ended or self._closing or not text.strip():
+        if not self._connected or self._closing or not text.strip():
             return
         if text.strip() == "/resume":
             await self.resume()
@@ -126,8 +132,54 @@ class WorkAgentThread:
             self._ready.set()
             await self.interrupt()
 
+    def keep_finished(self, session: AgentSession) -> bool:
+        """Take ownership of a successful session for the rest of the screen's lifetime."""
+        if self._closing:
+            return False
+        session.make_read_only()
+        self._state = WorkAgentState.FINISHED
+        self._finished_worker = asyncio.create_task(self._talk_when_finished(session))
+        return True
+
+    async def close(self) -> None:
+        """Close a kept session or stop a held job when the screen closes."""
+        if self._finished_worker is None:
+            await self.stop_held()
+            self._closing = True
+            return
+        self._closing = True
+        self._ready.set()
+        try:
+            await self.interrupt()
+        finally:
+            await asyncio.shield(self._finished_worker)
+
+    async def _talk_when_finished(self, session: AgentSession) -> None:
+        error = ""
+        try:
+            while not self._closing:
+                if not self._waiting:
+                    self._ready.clear()
+                    await self._ready.wait()
+                    continue
+                messages, self._waiting = self._waiting, []
+                await self._reply(session, "\n\n".join(messages))
+        except Exception as failure:
+            error = str(failure)
+            self._state = WorkAgentState.FAILED
+        finally:
+            self._closing = True
+            self._waiting.clear()
+            try:
+                await session.close()
+            except Exception as failure:
+                error = error or str(failure)
+            await self.report_ended(error)
+
     async def ask(self, reporter: Reporter, question: Question) -> Answer:
         """Use the run's usual question while pausing the work agent's time limit."""
+        if self.read_only:
+            raise FlowError("This work agent has finished and cannot ask run questions.")
         if self._replying is None or self._interruption is not None or self._closing:
             raise FlowError("The question was withdrawn unanswered.")
         task = asyncio.create_task(reporter.ask(question))
@@ -222,7 +274,7 @@ class WorkAgentThread:
             await self._report_reply(reply)
             if reply.interrupted and interruption is None:
                 raise AgentError(f"the {self._job.name} agent's reply was interrupted")
-            if reply.interrupted and not self.held:
+            if reply.interrupted and self._state is WorkAgentState.WORKING:
                 await self._set_held(True)
             return reply
         except InterruptTimeout as failure:
@@ -265,6 +317,7 @@ class WorkAgentThread:
     def stop(self, *, failed: bool) -> None:
         """Stop accepting messages before the runner closes the session."""
         self._state = WorkAgentState.FAILED if failed else WorkAgentState.FINISHED
+        self._closing = True
         self._waiting.clear()
         self._withdraw_questions()
 

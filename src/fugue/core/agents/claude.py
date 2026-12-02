@@ -39,11 +39,26 @@ SERVER = "fugue"
 
 
 class ClaudeSession(AgentSession):
-    def __init__(self, client: ClaudeSDKClient, job: Job, output: Output) -> None:
+    def __init__(
+        self, client: ClaudeSDKClient, job: Job, output: Output, adapter: "ClaudeAdapter"
+    ) -> None:
         super().__init__()
         self._client = client
         self._job = job
         self._output = output
+        self._adapter = adapter
+        self._session_id: str | None = None
+        self._read_only_connected = False
+
+    async def _send_read_only(self, message: str, pending: PendingReply) -> Reply:
+        if not self._read_only_connected:
+            if not self._session_id:
+                raise AgentError(f"the {self._job.name} agent has no session to resume")
+            await self._client.disconnect()
+            job = self._job.for_read_only_talk(Access.READ_TOOLS)
+            self._client = await self._adapter._connect(job, resume=self._session_id)
+            self._read_only_connected = True
+        return await self._send(message, pending)
 
     async def _send(self, message: str, pending: PendingReply) -> Reply:
         try:
@@ -99,6 +114,7 @@ class ClaudeSession(AgentSession):
                     elif isinstance(block, ToolUseBlock):
                         await self._output(f"▸ {block.name} {self._brief(block.input)}")
             elif isinstance(message, ResultMessage):
+                self._session_id = message.session_id
                 if message.terminal_reason in ("aborted_streaming", "aborted_tools"):
                     return Reply(text=pending.partial(), interrupted=True)
                 if message.is_error:
@@ -147,7 +163,14 @@ class ClaudeAdapter(AgentAdapter):
     """No `Co-Authored-By` line on commits, and no footer on pull requests."""
 
     async def open(self, job: Job, output: Output) -> AgentSession:
-        client = ClaudeSDKClient(self._options(job))
+        return ClaudeSession(await self._connect(job), job, output, self)
+
+    async def _connect(self, job: Job, *, resume: str | None = None) -> ClaudeSDKClient:
+        options = self._options(job)
+        if resume is not None:
+            options.resume = resume
+            options.settings = json.dumps({"disableAllHooks": True})
+        client = ClaudeSDKClient(options)
         try:
             await client.connect()
         except CLINotFoundError as error:
@@ -156,7 +179,7 @@ class ClaudeAdapter(AgentAdapter):
             ) from error
         except ClaudeSDKError as error:
             raise AgentError(f"the {job.name} agent could not start: {error}") from error
-        return ClaudeSession(client, job, output)
+        return client
 
     # ----- inside -----
 

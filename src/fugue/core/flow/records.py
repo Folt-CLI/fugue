@@ -49,6 +49,7 @@ class RunReporter(Reporter):
         self._step = ""
         self._observe = observe
         self.work_agents: dict[str, WorkAgentThread] = {}
+        self.keep_work_sessions = inner.keep_work_sessions
 
     @property
     def can_hold(self) -> bool:  # type: ignore[override]

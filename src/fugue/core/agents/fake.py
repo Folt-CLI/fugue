@@ -8,7 +8,7 @@ import asyncio
 from collections.abc import Callable, Sequence
 
 from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, PendingReply, Reply
-from fugue.core.agents.job import Job
+from fugue.core.agents.job import Access, Job
 
 type Script = Callable[[Job, int, str], str]
 """Given the job, how many messages the session has had (from 0) and the message, returns the
@@ -51,6 +51,10 @@ class FakeSession(AgentSession):
 
     async def _close(self) -> None:
         self.closed = True
+
+    async def _send_read_only(self, message: str, pending: PendingReply) -> Reply:
+        self.job = self.job.for_read_only_talk(Access.READ_ONLY)
+        return await self._send(message, pending)
 
 
 class FakeAdapter(AgentAdapter):

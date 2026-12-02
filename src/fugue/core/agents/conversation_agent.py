@@ -1,5 +1,6 @@
 """The read-only agent that talks with the developer during a run."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 from fugue.core.agents.adapter import AgentAdapter
@@ -25,6 +26,7 @@ class ConversationAgent:
         reporter: ConversationReporter,
         *,
         flow_opened: bool = False,
+        run_is_read_only: Callable[[], bool] = lambda: False,
     ) -> ConversationThread:
         class ThreadQuestions:
             async def ask(self, question: Question) -> Answer:
@@ -41,7 +43,7 @@ class ConversationAgent:
             input="",
             cwd=cwd,
             access=Access.READ_TOOLS,
-            tools=(*tools, *questions),
+            tools=tuple(tool.during_run(run_is_read_only) for tool in (*tools, *questions)),
         )
         thread = await ConversationThread.open(self._adapter, job, reporter, recover=True)
         return thread

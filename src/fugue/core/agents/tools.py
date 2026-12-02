@@ -15,7 +15,7 @@ The tools are defined here once, apart from any agent. An adapter for an agent S
 
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -38,6 +38,19 @@ class Tool:
     description: str
     schema: dict[str, Any]
     run: Handler
+    read_only: bool = False
+
+    def during_run(self, run_is_read_only: Callable[[], bool]) -> "Tool":
+        """Check the run's current access each time a tool can change it."""
+        if self.read_only:
+            return self
+
+        async def guarded(args: dict[str, Any]) -> str:
+            if run_is_read_only():
+                return json.dumps({"error": "The run has ended and is read-only."})
+            return await self.run(args)
+
+        return replace(self, run=guarded)
 
 
 class _Input(BaseModel):
@@ -182,24 +195,28 @@ class UserTools:
                 "cover the answer.",
                 AskInput.model_json_schema(),
                 lambda args: self._call(AskInput, args, self._ask),
+                read_only=True,
             ),
             Tool(
                 "select_from",
                 "Ask the developer to tick any number of choices.",
                 SelectInput.model_json_schema(),
                 lambda args: self._call(SelectInput, args, self._select),
+                read_only=True,
             ),
             Tool(
                 "ask_user_to_write",
                 "Ask the developer for an answer in their own words.",
                 WriteInput.model_json_schema(),
                 lambda args: self._call(WriteInput, args, self._write),
+                read_only=True,
             ),
             Tool(
                 "ask_user_form",
                 "Ask several related questions at once, answered together and submitted as one.",
                 FormInput.model_json_schema(),
                 lambda args: self._call(FormInput, args, self._form),
+                read_only=True,
             ),
             Tool(
                 "tell_user",
@@ -207,6 +224,7 @@ class UserTools:
                 "not for a question.",
                 TellInput.model_json_schema(),
                 lambda args: self._call(TellInput, args, self._tell),
+                read_only=True,
             ),
             Tool(
                 "ready_to_analyse",

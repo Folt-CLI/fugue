@@ -38,7 +38,10 @@ class Reporter(ABC):
     prompt cannot, so a run that is declined there ends and is run again to continue."""
 
     work_agents: dict[str, "WorkAgentThread"] | None = None
-    """The running work agents available to connect to, when attached to a run."""
+    """The work agents available to connect to, when attached to a run."""
+
+    keep_work_sessions: bool = False
+    """Whether the interface can keep finished work sessions and close them on exit."""
 
     @property
     def can_converse(self) -> bool:

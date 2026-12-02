@@ -91,6 +91,7 @@ class Run:
         self._logs: dict[str, list[str]] = {}
         self._conversation: ConversationThread | None = None
         self._conversation_lock = asyncio.Lock()
+        self._conversations_closed = False
         self.reporter = RunReporter(
             reporter, run_id=run_id, flow=flow, record=record, auto=auto, observe=self._observe
         )
@@ -118,14 +119,32 @@ class Run:
         """The agent's visible text and tool calls in the order they were reported."""
         return tuple(self._logs.get(agent, ()))
 
+    @property
+    def read_only(self) -> bool:
+        return self._state is RunState.FINISHED or self._stop_reason is StopReason.FAILED
+
     def connect_work_agent(self, agent: str) -> WorkAgentThread | None:
-        """Return the running work agent's thread, opening it to input on first connection."""
+        """Return the work agent's thread, opening it to input on first connection."""
+        if self._conversations_closed:
+            return None
         thread = self.reporter.work_agents.get(agent)
         return thread if thread is not None and thread.connect() else None
 
     async def stop_held_agents(self) -> None:
         """Stop held work agents when the interface closes."""
         await asyncio.gather(*(thread.stop_held() for thread in self.reporter.work_agents.values()))
+
+    async def close_conversations(self) -> None:
+        """Release the sessions owned by the screen."""
+        self._conversations_closed = True
+        self.reporter.keep_work_sessions = False
+        async with self._conversation_lock:
+            close = [thread.close() for thread in self.reporter.work_agents.values()]
+            if self._conversation is not None:
+                close.append(self._conversation.end())
+            for result in await asyncio.gather(*close, return_exceptions=True):
+                if isinstance(result, BaseException):
+                    raise result
 
     async def open_conversation(
         self, agent: ConversationAgent | None = None, *, flow_opened: bool = False
@@ -135,18 +154,21 @@ class Run:
         A new thread opened by a flow also gets the ready tool.
         """
         async with self._conversation_lock:
+            if self._conversations_closed:
+                raise FlowStopped("The screen has closed.")
             if self._conversation is None or self._conversation.ended:
                 self._conversation = await (agent or ConversationAgent()).open(
                     self._worktree or self._github.repository.root,
                     self._tools(),
                     self.reporter,
                     flow_opened=flow_opened,
+                    run_is_read_only=lambda: self.read_only,
                 )
             return self._conversation
 
     async def converse(self, purpose: str, *, agent: ConversationAgent | None = None) -> None:
         """Open the run's conversation agent for a flow and wait for the developer to end it."""
-        if not self.reporter.can_converse:
+        if not self.reporter.can_converse or self.read_only:
             raise FlowStopped("Stopped: no answer was given.")
         thread = await self.open_conversation(agent, flow_opened=True)
         await thread.converse(purpose, self.reporter.read_conversation)
@@ -177,7 +199,9 @@ class Run:
                 self._active_agents.pop(agent, None)
             case Output(stream="ai", agent=agent, text=text) if agent:
                 self._logs.setdefault(agent, []).append(text)
-            case ConversationOutput(thread=thread, text=text) if thread not in self._active_agents:
+            case ConversationOutput(thread=thread, text=text) if (
+                thread not in self.reporter.work_agents
+            ):
                 self._logs.setdefault(thread, []).append(text)
             case ConversationReply(thread=thread, text=text, interrupted=True) if text:
                 self._logs.setdefault(thread, []).append(f"{text}\n[Interrupted]")
@@ -190,18 +214,21 @@ class Run:
                 "Read the current activity and paths of the run.",
                 no_arguments,
                 self._read_run,
+                read_only=True,
             ),
             Tool(
                 "read_ticket",
                 "Read the ticket this run is working on.",
                 no_arguments,
                 self._read_ticket,
+                read_only=True,
             ),
             Tool(
                 "read_agent_log",
                 "Read visible text and tool calls from an agent in this run.",
                 AgentLogInput.model_json_schema(),
                 self._read_agent_log,
+                read_only=True,
             ),
         )
 
