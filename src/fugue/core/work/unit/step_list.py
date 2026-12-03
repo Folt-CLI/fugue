@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from fugue.core.reporting import PlannedStep
 from fugue.core.work.config import WorkConfig
@@ -33,9 +33,9 @@ class UnitStepList(BaseModel):
     their numbered display names.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    steps: tuple[str, ...]
+    steps: tuple[str, ...] = Field(description="The whole list of stage keys, ending in fix.")
 
     @classmethod
     def from_pipeline(cls, pipeline: tuple[str, ...]) -> "UnitStepList":
@@ -90,11 +90,18 @@ class UnitStepList(BaseModel):
             for stage, name in zip(self.steps, self._names(), strict=True)
         )
 
+    @property
+    def pipeline(self) -> tuple[str, ...]:
+        return self.steps[len(_PREFIX) : -1]
+
+    @staticmethod
+    def stage_names() -> dict[str, str]:
+        return {stage: node.name for stage, node in _NODES.items()}
+
     def _names(self) -> tuple[str, ...]:
         counts: Counter[str] = Counter()
         names = []
         for stage in self.steps:
-            name = _NODES[stage].name
             counts[stage] += 1
-            names.append(name if counts[stage] == 1 else f"{name} {counts[stage]}")
+            names.append(_NODES[stage].display_name(counts[stage]))
         return tuple(names)

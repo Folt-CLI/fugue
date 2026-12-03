@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -10,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from fugue.core.agents.conversation import ConversationThread
 from fugue.core.agents.conversation_agent import ConversationAgent
 from fugue.core.agents.conversation_worktree import ConversationWorktree
-from fugue.core.agents.tools import Tool
+from fugue.core.agents.tools import QuestionReporter, Tool
 from fugue.core.agents.work_thread import WorkAgentThread
 from fugue.core.flow.records import RunReporter
 from fugue.core.flow.state import TicketState
@@ -95,6 +96,7 @@ class Run:
         self._steps = steps
         self._step: str | None = None
         self._step_running = False
+        self.executing = True
         self._worktree: Path | None = None
         self._pull: PullRequest | None = None
         self._active_agents: dict[str, None] = {}
@@ -103,6 +105,7 @@ class Run:
         self._conversation_lock = asyncio.Lock()
         self._conversations_closed = False
         self._flow_conversation = False
+        self.conversation_tools: Callable[[QuestionReporter], tuple[Tool, ...]] | None = None
         self.reporter = RunReporter(
             reporter, run_id=run_id, flow=flow, record=record, auto=auto, observe=self._observe
         )
@@ -182,6 +185,7 @@ class Run:
                     run_is_read_only=lambda: self.read_only,
                     github=self._github,
                     current_pull=lambda: self._pull,
+                    flow_tools=self.conversation_tools,
                 )
             return self._conversation
 
@@ -224,6 +228,7 @@ class Run:
                 self._conversation_worktree.step_finished()
             case StepFailed():
                 self._step_running = False
+                self.executing = False
                 self._conversation_worktree.close()
             case RunStopped(step=step) | RunResumed(step=step) if step:
                 self._step = step

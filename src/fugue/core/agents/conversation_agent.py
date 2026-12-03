@@ -8,7 +8,7 @@ from fugue.core.agents.claude import ClaudeAdapter
 from fugue.core.agents.conversation import ConversationThread
 from fugue.core.agents.job import Access, Job
 from fugue.core.agents.prompts import Prompts, Role
-from fugue.core.agents.tools import Tool, UserTools
+from fugue.core.agents.tools import QuestionReporter, Tool, UserTools
 from fugue.core.agents.toolsets import ConversationPullTools
 from fugue.core.github import Github
 from fugue.core.reporting import Answer, ConversationReporter, Question
@@ -32,6 +32,7 @@ class ConversationAgent:
         run_is_read_only: Callable[[], bool] = lambda: False,
         github: Github | None = None,
         current_pull: Callable[[], PullRequest | None] = lambda: None,
+        flow_tools: Callable[[QuestionReporter], tuple[Tool, ...]] | None = None,
     ) -> ConversationThread:
         class ThreadQuestions:
             async def ask(self, question: Question) -> Answer:
@@ -39,6 +40,7 @@ class ConversationAgent:
                 return await thread.ask(question)
 
         port = ThreadQuestions()
+        extra_tools = flow_tools(port) if flow_tools is not None else ()
         questions = UserTools.for_role(Role.CONVERSATION, port, self.name, flow_opened=flow_opened)
         pull_tools = (
             ConversationPullTools(
@@ -55,7 +57,8 @@ class ConversationAgent:
             cwd=cwd,
             access=Access.READ_TOOLS,
             tools=tuple(
-                tool.during_run(run_is_read_only) for tool in (*tools, *questions, *pull_tools)
+                tool.during_run(run_is_read_only)
+                for tool in (*tools, *questions, *pull_tools, *extra_tools)
             ),
         )
         thread = await ConversationThread.open(self._adapter, job, reporter, recover=True)

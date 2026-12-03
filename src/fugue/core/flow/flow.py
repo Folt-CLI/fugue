@@ -72,6 +72,7 @@ class Flow[ConfigT: FlowConfig, StateT, ResultT](ABC):
             ticket_state=state if isinstance(state, TicketState) else None,
         )
         self.current_run = run
+        self.configure_run(run, state)
         scoped = run.reporter
         deps = FlowDeps(
             github=self.github,
@@ -87,6 +88,7 @@ class Flow[ConfigT: FlowConfig, StateT, ResultT](ABC):
                 result = await self._graph.run(state=state, deps=deps, inputs=self.start())
                 await run.wait_for_conversation_writes()
             finally:
+                run.executing = False
                 await run.stop_conversation_writes()
         except FlowStopped as stopped:
             await scoped.report(RunStopped(reason=StopReason.DECLINED, message=str(stopped)))
@@ -100,6 +102,10 @@ class Flow[ConfigT: FlowConfig, StateT, ResultT](ABC):
             raise FlowError(message) from error
         await scoped.report(RunFinished())
         return result
+
+    def configure_run(self, run: Run, state: StateT) -> None:
+        """Set up any flow-specific tools before the run starts."""
+        return None
 
     def steps(self) -> list[StepOutline]:
         """Every step the flow can run, in the order the graph reaches them, with their parts.

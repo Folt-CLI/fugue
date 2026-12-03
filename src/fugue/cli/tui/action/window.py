@@ -1,5 +1,6 @@
 """The window at the bottom where the flow asks the person running it for something."""
 
+import asyncio
 from typing import ClassVar
 
 from textual.app import ComposeResult
@@ -56,13 +57,17 @@ class ActionWindow(Vertical):
         A question tagged as a hold is not shown: it waits until `show` is called."""
         self.border_title = f"{question.asked_by} asks" if question.asked_by else "Action needed"
         action = self.ACTIONS[type(question)](question)
-        await self._present(question, action)
-        self._action = action
-        if question.is_hold:
-            self.display = False
-        else:
-            self.show()
         try:
+            # Let Textual finish swapping widgets if a checkpoint is withdrawn during mounting.
+            presentation = asyncio.create_task(self._present(question, action))
+            try:
+                await asyncio.shield(presentation)
+            except asyncio.CancelledError:
+                await asyncio.gather(presentation, return_exceptions=True)
+                raise
+            self._action = action
+            if not question.is_hold:
+                self.show()
             return await action.answer()
         finally:
             self.display = False
@@ -72,9 +77,11 @@ class ActionWindow(Vertical):
 
     def show(self) -> None:
         """Open the pending question and focus it."""
-        if self._action is not None:
+        if (action := self._action) is not None:
             self.display = True
-            self.call_after_refresh(self._action.focus_first)
+            self.call_after_refresh(
+                lambda: action.focus_first() if self._action is action and self.is_open else None
+            )
 
     def hide(self) -> None:
         """Put the pending question away. It stays pending until it is shown and answered."""

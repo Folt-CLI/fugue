@@ -1,5 +1,6 @@
 """What a unit run learns."""
 
+import asyncio
 from dataclasses import dataclass, field
 
 from fugue.core.flow import WorktreeState
@@ -29,6 +30,11 @@ class UnitState(WorktreeState):
     checks: ChecksResult | None = None
     size: Size | None = None
     pipeline: tuple[str, ...] = ()
+    next_position: int = 0
+    started: int = 0  # furthest position started in the pipeline, counted from one
+    implementation_position: int = 0
+    pause_changed: asyncio.Event | None = None
+    schedule_closed: bool = False
     agents: UnitAgents = field(default_factory=UnsetAgents)
     commits: list[CommitInfo] = field(default_factory=list)
     format_tries: int = 0
@@ -39,6 +45,10 @@ class UnitState(WorktreeState):
     implementations: int = 0
     reviews: int = 0
     non_blocking: tuple[str, ...] = ()
+
+    def stage_occurrence(self, stage: str) -> int:
+        """Number the stage at the current pipeline position."""
+        return self.pipeline[: self.next_position].count(stage) + 1
 
     @property
     def owner(self) -> Ticket:
