@@ -57,7 +57,6 @@ from fugue.core.reporting import (
     StepFailed,
     StepFinished,
     StepStarted,
-    StopReason,
     TicketDetails,
     TicketRead,
     WorktreeReady,
@@ -70,8 +69,7 @@ PAGES: tuple[type[Window], ...] = (TicketWindow, StdoutWindow, StderrWindow, AiW
 
 class WorkApp(App[None]):
     """Runs the work flow for one ticket and shows it live: the checklist of every step, the
-    ticket, logs and Talk, with a status bar under them that
-    names the current step.
+    ticket, logs and Talk, with the run's activity under them.
     A window is shown or hidden with its key; Tab moves between them. A question from the flow
     opens where the developer is working, unless Talk is active.
 
@@ -103,6 +101,7 @@ class WorkApp(App[None]):
         self.error: FugueError | None = None
         self.state = RunState.RUNNING
         self.stop_message: str | None = None  # why the run is stopped, while it is
+        self._execution: asyncio.Task[None] | None = None
         self._talk_thread: ConversationThread | None = None
         self._talk_opening = False
         self._conversation_status = "Conversation agent"
@@ -130,11 +129,24 @@ class WorkApp(App[None]):
 
     def on_mount(self) -> None:
         self.title = f"fugue work #{self._number}"
-        self.run_worker(self._run(), exit_on_error=False)
+        self.run_worker(self._run_until_closed(), exit_on_error=False)
+
+    async def _run_until_closed(self) -> None:
+        # Textual cancels its workers before unmount. Keep the run available to unmount
+        # so core can stop it, wait for the active job's cleanup and close retained sessions.
+        self._execution = asyncio.create_task(self._run())
+        await asyncio.shield(self._execution)
 
     async def on_unmount(self) -> None:
-        if (run := self._work.current_run) is not None:
-            await run.close_conversations()
+        if (execution := self._execution) is None:
+            return
+        if (run := self._work.current_run) is None:
+            execution.cancel()
+            await asyncio.gather(execution, return_exceptions=True)
+        else:
+            message = await run.close_screen(execution)
+            self.stop_message = message or self.stop_message
+            self.state = run.activity.state
 
     async def action_answer(self) -> None:
         """Call up the question the run is waiting on, and focus it."""
@@ -253,7 +265,11 @@ class WorkApp(App[None]):
     def _update_talk_status(self) -> None:
         talk = self.query_one(TalkWindow)
         if (name := self._work_agent) is None:
-            talk.status(self._conversation_status)
+            status = self._conversation_status
+            run = self._work.current_run
+            if self._talk_thread is not None and run is not None and run.read_only:
+                status += " (read-only)"
+            talk.status(status)
         elif (thread := self._work_thread) is None:
             agent = self.query_one(AiWindow).selected_agent
             state = (
@@ -362,14 +378,24 @@ class WorkApp(App[None]):
     async def _fail(self, error: FugueError) -> None:
         self.error = error
         self.state = RunState.STOPPED
-        self.query_one(StatusBar).failed(str(error))
-        await self._write(StderrWindow, str(error))
-        self.push_screen(ErrorScreen(str(error)))
+        if self.is_running:
+            self._update_activity()
+            self._update_talk_status()
+            await self._write(StderrWindow, str(error))
+            self.push_screen(ErrorScreen(str(error)))
+
+    def _update_activity(self) -> None:
+        run = self._work.current_run
+        message = str(self.error) if self.error is not None else self.stop_message or ""
+        self.query_one(StatusBar).show(
+            run.activity if run is not None else None,
+            message=message,
+            failed=self.error is not None,
+        )
 
     async def show(self, event: Event) -> None:
         """Show one event from the flow in the window it belongs to."""
         checklist = self.query_one(ChecklistWindow)
-        status = self.query_one(StatusBar)
         if event.state is not None:
             self.state = event.state
         match event:
@@ -391,7 +417,6 @@ class WorkApp(App[None]):
                 self._connect_talk()
             case StepStarted(step=step):
                 checklist.start(step)
-                status.running(step, checklist.position(step), checklist.total)
             case StepFinished(step=step):
                 checklist.finish(step)
             case StepFailed(step=step):
@@ -437,14 +462,29 @@ class WorkApp(App[None]):
             case Output(stream="ai", text=text, agent=agent):
                 await self.query_one(AiWindow).write(agent, text)
                 self._mark(AiWindow)
-            case RunStopped(reason=reason, message=message):
+            case RunStopped(message=message):
                 self.stop_message = message
-                status.stopped(message, resumable=reason is StopReason.DECLINED)
+                self._update_talk_status()
             case RunResumed():
                 self.stop_message = None
-                status.resumed()
             case RunFinished():
-                status.finished()
+                self._update_talk_status()
+        if isinstance(
+            event,
+            RunStarted
+            | RunStopped
+            | RunResumed
+            | RunFinished
+            | StepStarted
+            | StepFinished
+            | StepFailed
+            | OutlineChanged
+            | AgentStarted
+            | AgentFinished
+            | AgentHoldChanged
+            | ConversationEvent,
+        ):
+            self._update_activity()
 
     async def ask(self, question: Question) -> Answer:
         """Stop the flow until the person has answered. A form opens its own window; every other

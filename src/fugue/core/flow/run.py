@@ -140,7 +140,12 @@ class Run:
 
     @property
     def read_only(self) -> bool:
-        return self._state is RunState.FINISHED or self._stop_reason is StopReason.FAILED
+        return (
+            self._conversations_closed
+            or not self.executing
+            or self._state is RunState.FINISHED
+            or self._stop_reason is StopReason.FAILED
+        )
 
     def connect_work_agent(self, agent: str) -> WorkAgentThread | None:
         """Return the work agent's thread, opening it to input on first connection."""
@@ -149,22 +154,44 @@ class Run:
         thread = self.reporter.work_agents.get(agent)
         return thread if thread is not None and thread.connect() else None
 
-    async def stop_held_agents(self) -> None:
-        """Stop held work agents when the interface closes."""
-        await asyncio.gather(*(thread.stop_held() for thread in self.reporter.work_agents.values()))
+    async def close_screen(self, execution: asyncio.Task[None]) -> str | None:
+        """Stop the run before closing the sessions it kept for the screen."""
+        self._conversations_closed = True
+        self.reporter.keep_work_sessions = False
+        activity = self.activity
+        message = None
+        if not execution.done() and activity.state is RunState.RUNNING:
+            if activity.held_agents:
+                message = "Stopped while holding work agents: " + ", ".join(activity.held_agents)
+            elif activity.conversation_worktree_held:
+                message = "Stopped while the conversation held the worktree."
+            else:
+                message = "Stopped because the screen closed."
+        execution.cancel()
+        try:
+            await asyncio.gather(execution, return_exceptions=True)
+            if message is not None:
+                await self.reporter.report(
+                    RunStopped(reason=StopReason.SCREEN_CLOSED, message=message)
+                )
+        finally:
+            await self.close_conversations()
+        return message
 
     async def close_conversations(self) -> None:
         """Release the sessions owned by the screen."""
         self._conversations_closed = True
         self.reporter.keep_work_sessions = False
-        await self.stop_conversation_writes()
-        async with self._conversation_lock:
-            close = [thread.close() for thread in self.reporter.work_agents.values()]
-            if self._conversation is not None:
-                close.append(self._conversation.end())
-            for result in await asyncio.gather(*close, return_exceptions=True):
-                if isinstance(result, BaseException):
-                    raise result
+        try:
+            await self.stop_conversation_writes()
+        finally:
+            async with self._conversation_lock:
+                close = [thread.close() for thread in self.reporter.work_agents.values()]
+                if self._conversation is not None:
+                    close.append(self._conversation.end())
+                for result in await asyncio.gather(*close, return_exceptions=True):
+                    if isinstance(result, BaseException):
+                        raise result
 
     async def open_conversation(
         self, agent: ConversationAgent | None = None, *, flow_opened: bool = False
@@ -241,8 +268,8 @@ class Run:
                 self._step_running = False
                 self.executing = False
                 self._conversation_worktree.close()
-            case RunStopped(step=step) | RunResumed(step=step) if step:
-                self._step = step
+            case RunStopped(step=step) | RunResumed(step=step):
+                self._step = step or self._step
                 self._step_running = False
             case TicketRead(ticket=ticket):
                 self._ticket = ticket

@@ -68,6 +68,7 @@ class WorkAgentThread:
         self._clock: _WorkingTime | None = None
         self._questions: set[asyncio.Task[Answer]] = set()
         self._finished_worker: asyncio.Task[None] | None = None
+        self.job_task: asyncio.Task[str] | None = None
 
     @property
     def state(self) -> WorkAgentState:
@@ -151,6 +152,8 @@ class WorkAgentThread:
         if self._finished_worker is None:
             await self.stop_held()
             self._closing = True
+            if self.job_task is not None:
+                await asyncio.gather(self.job_task, return_exceptions=True)
             return
         self._closing = True
         self._ready.set()

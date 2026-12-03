@@ -183,8 +183,11 @@ class CodexAdapter(AgentAdapter):
             raise AgentError(f"the {job.name} agent requires tools without command access")
         sandbox = Sandbox.workspace_write if job.access is Access.WORKTREE else Sandbox.read_only
         codex = AsyncCodex(CodexConfig(cwd=str(job.cwd)))
+        # The SDK starts its subprocess in a thread. Wait for startup to settle before
+        # closing after cancellation, otherwise the subprocess can start after close.
+        startup = asyncio.create_task(codex.__aenter__())
         try:
-            await codex.__aenter__()
+            await asyncio.shield(startup)
             account = await codex.account()
             if getattr(account, "account", None) is None and getattr(
                 account, "requires_openai_auth", False
@@ -204,6 +207,10 @@ class CodexAdapter(AgentAdapter):
                 model=job.model,
                 sandbox=sandbox,
             )
+        except asyncio.CancelledError:
+            await asyncio.gather(startup, return_exceptions=True)
+            await codex.close()
+            raise
         except AgentError:
             await codex.close()
             raise

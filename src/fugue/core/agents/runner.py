@@ -1,7 +1,9 @@
 """Run a job on the adapter that is set for its role, and make sure the answer is right."""
 
+import asyncio
 import re
 from collections.abc import Mapping
+from contextlib import suppress
 
 from fugue.core.agents.adapter import AgentAdapter, AgentSession
 from fugue.core.agents.job import Job
@@ -61,6 +63,22 @@ class AgentRunner:
         """The agent's answer to the job, checked against its template."""
         adapter = self.adapter_for(job.role)
         thread = WorkAgentThread(job, reporter)
+        # The graph can repeatedly cancel its step tasks while it shuts down.
+        # Keep session cleanup in a task that the graph cannot cancel directly.
+        task = asyncio.create_task(self._run(job, reporter, adapter, thread))
+        thread.job_task = task
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if not thread.ended:
+                task.cancel()
+            with suppress(asyncio.CancelledError):
+                await asyncio.shield(task)
+            raise
+
+    async def _run(
+        self, job: Job, reporter: Reporter, adapter: AgentAdapter, thread: WorkAgentThread
+    ) -> str:
         work_agents = reporter.work_agents
         if work_agents is not None:
             work_agents[job.name] = thread
@@ -98,8 +116,6 @@ class AgentRunner:
             try:
                 if not kept:
                     thread.stop(failed=failed)
-                    if work_agents is not None:
-                        work_agents.pop(job.name, None)
                     if session is not None:
                         await session.close()
             except Exception as failure:
@@ -108,6 +124,8 @@ class AgentRunner:
                 error = error or str(failure)
                 raise
             finally:
+                if not kept and work_agents is not None:
+                    work_agents.pop(job.name, None)
                 try:
                     if not kept:
                         await thread.report_ended(error)

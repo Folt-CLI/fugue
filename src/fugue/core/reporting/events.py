@@ -26,6 +26,7 @@ class StopReason(StrEnum):
 
     DECLINED = "declined"  # the person said no to going on
     FAILED = "failed"  # a step raised an error
+    SCREEN_CLOSED = "screen_closed"
 
 
 class Event(BaseModel):
