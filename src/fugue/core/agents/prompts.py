@@ -36,7 +36,7 @@ ROOT: Traversable = files("fugue") / "prompts"
 
 
 class Role(StrEnum):
-    """What an agent is for. The value is the name of its prompt and of its setting."""
+    """What an agent is for. The value identifies its prompt and setting when it has them."""
 
     INTERVIEW = "interview"  # L: explores an idea with the developer, decides, proposes M tickets
     LOGIC = "logic"  # M: builds the logic, offers versions, the developer picks
@@ -45,6 +45,7 @@ class Role(StrEnum):
     IMPLEMENTATION = "implementation"
     REVIEWER = "reviewer"
     CONVERSATION = "conversation"
+    CUSTOM = "custom"
 
 
 @dataclass(frozen=True)

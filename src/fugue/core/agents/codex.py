@@ -30,7 +30,10 @@ from openai_codex.models import (
 
 from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, PendingReply, Reply
 from fugue.core.agents.job import Access, Job
+from fugue.core.agents.prompts import Role
 from fugue.errors import AgentError
+
+_EXTERNAL_FEATURES = ("apps", "goals", "hooks", "plugins", "skill_mcp_dependency_install")
 
 
 class CodexSession(AgentSession):
@@ -61,11 +64,7 @@ class CodexSession(AgentSession):
             configured = (config.config.model_extra or {}).get("mcp_servers", {})
             servers = {*configured, *(server.name for server in self._job.servers)}
             overrides = (
-                "features.apps=false",
-                "features.goals=false",
-                "features.hooks=false",
-                "features.plugins=false",
-                "features.skill_mcp_dependency_install=false",
+                *(f"features.{feature}=false" for feature in _EXTERNAL_FEATURES),
                 'web_search="disabled"',
                 *(f"mcp_servers.{json.dumps(name)}.enabled=false" for name in sorted(servers)),
             )
@@ -87,13 +86,16 @@ class CodexSession(AgentSession):
         self._read_only_connected = True
 
     async def _send(self, message: str, pending: PendingReply) -> Reply:
+        sandbox: Sandbox | None = self._sandbox
+        if self._job.role is Role.CUSTOM and sandbox is Sandbox.workspace_write:
+            sandbox = None  # inherit the custom thread's network policy and writable roots
         try:
             turn = await self._thread.turn(
                 message,
                 approval_mode=ApprovalMode.deny_all,
                 cwd=str(self._job.cwd),
                 model=self._job.model,
-                sandbox=self._sandbox,
+                sandbox=sandbox,
             )
             pending.started(turn.interrupt)
             try:
@@ -154,7 +156,7 @@ class CodexAdapter(AgentAdapter):
     name = "codex"
 
     @staticmethod
-    def _config(job: Job) -> dict[str, Any] | None:
+    def _config(job: Job, configured_servers: tuple[str, ...] = ()) -> dict[str, Any] | None:
         """The sandbox's extra writable folders and the tool servers, when the job has some."""
         config: dict[str, Any] = {}
         if job.writable:
@@ -169,6 +171,11 @@ class CodexAdapter(AgentAdapter):
                 }
                 for server in job.servers
             }
+        if job.role is Role.CUSTOM:
+            config.setdefault("sandbox_workspace_write", {})["network_access"] = False
+            config["features"] = dict.fromkeys(_EXTERNAL_FEATURES, False)
+            config["web_search"] = "disabled"
+            config["mcp_servers"] = {name: {"enabled": False} for name in configured_servers}
         return config or None
 
     async def open(self, job: Job, output: Output) -> AgentSession:
@@ -183,10 +190,16 @@ class CodexAdapter(AgentAdapter):
                 account, "requires_openai_auth", False
             ):
                 raise AgentError("Codex is not signed in: run `codex login` and try again")
+            servers: tuple[str, ...] = ()
+            if job.role is Role.CUSTOM:
+                config = await codex._client.request(
+                    "config/read", {"cwd": str(job.cwd)}, response_model=ConfigReadResponse
+                )
+                servers = tuple((config.config.model_extra or {}).get("mcp_servers", {}))
             thread = await codex.thread_start(
                 approval_mode=ApprovalMode.deny_all,
                 cwd=str(job.cwd),
-                config=self._config(job),
+                config=self._config(job, servers),
                 developer_instructions=job.instructions,
                 model=job.model,
                 sandbox=sandbox,

@@ -25,6 +25,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [conversation attachment](#conversation-attachment)
 - [conversation thread](#conversation-thread)
 - [cool-down](#cool-down)
+- [custom step](#custom-step)
 - [Disposition](#disposition)
 - [Epic](#epic)
 - [feature branch](#feature-branch)
@@ -316,6 +317,12 @@ Status: decided.
 the interval after an unavailable result during which a later call tries other providers first.
 
 Status: unresolved.
+
+### custom step
+
+A step the developer adds for one unit run. A custom agent step has a title, an instruction and read-only or write access. A custom command step has a name and a command that runs in the worktree.
+
+Status: decided.
 
 ### feature branch
 

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from fugue.core.reporting import PlannedStep
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.unit.custom_steps import CustomAgentStep, CustomCommandStep, ScheduledStep
 from fugue.core.work.unit.nodes import PREFIX, STAGES, FixNode, UnitStep
 from fugue.errors import FlowError
 
@@ -27,7 +28,7 @@ _NEEDS = {
 
 
 class UnitStepList(BaseModel):
-    """The whole list by stage key, with `fix` last as the conditional failure step.
+    """The whole list of stage keys and custom steps, with `fix` last as the failure step.
 
     Repeated stages use the same key. Their positions in the list determine their order and
     their numbered display names.
@@ -35,10 +36,12 @@ class UnitStepList(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    steps: tuple[str, ...] = Field(description="The whole list of stage keys, ending in fix.")
+    steps: tuple[ScheduledStep, ...] = Field(
+        description="The whole list of stage keys and custom steps, ending in fix."
+    )
 
     @classmethod
-    def from_pipeline(cls, pipeline: tuple[str, ...]) -> "UnitStepList":
+    def from_pipeline(cls, pipeline: tuple[ScheduledStep, ...]) -> "UnitStepList":
         return cls(steps=(*_PREFIX, *pipeline, FixNode.stage))
 
     def check(self, proposal: "UnitStepList", *, started: int, has_plan: bool) -> None:
@@ -58,12 +61,22 @@ class UnitStepList(BaseModel):
             raise FlowError("The first four steps must stay in their original order.")
         if steps[-1] != FixNode.stage or steps.count(FixNode.stage) != 1:
             raise FlowError("'Fix what failed' must stay at the end as the failure step.")
-        for stage in _REQUIRED:
-            if stage not in steps:
-                raise FlowError(f"'{_NODES[stage].name}' cannot be removed.")
+        for required in _REQUIRED:
+            if required not in steps:
+                raise FlowError(f"'{_NODES[required].name}' cannot be removed.")
 
         seen = {"plan"} if has_plan else set()
-        for stage in steps[len(_PREFIX) : -1]:
+        for position, stage in enumerate(proposal.pipeline, 1):
+            if not isinstance(stage, str):
+                needs_implementation = isinstance(stage, CustomCommandStep) or (
+                    isinstance(stage, CustomAgentStep) and stage.access == "write"
+                )
+                if needs_implementation and "implement" not in seen:
+                    raise FlowError(
+                        f"'{stage.display_name(position)}' needs '{_NODES['implement'].name}' "
+                        "earlier in the list."
+                    )
+                continue
             if stage not in STAGES:
                 if stage in _PREFIX:
                     raise FlowError(
@@ -86,12 +99,19 @@ class UnitStepList(BaseModel):
     def outline(self, config: WorkConfig) -> tuple[PlannedStep, ...]:
         """Show the steps of a checked list with their parts and numbered display names."""
         return tuple(
-            PlannedStep(name=name, parts=_NODES[stage].parts(config))
+            PlannedStep(
+                name=name,
+                parts=_NODES[stage].parts(config)
+                if isinstance(stage, str)
+                else (stage.name,)
+                if isinstance(stage, CustomCommandStep)
+                else (),
+            )
             for stage, name in zip(self.steps, self._names(), strict=True)
         )
 
     @property
-    def pipeline(self) -> tuple[str, ...]:
+    def pipeline(self) -> tuple[ScheduledStep, ...]:
         return self.steps[len(_PREFIX) : -1]
 
     @staticmethod
@@ -101,7 +121,10 @@ class UnitStepList(BaseModel):
     def _names(self) -> tuple[str, ...]:
         counts: Counter[str] = Counter()
         names = []
-        for stage in self.steps:
-            counts[stage] += 1
-            names.append(_NODES[stage].display_name(counts[stage]))
+        for position, stage in enumerate(self.steps, 1 - len(_PREFIX)):
+            if isinstance(stage, str):
+                counts[stage] += 1
+                names.append(_NODES[stage].display_name(counts[stage]))
+            else:
+                names.append(stage.display_name(position))
         return tuple(names)

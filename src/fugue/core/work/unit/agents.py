@@ -1,5 +1,4 @@
-"""What the unit flow asks of its agents. The flow knows only these three jobs; how they are done
-(which model, which SDK) is the agent layer's business."""
+"""What the unit flow asks of its agents. The agent layer chooses how to run each job."""
 
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
@@ -7,6 +6,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict
 
 from fugue.core.reporting import Reporter
+from fugue.core.work.unit.custom_steps import CustomAgentStep
 from fugue.errors import FlowError
 
 if TYPE_CHECKING:
@@ -25,7 +25,7 @@ class Review(BaseModel):
 
 
 class UnitAgents(ABC):
-    """The agents of a unit: the plan agent, the implementation agent and the reviewer."""
+    """The unit's plan, implementation, review and custom agents."""
 
     @abstractmethod
     async def plan(self, state: "UnitState", reporter: Reporter) -> str:
@@ -41,6 +41,12 @@ class UnitAgents(ABC):
     @abstractmethod
     async def review(self, state: "UnitState", reporter: Reporter) -> Review:
         """Read the unit's commits and report what blocks them."""
+
+    async def custom(
+        self, state: "UnitState", step: CustomAgentStep, name: str, reporter: Reporter
+    ) -> str:
+        """Run a custom agent and return its answer."""
+        raise FlowError("no custom agent is set")
 
 
 class UnsetAgents(UnitAgents):

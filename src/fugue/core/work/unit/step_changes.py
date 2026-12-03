@@ -12,11 +12,18 @@ from fugue.core.flow import Run
 from fugue.core.github import Github
 from fugue.core.reporting import Ask, OutlineChanged, PlannedStep
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.unit.custom_steps import CustomAgentStep, CustomCommandStep
 from fugue.core.work.unit.nodes import PREFIX
 from fugue.core.work.unit.sdk_agents import PLAN_NAME
 from fugue.core.work.unit.state import UnitState
 from fugue.core.work.unit.step_list import UnitStepList
 from fugue.errors import FlowError, FugueError
+
+
+class UnitStepsChanged(OutlineChanged):
+    """An accepted schedule, including the definitions of its custom steps."""
+
+    schedule: UnitStepList
 
 
 class UnitStepChanges:
@@ -47,7 +54,8 @@ class UnitStepChanges:
             ),
             Tool(
                 "propose_unit_steps",
-                "Propose the whole unit step list using keys from read_unit_steps. "
+                "Propose the whole unit step list using keys from read_unit_steps and "
+                "custom agent or command objects. "
                 "Fugue checks the list and asks the developer to confirm before applying it.",
                 UnitStepList.model_json_schema(),
                 propose,
@@ -60,9 +68,10 @@ class UnitStepChanges:
         return len(PREFIX) + self._state.started
 
     async def _read(self, _: dict[str, Any]) -> str:
+        schedule = UnitStepList.from_pipeline(self._state.pipeline)
         return json.dumps(
             {
-                "steps": UnitStepList.from_pipeline(self._state.pipeline).steps
+                "steps": schedule.model_dump(mode="json")["steps"]
                 if self._state.size is not None
                 else None,
                 "fixed_prefix_length": self._started,
@@ -125,7 +134,7 @@ class UnitStepChanges:
         ):
             state.pause_changed.set()
         state.pipeline = proposal.pipeline
-        await self._run.reporter.report(OutlineChanged(steps=outline))
+        await self._run.reporter.report(UnitStepsChanged(steps=outline, schedule=proposal))
         return "The unit steps were updated."
 
     def _check_current(
@@ -145,7 +154,20 @@ class UnitStepChanges:
             + "\n".join(f"{i}. {step.name}" for i, step in enumerate(before_outline, 1)),
             "### After\n\n" + "\n".join(f"{i}. {step.name}" for i, step in enumerate(outline, 1)),
         ]
-        removed = Counter(before.steps) - Counter(proposal.steps)
+        for position, step in enumerate(proposal.pipeline, 1):
+            if position <= self._state.started:
+                continue
+            if isinstance(step, CustomAgentStep):
+                access = "read-only" if step.access == "read_only" else "write"
+                details = f"Access: {access}\n\n" + self._code_block(step.instruction)
+            elif isinstance(step, CustomCommandStep):
+                details = self._code_block(step.command)
+            else:
+                continue
+            sections.append(f"### {step.display_name(position)}\n\n{details}")
+        removed = Counter(step for step in before.steps if isinstance(step, str)) - Counter(
+            step for step in proposal.steps if isinstance(step, str)
+        )
         gate_checks = ", ".join(self._config.gate)
         notices = {
             "gate": f"The removed gate will skip these checks: {gate_checks}."
@@ -163,3 +185,7 @@ class UnitStepChanges:
         if effects:
             sections.append("### Effects\n\n" + "\n".join(f"- {effect}" for effect in effects))
         return "\n\n".join(sections)
+
+    @staticmethod
+    def _code_block(text: str) -> str:
+        return "\n".join(f"    {line}" for line in text.split("\n"))

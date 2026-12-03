@@ -18,6 +18,7 @@ DEFAULT_PROVIDERS: Mapping[Role, str] = {
     Role.IMPLEMENTATION: "codex",
     Role.REVIEWER: "codex",
     Role.CONVERSATION: "claude",
+    Role.CUSTOM: "codex",
 }
 """The SDK that takes each role unless it is set otherwise: Claude analyses, Codex builds and
 reviews."""

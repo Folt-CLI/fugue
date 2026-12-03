@@ -5,6 +5,7 @@ and what they write goes back to a ticket. The plan is an artifact on the unit's
 """
 
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from githubkit.exception import RequestError
@@ -21,6 +22,7 @@ from fugue.core.gitops import Commits
 from fugue.core.reporting import Message, Reporter
 from fugue.core.work.unit.agents import Review, UnitAgents
 from fugue.core.work.unit.commit import CommitMessage
+from fugue.core.work.unit.custom_steps import CustomAgentStep
 from fugue.errors import FlowError, GitHubError
 from fugue.models import Ticket
 
@@ -149,6 +151,40 @@ class SdkUnitAgents(UnitAgents):
         blocking = await self._open_blocking(pull.number)
         return Review(blocking=blocking, non_blocking=self._non_blocking(answer))
 
+    async def custom(
+        self, state: "UnitState", step: CustomAgentStep, name: str, reporter: Reporter
+    ) -> str:
+        worktree = state.worktree
+        if worktree is None:
+            raise FlowError("there is no worktree for the custom agent")
+        writes = step.access == "write"
+        instructions = (
+            "Carry out the custom step in the unit's worktree and report the full result. "
+            "Never push or contact GitHub from a command."
+        )
+        writable: tuple[Path, ...] = ()
+        if writes:
+            token = self._github.config.token.get_secret_value()
+            writable = Commits(worktree.path, token).writable_git_paths(worktree.branch)
+            instructions += "\n\n" + self._commit_rules(
+                CommitMessage(state.read_ticket, state.parent)
+            )
+        else:
+            instructions += " Work read-only."
+        return await self._runner.run(
+            Job(
+                role=Role.CUSTOM,
+                name=name,
+                instructions=instructions,
+                input=step.instruction,
+                cwd=worktree.path,
+                access=Access.WORKTREE if writes else Access.READ_ONLY,
+                timeout=self.IMPLEMENT_SECONDS if writes else self.REVIEW_SECONDS,
+                writable=writable,
+            ),
+            reporter,
+        )
+
     # ----- inside -----
 
     async def _post_promotion(self, unit: Ticket, answer: str, reporter: Reporter) -> None:
@@ -236,6 +272,18 @@ class SdkUnitAgents(UnitAgents):
         )
 
     @staticmethod
+    def _commit_rules(message: CommitMessage) -> str:
+        return (
+            "# Commit rules\n\n"
+            f"- Every commit's subject starts with `{message.expected}` and is at most "
+            f"{message.LONGEST_SUBJECT} characters, with a short title after it.\n"
+            f"- The body has `Summary:` (why the commit exists) and, when the commit touches "
+            f'more than one thing, `Changes:` with bullets of "what changed: why".\n'
+            f"- No `Co-Authored-By` line, and never name an AI tool, model or provider.\n"
+            f"- Make small, focused commits. Leave nothing uncommitted.\n"
+        )
+
+    @staticmethod
     def _implement_input(
         unit: Ticket,
         plan: str,
@@ -247,13 +295,7 @@ class SdkUnitAgents(UnitAgents):
         text = (
             f"Implement this unit on the branch `{branch}`.\n\n"
             f"# Ticket #{unit.number}: {unit.title}\n\n{unit.body}\n\n# The plan\n\n{plan}\n\n"
-            f"# Commit rules\n\n"
-            f"- Every commit's subject starts with `{message.expected}` and is at most "
-            f"{message.LONGEST_SUBJECT} characters, with a short title after it.\n"
-            f"- The body has `Summary:` (why the commit exists) and, when the commit touches "
-            f'more than one thing, `Changes:` with bullets of "what changed: why".\n'
-            f"- No `Co-Authored-By` line, and never name an AI tool, model or provider.\n"
-            f"- Make small, focused commits. Leave nothing uncommitted.\n"
+            f"{SdkUnitAgents._commit_rules(message)}"
         )
         if feedback:
             text += f"\n# Fix this\n\n{feedback}\n"

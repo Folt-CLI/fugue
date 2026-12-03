@@ -7,6 +7,7 @@ from fugue.core.flow import WorktreeState
 from fugue.core.gitops import BranchLock, CommitInfo
 from fugue.core.work.size import Size
 from fugue.core.work.unit.agents import UnitAgents, UnsetAgents
+from fugue.core.work.unit.custom_steps import ScheduledStep
 from fugue.models import ChecksResult, GateResult, PullRequest, Ticket
 
 
@@ -29,7 +30,7 @@ class UnitState(WorktreeState):
     pull: PullRequest | None = None
     checks: ChecksResult | None = None
     size: Size | None = None
-    pipeline: tuple[str, ...] = ()
+    pipeline: tuple[ScheduledStep, ...] = ()
     next_position: int = 0
     started: int = 0  # furthest position started in the pipeline, counted from one
     implementation_position: int = 0
@@ -44,6 +45,7 @@ class UnitState(WorktreeState):
     plan: str = ""
     implementations: int = 0
     reviews: int = 0
+    custom_agent_attempts: dict[int, int] = field(default_factory=dict)
     non_blocking: tuple[str, ...] = ()
 
     def stage_occurrence(self, stage: str) -> int:
