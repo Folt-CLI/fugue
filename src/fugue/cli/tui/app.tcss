@@ -48,6 +48,12 @@ StatusBar {
     background: $primary-background;
 }
 
+#run-question {
+    height: 1;
+    padding: 0 1;
+    color: $warning;
+}
+
 ActionWindow {
     height: auto;
     max-height: 60%;
@@ -104,10 +110,15 @@ ActionWindow {
 
 #action-picker {
     height: auto;
-    max-height: 8;
+    /* Lifts the list's own limit: in Talk every option takes its row. */
+    max-height: 100000;
     margin-top: 1;
     border: round $panel-lighten-2;
     background: transparent;
+}
+
+ActionWindow #action-picker, FormScreen #action-picker {
+    max-height: 8;
 }
 
 #action-picker:focus {
@@ -117,10 +128,13 @@ ActionWindow {
 #action-chat {
     height: auto;
     min-height: 3;
-    max-height: 8;
     margin-top: 1;
     border: round $panel-lighten-2;
     background: transparent;
+}
+
+ActionWindow #action-chat, FormScreen #action-chat {
+    max-height: 8;
 }
 
 #action-chat:focus {
@@ -171,7 +185,6 @@ Action {
 
 #form-fields {
     height: auto;
-    max-height: 12;
     margin-top: 1;
     border: round $panel-lighten-2;
     padding: 0 1;
@@ -300,6 +313,38 @@ AiWindow > Horizontal {
 
 .agent-line {
     height: auto;
+}
+
+TalkWindow {
+    overflow: hidden;
+}
+
+#talk-threads, ThreadLog {
+    height: 1fr;
+}
+
+ThreadLog {
+    scrollbar-size-vertical: 1;
+}
+
+ThreadLog > Static {
+    margin-bottom: 1;
+}
+
+ThreadQuestion {
+    height: auto;
+    border: round $panel-lighten-2;
+    padding: 0 1;
+    margin-bottom: 1;
+}
+
+#talk-composer {
+    height: 5;
+    border: round $panel-lighten-2;
+}
+
+#talk-composer:focus {
+    border: round $accent;
 }
 
 ErrorScreen {

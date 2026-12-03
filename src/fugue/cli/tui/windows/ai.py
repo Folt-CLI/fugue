@@ -140,7 +140,7 @@ class AiWindow(Window):
     async def write(self, name: str, text: str) -> None:
         agent = await self._agent(name)
         agent.log.write(text)
-        if agent is not self._shown():
+        if agent is not self.selected_agent:
             agent.unseen = True
             self._draw(agent)
 
@@ -153,18 +153,18 @@ class AiWindow(Window):
     def action_agent(self, step: int) -> None:
         """Go to the previous or next agent, wrapping around."""
         if self._agents:
-            shown = self._shown()
+            shown = self.selected_agent
             at = self._agents.index(shown) if shown else 0
             self._list.highlighted = (at + step) % len(self._agents)
 
     def action_pane(self, pane: str) -> None:
         """Move focus to the agent list or to the log in front."""
-        shown = self._shown()
+        shown = self.selected_agent
         (shown.log if pane == "log" and shown else self._list).focus()
 
     def action_log(self, action: str) -> None:
         """Scroll the log in front, for the keys the list leaves to the window."""
-        shown = self._shown()
+        shown = self.selected_agent
         if shown is not None:
             getattr(shown.log, f"action_{action}")()
 
@@ -191,7 +191,9 @@ class AiWindow(Window):
                 self._list.highlighted = 0
         return agent
 
-    def _shown(self) -> Agent | None:
+    @property
+    def selected_agent(self) -> Agent | None:
+        """The agent whose log is shown."""
         at = self._list.highlighted
         return self._agents[at] if at is not None and at < len(self._agents) else None
 

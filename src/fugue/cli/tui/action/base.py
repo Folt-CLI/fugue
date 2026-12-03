@@ -59,6 +59,10 @@ class Action[QuestionT: Question](Vertical):
         """Wait for the answer."""
         return await self._answer
 
+    def allow_retry(self) -> None:
+        """Let an inline action be submitted again if core declined its answer."""
+        self._answer = asyncio.get_running_loop().create_future()
+
     def finish(self, answer: Answer) -> None:
         if not self._answer.done():
             self._answer.set_result(answer)

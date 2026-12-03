@@ -60,17 +60,26 @@ class Step[StateT, DepsT: FlowDeps[Any], ResultT](BaseNode[StateT, DepsT, Result
 
     async def execute(self, ctx: GraphRunContext[StateT, DepsT]) -> None:
         """Run `act` between the started and finished events; a failure is reported and raised."""
-        reporter = ctx.deps.reporter
+        run = ctx.deps.run
+        if run is not None:
+            await run.wait_for_conversation_writes()
         if self.checkpoint:
             await ctx.deps.checkpoint.pass_(self.name)
-        await reporter.report(StepStarted(step=self.name))
+            if run is not None:
+                await run.wait_for_conversation_writes()
+        await self.perform(ctx, self.name)
+
+    async def perform(self, ctx: GraphRunContext[StateT, DepsT], name: str) -> None:
+        """Run a step whose checkpoint has already passed."""
+        reporter = ctx.deps.reporter
+        await reporter.report(StepStarted(step=name))
         try:
             detail = await self.act(ctx.state, ctx.deps)
         except FugueError as error:
-            await reporter.report(StepFailed(step=self.name, message=str(error)))
+            await reporter.report(StepFailed(step=name, message=str(error)))
             raise
         except Exception as error:
-            message = f"{self.name} failed unexpectedly: {error!r}"
-            await reporter.report(StepFailed(step=self.name, message=message))
+            message = f"{name} failed unexpectedly: {error!r}"
+            await reporter.report(StepFailed(step=name, message=message))
             raise FlowError(message) from error
-        await reporter.report(StepFinished(step=self.name, detail=detail))
+        await reporter.report(StepFinished(step=name, detail=detail))

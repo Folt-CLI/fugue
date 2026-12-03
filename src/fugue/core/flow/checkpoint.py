@@ -1,8 +1,11 @@
 """The stop between steps."""
 
+import asyncio
+
 from fugue.core.reporting import (
     HOLD,
     PERMISSION,
+    Answer,
     Ask,
     Reporter,
     RunResumed,
@@ -28,24 +31,52 @@ class Checkpoint:
     def __init__(self, reporter: Reporter) -> None:
         self._reporter = reporter
         self._passed = 0
+        self._held_step: str | None = None
 
-    async def pass_(self, step: str) -> None:
-        """Called by a step before it starts."""
+    async def pass_(self, step: str, *, changed: asyncio.Event | None = None) -> bool:
+        """Ask before starting. Return false if the pending step changes."""
         first = self._passed == 0
         self._passed += 1
         if first:
-            return
+            return True
         question = Ask(text=f"Continue with \u201c{step}\u201d?", default="yes", tags=(PERMISSION,))
-        answer = await self._reporter.ask(question)
-        if answer.value == "yes":
-            return
-        message = f"Stopped before \u201c{step}\u201d."
-        if not self._reporter.can_hold:
-            raise FlowStopped(message)
-        await self._reporter.report(
-            RunStopped(reason=StopReason.DECLINED, message=message, step=step)
-        )
+        if self._held_step is None:
+            answer = await self._ask(question, changed)
+            if answer is None:
+                return False
+            if answer.value == "yes":
+                return True
+            if not self._reporter.can_hold:
+                raise FlowStopped(f"Stopped before \u201c{step}\u201d.")
+
+        if self._held_step != step:
+            self._held_step = step
+            await self._reporter.report(
+                RunStopped(
+                    reason=StopReason.DECLINED,
+                    message=f"Stopped before \u201c{step}\u201d.",
+                    step=step,
+                )
+            )
         held = question.model_copy(update={"tags": (HOLD,)})
-        while answer.value != "yes":
-            answer = await self._reporter.ask(held)
-        await self._reporter.report(RunResumed(step=step))
+        while (answer := await self._ask(held, changed)) is not None:
+            if answer.value == "yes":
+                self._held_step = None
+                await self._reporter.report(RunResumed(step=step))
+                return changed is None or not changed.is_set()
+        return False
+
+    async def _ask(self, question: Ask, changed: asyncio.Event | None) -> Answer | None:
+        if changed is None:
+            return await self._reporter.ask(question)
+        if changed.is_set():
+            return None
+        ask = asyncio.create_task(self._reporter.ask(question))
+        change = asyncio.create_task(changed.wait())
+        try:
+            await asyncio.wait((ask, change), return_when=asyncio.FIRST_COMPLETED)
+            return None if changed.is_set() else ask.result()
+        finally:
+            ask.cancel()
+            change.cancel()
+            await asyncio.gather(ask, change, return_exceptions=True)

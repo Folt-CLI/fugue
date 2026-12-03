@@ -15,13 +15,13 @@ The tools are defined here once, apart from any agent. An adapter for an agent S
 
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Any, ClassVar
+from dataclasses import dataclass, replace
+from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from fugue.core.agents.prompts import Role
-from fugue.core.reporting import Ask, Chat, Form, Reporter, Select
+from fugue.core.reporting import Answer, Ask, Chat, Form, Question, Select
 from fugue.errors import FlowError
 
 type Handler = Callable[[dict[str, Any]], Awaitable[str]]
@@ -38,6 +38,20 @@ class Tool:
     description: str
     schema: dict[str, Any]
     run: Handler
+    read_only: bool = False
+    available: Callable[[], bool] | None = None
+
+    def during_run(self, run_is_read_only: Callable[[], bool]) -> "Tool":
+        """Check the run's current access each time a tool can change it."""
+        if self.read_only:
+            return self
+
+        async def guarded(args: dict[str, Any]) -> str:
+            if run_is_read_only():
+                return json.dumps({"error": "The run has ended and is read-only."})
+            return await self.run(args)
+
+        return replace(self, run=guarded)
 
 
 class _Input(BaseModel):
@@ -112,6 +126,10 @@ class ReadyInput(_Input):
     )
 
 
+class QuestionReporter(Protocol):
+    async def ask(self, question: Question) -> Answer: ...
+
+
 class UserTools:
     """The question tools of one agent, bound to the reporter that shows them.
 
@@ -137,7 +155,7 @@ class UserTools:
 
     def __init__(
         self,
-        reporter: Reporter,
+        reporter: QuestionReporter,
         agent: str,
         *,
         limit: int | None = None,
@@ -153,14 +171,22 @@ class UserTools:
     def for_role(
         cls,
         role: Role,
-        reporter: Reporter,
+        reporter: QuestionReporter,
         agent: str,
         *,
         limit: int | None = None,
         record: Record | None = None,
+        flow_owns_conversation: Callable[[], bool] = lambda: False,
     ) -> list[Tool]:
         """The tools this role may use, or none."""
         bound = cls(reporter, agent, limit=limit, record=record)
+        if role is Role.CONVERSATION:
+            return [
+                replace(tool, available=flow_owns_conversation)
+                if tool.name == "ready_to_analyse"
+                else tool
+                for tool in bound.tools()
+            ]
         names = cls.ALLOWED.get(role, ())
         return [tool for tool in bound.tools() if tool.name in names]
 
@@ -173,24 +199,28 @@ class UserTools:
                 "cover the answer.",
                 AskInput.model_json_schema(),
                 lambda args: self._call(AskInput, args, self._ask),
+                read_only=True,
             ),
             Tool(
                 "select_from",
                 "Ask the developer to tick any number of choices.",
                 SelectInput.model_json_schema(),
                 lambda args: self._call(SelectInput, args, self._select),
+                read_only=True,
             ),
             Tool(
                 "ask_user_to_write",
                 "Ask the developer for an answer in their own words.",
                 WriteInput.model_json_schema(),
                 lambda args: self._call(WriteInput, args, self._write),
+                read_only=True,
             ),
             Tool(
                 "ask_user_form",
                 "Ask several related questions at once, answered together and submitted as one.",
                 FormInput.model_json_schema(),
                 lambda args: self._call(FormInput, args, self._form),
+                read_only=True,
             ),
             Tool(
                 "tell_user",
@@ -198,6 +228,7 @@ class UserTools:
                 "not for a question.",
                 TellInput.model_json_schema(),
                 lambda args: self._call(TellInput, args, self._tell),
+                read_only=True,
             ),
             Tool(
                 "ready_to_analyse",
@@ -281,6 +312,8 @@ class UserTools:
         answer = await self._reporter.ask(
             Form(text=data.title, body=data.context, fields=tuple(fields), asked_by=self._agent)
         )
+        if answer.other and not answer.answers:
+            return self._json({"answer": answer.value, "typed_by_the_developer": True})
         result = {
             field.name: (list(each.values) if field.kind == "select" else each.value)
             for field, each in zip(data.fields, answer.answers, strict=True)
@@ -290,7 +323,7 @@ class UserTools:
         return self._json({"answers": result})
 
     async def _tell(self, data: TellInput) -> str:
-        await self._reporter.ask(
+        answer = await self._reporter.ask(
             Ask(
                 text=data.message.splitlines()[0] if data.message else "",
                 body=data.message,
@@ -299,6 +332,8 @@ class UserTools:
                 asked_by=self._agent,
             )
         )
+        if answer.other:
+            return self._json({"acknowledged": True, "answer": answer.value})
         return self._json({"acknowledged": True})
 
     async def _ready(self, data: ReadyInput) -> str:
@@ -313,6 +348,8 @@ class UserTools:
         )
         if answer.value == "yes":
             return self._json({"proceed": True})
+        if answer.other:
+            return self._json({"proceed": False, "answer": answer.value})
         return self._json(
             {
                 "proceed": False,

@@ -1,11 +1,14 @@
 """What a unit run learns."""
 
+import asyncio
 from dataclasses import dataclass, field
 
 from fugue.core.flow import WorktreeState
 from fugue.core.gitops import BranchLock, CommitInfo
 from fugue.core.work.size import Size
 from fugue.core.work.unit.agents import UnitAgents, UnsetAgents
+from fugue.core.work.unit.custom_steps import ScheduledStep
+from fugue.core.work.unit.verification import Verification
 from fugue.models import ChecksResult, GateResult, PullRequest, Ticket
 
 
@@ -28,17 +31,31 @@ class UnitState(WorktreeState):
     pull: PullRequest | None = None
     checks: ChecksResult | None = None
     size: Size | None = None
-    pipeline: tuple[str, ...] = ()
+    pipeline: tuple[ScheduledStep, ...] = ()
+    next_position: int = 0
+    started: int = 0  # furthest position started in the pipeline, counted from one
+    implementation_position: int = 0
+    pause_changed: asyncio.Event | None = None
+    schedule_closed: bool = False
+    gate_enabled: bool = True
+    push_enabled: bool = True
+    verification: Verification = Verification.COMPLETE
     agents: UnitAgents = field(default_factory=UnsetAgents)
     commits: list[CommitInfo] = field(default_factory=list)
-    format_tries: int = 0
+    format_tries: dict[int, int] = field(default_factory=dict)
     base_head: str = ""
     feedback: str = ""
     reason: str = ""
     plan: str = ""
+    plans: int = 0
     implementations: int = 0
     reviews: int = 0
+    custom_agent_attempts: dict[int, int] = field(default_factory=dict)
     non_blocking: tuple[str, ...] = ()
+
+    def stage_occurrence(self, stage: str) -> int:
+        """Number the stage at the current pipeline position."""
+        return self.pipeline[: self.next_position].count(stage) + 1
 
     @property
     def owner(self) -> Ticket:

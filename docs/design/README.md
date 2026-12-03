@@ -39,11 +39,11 @@ From the repository root, `uv tool install --editable .` puts `fugue` on the pat
 
 1. [Principles and architecture](principles.md): the goal, the rules the developer set, the libraries and why.
 2. [The work model](work-model.md): the hierarchy, types, sizes, pipelines, promotion, what the plan carries, how information passes down.
-3. [Agents](agents.md): the five roles, their prompts, the tools they use to ask the developer, the outputs they must write and the templates they follow.
-4. [Flows](flows.md): what `fugue work` does for an L, an M, an S and an XS, step by step.
+3. [Agents](agents.md) covers roles, tools, prompts, conversation threads and session lifetimes.
+4. [Flows](flows.md) covers the ticket flows, opening a conversation from a flow and changing a unit's steps.
 5. [Branches, commits and pull requests](branches-and-commits.md): one branch per M, units as commits.
 6. [Review and follow-ups](review-and-follow-ups.md): blocking and non-blocking findings, and where non-blocking ones are filed.
-7. [The interface](interface.md): the terminal screen, the questions, run states, headless and automatic runs.
+7. [The interface](interface.md) covers Talk, questions, run activity, headless mode and automatic runs.
 8. [Settings](settings.md): the layers, `fugue config`, and every setting.
 9. [The GitHub layer](github-layer.md): what exists, what is missing.
 10. [Status, decisions and open points](status-and-open-points.md): what is built, the decision log in order, and every open question.

@@ -3,11 +3,13 @@
 import asyncio
 import re
 from collections.abc import Mapping
+from contextlib import suppress
 
 from fugue.core.agents.adapter import AgentAdapter, AgentSession
 from fugue.core.agents.job import Job
 from fugue.core.agents.prompts import Role
-from fugue.core.reporting import AgentFinished, AgentStarted, Output, Reporter
+from fugue.core.agents.work_thread import WorkAgentThread
+from fugue.core.reporting import AgentFinished, AgentStarted, Reporter
 from fugue.errors import AgentError, ConfigError
 
 DEFAULT_PROVIDERS: Mapping[Role, str] = {
@@ -17,6 +19,8 @@ DEFAULT_PROVIDERS: Mapping[Role, str] = {
     Role.PLAN: "claude",
     Role.IMPLEMENTATION: "codex",
     Role.REVIEWER: "codex",
+    Role.CONVERSATION: "claude",
+    Role.CUSTOM: "codex",
 }
 """The SDK that takes each role unless it is set otherwise: Claude analyses, Codex builds and
 reviews."""
@@ -58,33 +62,75 @@ class AgentRunner:
     async def run(self, job: Job, reporter: Reporter) -> str:
         """The agent's answer to the job, checked against its template."""
         adapter = self.adapter_for(job.role)
-        await reporter.report(AgentStarted(agent=job.name, role=job.role.value))
-        failed = True
+        thread = WorkAgentThread(job, reporter)
+        # The graph can repeatedly cancel its step tasks while it shuts down.
+        # Keep session cleanup in a task that the graph cannot cancel directly.
+        task = asyncio.create_task(self._run(job, reporter, adapter, thread))
+        thread.job_task = task
         try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if not thread.ended:
+                task.cancel()
+            with suppress(asyncio.CancelledError):
+                await asyncio.shield(task)
+            raise
 
-            async def show(text: str) -> None:
-                await reporter.report(Output(stream="ai", text=text, agent=job.name))
-
-            session = await adapter.open(job, show)
-            try:
-                answer = await self._ask(session, job, job.input)
-                for attempt in range(self.RETRIES + 1):
-                    problems = self._problems(job, answer)
-                    if not problems:
-                        failed = False
-                        return answer
-                    if attempt == self.RETRIES:
-                        raise AgentError(
-                            f"the {job.name} agent's answer still does not follow "
-                            f"{job.template.name if job.template else 'its template'} after "
-                            f"{self.RETRIES} tries: {'; '.join(problems)}"
-                        )
-                    answer = await self._ask(session, job, self._correction(problems))
-                raise AssertionError("unreachable")  # the loop always returns or raises
-            finally:
-                await session.close()
+    async def _run(
+        self, job: Job, reporter: Reporter, adapter: AgentAdapter, thread: WorkAgentThread
+    ) -> str:
+        work_agents = reporter.work_agents
+        if work_agents is not None:
+            work_agents[job.name] = thread
+        session: AgentSession | None = None
+        failed = True
+        error = ""
+        try:
+            await reporter.report(AgentStarted(agent=job.name, role=job.role.value))
+            session = await adapter.open(job, thread.show)
+            answer = await thread.answer(session, job.input)
+            for attempt in range(self.RETRIES + 1):
+                problems = self._problems(job, answer)
+                if not problems:
+                    failed = False
+                    return answer
+                if attempt == self.RETRIES:
+                    raise AgentError(
+                        f"the {job.name} agent's answer still does not follow "
+                        f"{job.template.name if job.template else 'its template'} after "
+                        f"{self.RETRIES} tries: {'; '.join(problems)}"
+                    )
+                answer = await thread.answer(session, self._correction(problems))
+            raise AssertionError("unreachable")  # the loop always returns or raises
+        except Exception as failure:
+            error = str(failure)
+            raise
         finally:
-            await reporter.report(AgentFinished(agent=job.name, failed=failed))
+            kept = (
+                not failed
+                and session is not None
+                and work_agents is not None
+                and reporter.keep_work_sessions
+                and thread.keep_finished(session)
+            )
+            try:
+                if not kept:
+                    thread.stop(failed=failed)
+                    if session is not None:
+                        await session.close()
+            except Exception as failure:
+                failed = True
+                thread.stop(failed=True)
+                error = error or str(failure)
+                raise
+            finally:
+                if not kept and work_agents is not None:
+                    work_agents.pop(job.name, None)
+                try:
+                    if not kept:
+                        await thread.report_ended(error)
+                finally:
+                    await reporter.report(AgentFinished(agent=job.name, failed=failed))
 
     @staticmethod
     def _problems(job: Job, answer: str) -> list[str]:
@@ -94,15 +140,6 @@ class AgentRunner:
         if not problems and job.check is not None:
             problems = job.check(answer)
         return problems
-
-    @staticmethod
-    async def _ask(session: AgentSession, job: Job, message: str) -> str:
-        try:
-            return await asyncio.wait_for(session.send(message), job.timeout)
-        except TimeoutError:
-            raise AgentError(
-                f"the {job.name} agent did not answer in {job.timeout:.0f} seconds"
-            ) from None
 
     @staticmethod
     def _correction(problems: list[str]) -> str:

@@ -2,7 +2,7 @@
 
 ## The roles
 
-There are six agent roles. Four analyse, one implements, one reviews. The developer named the three analysis agents: "1. Interviewer (walks through and explores with the user about ideas), 2. Logic Builder (creates logic based on what was decided on L, creates a few versions, the USER checks again, but mainly just picks), 3. Implementation Analysers (more concise, doesn't explore that much, it READS THE LOGIC, and sees which files and how it needs to be updated and creates a detailed plan for it). Then the Implementation agent reads it and develops."
+Work agents perform steps in a flow. The conversation agent talks with the developer about the run.
 
 | Role | Setting name | Tier | Reads | Writes | May ask the developer |
 | --- | --- | --- | --- | --- | --- |
@@ -12,10 +12,12 @@ There are six agent roles. Four analyse, one implements, one reviews. The develo
 | Plan | `plan` | S, XS | the ticket, the cited logic, code | the unit's plan | never |
 | Implementation | `implementation` | S, XS | the ticket and the plan (read from the ticket) | code and its commits | never |
 | Reviewer | `reviewer` | S | the unit's diff, the ticket, the plan, the CI result | findings | never |
+| Conversation agent | `conversation` | any active flow | the run, ticket, code, worktree and visible agent logs | worktree changes and confirmed actions through core tools | yes, in its thread |
+| Custom agent | | S, XS | the developer-confirmed instruction and the worktree | the answer and, with write access, worktree changes | never |
 
-**Built: the Delegator.** A sixth role. After an M's logic is decided, a separate agent called the Delegator splits the M into concise units (S and XS), and writes each unit's ticket in the implementation unit specification's format, with `Agreed in #<M>` constraint ids. Down the line it also splits an L ticket into M tickets. This takes over the "proposal of S and XS tickets" from the Logic agent and the "proposal of M tickets" from the Interview agent, so that those two only decide and the Delegator only splits. Its prompt, its setting (`agents.delegator`) and its use of the unit templates are written for the M flow. Splitting an L ticket into M tickets is not built.
+**Built.** After an M's logic is decided, the Delegator splits the M into concise units (S and XS), and writes each unit's ticket in the implementation unit specification's format, with `Agreed in #<M>` constraint ids. Down the line it also splits an L ticket into M tickets. This takes over the "proposal of S and XS tickets" from the Logic agent and the "proposal of M tickets" from the Interview agent, so that those two only decide and the Delegator only splits. Its prompt, its setting (`agents.delegator`) and its use of the unit templates are written for the M flow. Splitting an L ticket into M tickets is not built.
 
-**Built.** The prompts, the templates and the roles exist, and so do the job and the runner. **Open.** Nothing sends a prompt to a model yet: the adapters for the Claude and Codex SDKs are not built.
+**Built.** The prompts, templates, jobs, runner and adapters are in use.
 
 ## What an agent is told
 
@@ -28,7 +30,7 @@ An agent's instructions are four layers, in this order. The first two are always
 
 The prompts are general on purpose, so they can be reused, and they name no project. The developer's words: "These are supposed to be generic for reuse not specific. I want each agent to have a configurable prompt, aka we can attach extra guidance on top of these general ones (They always stay as a system prompt in a way)."
 
-**Built.** The guidance is a setting: `agents.interview`, `agents.logic`, `agents.delegator`, `agents.plan`, `agents.implementation` and `agents.reviewer`, each the path of a Markdown file. A relative path is from the repository root, and a missing file is an error. They are not local-only: they can be set globally.
+**Built.** The guidance settings are `agents.interview`, `agents.logic`, `agents.delegator`, `agents.plan`, `agents.implementation`, `agents.reviewer` and `agents.conversation`. Each is the path of a Markdown file. A relative path is from the repository root, and a missing file is an error. They can be set globally.
 
 ### What system.md says
 
@@ -53,7 +55,7 @@ The prompts were improved from a comparison with published ones: OpenAI's Codex 
 
 ## Tools for asking the developer
 
-**Built (core), Open (adapters).** An agent that may ask uses tools that show a question in whichever interface runs the flow. They are defined once, apart from any agent, as a name, a description, a JSON schema and a function. An adapter for an agent SDK wraps each one. The developer: "We need to give the agents tools to interact with the user. For example Analysis agents should have the ability to prompt the user for questions, that's why we have the UI so that is KEY."
+**Built.** Question tools are defined once as a name, description, JSON schema and function. Work agent questions use the run reporter. The conversation agent reuses the tools with its thread as the question port.
 
 | Tool | Question shown | Answer returned |
 | --- | --- | --- |
@@ -69,7 +71,31 @@ The prompts were improved from a comparison with published ones: OpenAI's Codex 
 - The screen labels each question with who is asking ("interview asks").
 - The old Fugue interview used the same kinds of request: select, checkbox, confirmation, typed answer and information. They map to Ask, Select, Ask with yes and no, Chat and Ask with a single `ok`.
 
-**Open.** Claude takes in-process tools. Codex would need a small local MCP bridge to the running screen. The interview and logic roles are to run on Claude first. **Open.** The logic agent also needs read-only tools to find and read related tickets, so it can find earlier logic to build on. They need the GitHub layer's search and sub-issue reads.
+**Open.** The logic agent also needs read-only tools to find and read related tickets, so it can find earlier logic to build on. They need the GitHub layer's search and sub-issue reads.
+
+## Conversation threads and sessions
+
+**Built.** The run keeps at most one open conversation agent and one conversation thread for each connected work agent. `ConversationThread` manages the conversation agent and `WorkAgentThread` manages a work agent's turns. Core ignores empty messages and batches messages sent during a reply in order for the next turn, including after an interrupt. Each conversation agent question accepts free text as well as its provided controls. In Talk the composer captures a question id at the start of a draft if its thread is selected, the question is in view and all of its rows have been displayed. Core binds the text to the pending question only if its id matches. Other messages stay queued.
+
+The session interrupt retains the visible reply so far, marks it as interrupted and tells the agent on its next turn. It withdraws an open question as unanswered. With no active reply, or with an interrupt already in flight, the request has no effect. If the session fails to stop in time, core closes it. The work agent's step fails with the reason, while the conversation agent can continue in a replacement session with the thread history.
+
+Connecting to a working agent keeps its tools and access. Core delivers waiting messages and waits for their replies before accepting a fresh full answer for the step. An interrupt that stops the work agent's reply holds its step. If the reply finishes first, the answer can count without a hold. The developer can talk while held, then hand the step back. Core delivers any remaining messages for the agent to answer and requests a full answer even when no steering message was sent. The existing validation and retry limit still apply. Held time and time spent waiting on developer questions are excluded from the work agent's time limit.
+
+Leaving a work agent's thread preserves its messages and any hold. Ending the conversation agent's thread closes its session. In full-screen mode a successful work agent's session stays open until the screen closes. Core makes that session read-only and disables its work tools, so follow-up can explain the work without changing files, a plan or a review. Closing the screen stops held agents and closes all retained sessions. On completion or failure, the conversation agent's read-only tools remain available for follow-up. The local run record includes visible messages, replies and tool actions when recording is enabled. Private reasoning stays private.
+
+## Conversation agent tools
+
+**Built.** Core composes the conversation agent's toolkit with distinct names across tool sets.
+
+| Tool set | Access |
+| --- | --- |
+| Run and repository reads | Read the ticket, run activity, code, worktree and each agent's visible log. These reads are available even when local run recording is off. |
+| Developer questions | All question tools listed above, with `ready_to_analyse` offered when a flow opens a new conversation thread. |
+| Pull request | Once the run has a pull request, `list_threads` reads its review conversations. `reply_as_author`, `reply_as_reviewer`, `resolve_thread` and `submit_review` preview each outward action and require explicit developer confirmation, defaulting to No even with `--auto`. Review confirmation binds to the displayed head. Successful actions record the confirmation, and the run's review reads updated thread state from the pull request. |
+| Unit worktree | `edit_worktree_file` and `commit_worktree_changes` work in the prepared unit worktree. A requested edit during a running step waits for the step to finish, then holds the run. The agent commits under the unit's commit rules before the run proceeds. The hold names any uncommitted conversation files and keeps them out of the implementation agent's cleanup. |
+| Unit step list | `read_unit_steps` reads the schedule and `propose_unit_steps` asks the developer to confirm a replacement. Core owns validation and application. See [Changing a unit's steps](flows.md#changing-a-units-steps). |
+
+The conversation agent has no shell access or tools to push, answer run questions or message work agents. Pull request operations go through core tools. Core refuses mutations after completion or failure.
 
 ## What the SDKs provide
 
@@ -90,7 +116,7 @@ What each role would get:
 
 ## The agent interface
 
-**Built (the interface and the runner), not built (the SDK adapters).** The developer: "make the code such that all of the logic is separate from which agent uses it ... something easy like claude.run(Logic) (Very VERY rough example do not use)". The shape:
+**Built.** Jobs, the runner and adapters keep the flow independent of the agent SDK.
 
 - A **job** names its role, its input, the template its output must follow and whether it may write.
 - An **agent adapter** runs a job on one SDK and returns the typed result.

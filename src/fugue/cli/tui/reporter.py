@@ -13,12 +13,19 @@ class TuiReporter(Reporter):
     decides how every event and question looks."""
 
     can_hold = True
+    keep_work_sessions = True
+    conversation_input_is_direct = True
 
     def __init__(self, app: "WorkApp") -> None:
         self._app = app
 
+    @property
+    def can_converse(self) -> bool:
+        return True
+
     async def report(self, event: Event) -> None:
-        await self._app.show(event)
+        if self._app.is_running:
+            await self._app.show(event)
 
     async def ask(self, question: Question) -> Answer:
         return await self._app.ask(question)

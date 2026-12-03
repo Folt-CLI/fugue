@@ -28,7 +28,8 @@ person calls it up when ready (the pause between steps is one)."""
 class Answer(BaseModel):
     """What the person answered. `values` holds the chosen options, or the written text;
     `other` says the last value was typed into the Other field, not picked from the options.
-    The answer to a `Form` has one answer per field in `answers`, in the form's order."""
+    The answer to a `Form` has one answer per field in `answers`, in the form's order.
+    A free-text reply to a form in a conversation goes in `values` with `other` set."""
 
     model_config = ConfigDict(frozen=True)
 

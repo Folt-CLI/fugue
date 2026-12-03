@@ -22,14 +22,16 @@ from claude_agent_sdk import (
     HookJSONOutput,
     HookMatcher,
     ResultMessage,
+    StreamEvent,
     TextBlock,
     ToolUseBlock,
     create_sdk_mcp_server,
     tool,
 )
 
-from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output
+from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, PendingReply, Reply
 from fugue.core.agents.job import Access, Job
+from fugue.core.agents.prompts import Role
 from fugue.core.agents.tools import Tool
 from fugue.errors import AgentError
 
@@ -38,15 +40,40 @@ SERVER = "fugue"
 
 
 class ClaudeSession(AgentSession):
-    def __init__(self, client: ClaudeSDKClient, job: Job, output: Output) -> None:
+    def __init__(
+        self,
+        client: ClaudeSDKClient,
+        job: Job,
+        output: Output,
+        adapter: "ClaudeAdapter",
+        connected_tools: tuple[Tool, ...],
+    ) -> None:
+        super().__init__()
         self._client = client
         self._job = job
         self._output = output
+        self._adapter = adapter
+        self._session_id: str | None = None
+        self._read_only_connected = False
+        self._connected_tools = connected_tools
 
-    async def send(self, message: str) -> str:
+    async def _send_read_only(self, message: str, pending: PendingReply) -> Reply:
+        if not self._read_only_connected:
+            if not self._session_id:
+                raise AgentError(f"the {self._job.name} agent has no session to resume")
+            await self._client.disconnect()
+            job = self._job.for_read_only_talk(Access.READ_TOOLS)
+            self._client = await self._adapter._connect(job, resume=self._session_id)
+            self._read_only_connected = True
+        return await self._send(message, pending)
+
+    async def _send(self, message: str, pending: PendingReply) -> Reply:
         try:
+            if not self._read_only_connected:
+                await self._refresh_tools()
             await self._client.query(message)
-            return await self._answer()
+            pending.started(self._client.interrupt)
+            return await self._answer(pending)
         except CLINotFoundError as error:
             raise AgentError(
                 "Claude Code was not found: install it and sign in with `claude`"
@@ -54,23 +81,68 @@ class ClaudeSession(AgentSession):
         except ClaudeSDKError as error:
             raise AgentError(f"the {self._job.name} agent failed: {error}") from error
 
-    async def close(self) -> None:
+    async def _refresh_tools(self) -> None:
+        tools = self._job.available_tools()
+        if tools == self._connected_tools:
+            return
+        # The SDK fixes the in-process MCP tool list at connection time.
+        await self._client.disconnect()
+        job = self._job.model_copy(update={"tools": tools})
+        self._client = await self._adapter._connect(job, resume=self._session_id)
+        self._connected_tools = tools
+
+    async def _close(self) -> None:
         await self._client.disconnect()
 
-    async def _answer(self) -> str:
+    async def _answer(self, pending: PendingReply) -> Reply:
         spoken: list[str] = []
+        partial: dict[tuple[str | None, int], list[str]] = {}
+        pending.partial = lambda: "\n\n".join([*spoken, *map("".join, partial.values())])
+        message_id: str | None = None
         async for message in self._client.receive_response():
-            if isinstance(message, AssistantMessage):
+            if isinstance(message, StreamEvent) and message.parent_tool_use_id is None:
+                event = message.event
+                if event["type"] == "message_start":
+                    message_id = event["message"]["id"]
+                elif (
+                    event["type"] == "content_block_start"
+                    and event["content_block"]["type"] == "text"
+                    and event["content_block"]["text"]
+                ):
+                    partial[message_id, event["index"]] = [event["content_block"]["text"]]
+                elif (
+                    event["type"] == "content_block_delta"
+                    and event["delta"]["type"] == "text_delta"
+                ):
+                    partial.setdefault((message_id, event["index"]), []).append(
+                        event["delta"]["text"]
+                    )
+            elif isinstance(message, AssistantMessage):
                 for block in message.content:
                     if isinstance(block, TextBlock) and block.text.strip():
+                        # A complete block supersedes the deltas already received for it.
+                        if message.parent_tool_use_id is None:
+                            for key, parts in partial.items():
+                                if key[0] in (None, message.message_id) and block.text.startswith(
+                                    "".join(parts)
+                                ):
+                                    del partial[key]
+                                    break
                         spoken.append(block.text)
                         await self._output(block.text)
                     elif isinstance(block, ToolUseBlock):
                         await self._output(f"▸ {block.name} {self._brief(block.input)}")
             elif isinstance(message, ResultMessage):
+                self._session_id = message.session_id
+                if message.terminal_reason in ("aborted_streaming", "aborted_tools"):
+                    return Reply(text=pending.partial(), interrupted=True)
                 if message.is_error:
                     raise AgentError(self._failure(message))
-                return (message.result or "\n\n".join(spoken)).strip()
+                combined = "\n\n".join(spoken).strip()
+                answer = (message.result or combined).strip()
+                if answer and answer != combined and all(answer != text.strip() for text in spoken):
+                    await self._output(answer)
+                return Reply(text=answer)
         raise AgentError(f"the {self._job.name} agent ended without an answer")
 
     def _failure(self, result: ResultMessage) -> str:
@@ -110,7 +182,16 @@ class ClaudeAdapter(AgentAdapter):
     """No `Co-Authored-By` line on commits, and no footer on pull requests."""
 
     async def open(self, job: Job, output: Output) -> AgentSession:
-        client = ClaudeSDKClient(self._options(job))
+        tools = job.available_tools()
+        initial = job.model_copy(update={"tools": tools})
+        return ClaudeSession(await self._connect(initial), job, output, self, tools)
+
+    async def _connect(self, job: Job, *, resume: str | None = None) -> ClaudeSDKClient:
+        options = self._options(job)
+        if resume is not None:
+            options.resume = resume
+            options.settings = json.dumps({"disableAllHooks": True})
+        client = ClaudeSDKClient(options)
         try:
             await client.connect()
         except CLINotFoundError as error:
@@ -119,21 +200,26 @@ class ClaudeAdapter(AgentAdapter):
             ) from error
         except ClaudeSDKError as error:
             raise AgentError(f"the {job.name} agent could not start: {error}") from error
-        return ClaudeSession(client, job, output)
+        return client
 
     # ----- inside -----
 
     def _options(self, job: Job) -> ClaudeAgentOptions:
         writes = job.access is Access.WORKTREE
-        built_in = self.WRITE_TOOLS if writes else (*self.READ_TOOLS, "Bash")
-        allowed = (
-            list(self.WRITE_TOOLS)
-            if writes
-            else [
+        custom = job.role is Role.CUSTOM
+        read_tools_only = job.access is Access.READ_TOOLS or (custom and not writes)
+        if writes:
+            built_in = self.WRITE_TOOLS
+            allowed = list(built_in)
+        elif read_tools_only:
+            built_in = self.READ_TOOLS
+            allowed = list(built_in)
+        else:
+            built_in = (*self.READ_TOOLS, "Bash")
+            allowed = [
                 *self.READ_TOOLS,
                 *(f"Bash({command}:*)" for command in self.READ_COMMANDS),
             ]
-        )
         servers: dict[str, Any] = {}
         if job.tools:
             servers[SERVER] = self._server(job.tools)
@@ -146,6 +232,20 @@ class ClaudeAdapter(AgentAdapter):
                 "env": {name: os.environ[name] for name in server.env_vars if name in os.environ},
             }
             allowed.append(f"mcp__{server.name}")
+        settings = self.SETTINGS
+        if custom and writes:
+            settings = json.dumps(
+                {
+                    **json.loads(settings),
+                    "sandbox": {
+                        "enabled": True,
+                        "failIfUnavailable": True,
+                        "autoAllowBashIfSandboxed": False,
+                        "allowUnsandboxedCommands": False,
+                        "network": {"allowedDomains": []},
+                    },
+                }
+            )
         return ClaudeAgentOptions(
             system_prompt={"type": "preset", "preset": "claude_code", "append": job.instructions},
             cwd=job.cwd,
@@ -154,10 +254,11 @@ class ClaudeAdapter(AgentAdapter):
             permission_mode="dontAsk",
             mcp_servers=servers,
             strict_mcp_config=True,
-            setting_sources=["project"],
-            settings=self.SETTINGS,
+            setting_sources=[] if read_tools_only or custom else ["project"],
+            settings=settings,
             model=job.model,
             max_turns=job.max_turns,
+            include_partial_messages=True,
             hooks={"PreToolUse": [HookMatcher(matcher="Bash", hooks=[self._guard])]}
             if writes
             else None,

@@ -118,7 +118,8 @@ class AgentsConfig(Config):
     """Extra guidance for each kind of agent: the path of a Markdown file, added after Fugue's own
     prompt for that agent and never replacing it. A relative path is from the repository root.
 
-    FUGUE_AGENTS_INTERVIEW, _LOGIC, _DELEGATOR, _PLAN, _IMPLEMENTATION and _REVIEWER, or
+    FUGUE_AGENTS_INTERVIEW, _LOGIC, _DELEGATOR, _PLAN, _IMPLEMENTATION, _REVIEWER and
+    _CONVERSATION, or
     `fugue config set agents.logic /some/path/guidance.md`.
     """
 
@@ -132,3 +133,4 @@ class AgentsConfig(Config):
     plan: Path | None = None
     implementation: Path | None = None
     reviewer: Path | None = None
+    conversation: Path | None = None

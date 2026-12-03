@@ -3,6 +3,7 @@
 from fugue.cli.tui.windows.ai import AiWindow
 from fugue.cli.tui.windows.checklist import ChecklistWindow
 from fugue.cli.tui.windows.log import LogWindow, StderrWindow, StdoutWindow
+from fugue.cli.tui.windows.talk import TalkWindow
 from fugue.cli.tui.windows.ticket import TicketWindow
 from fugue.cli.tui.windows.window import Window
 
@@ -12,6 +13,7 @@ __all__ = [
     "LogWindow",
     "StderrWindow",
     "StdoutWindow",
+    "TalkWindow",
     "TicketWindow",
     "Window",
 ]

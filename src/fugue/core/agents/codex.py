@@ -8,6 +8,7 @@ not do (push) rests on the sandbox, and on Fugue's own checks of what it committ
 """
 
 import asyncio
+from contextlib import suppress
 from typing import Any, cast
 
 from openai_codex import (
@@ -19,53 +20,149 @@ from openai_codex import (
     CodexError,
     Sandbox,
 )
-from openai_codex.models import ItemCompletedNotification, TurnCompletedNotification
+from openai_codex._initialize_metadata import validate_initialize_metadata
+from openai_codex.generated.v2_all import ConfigReadResponse
+from openai_codex.models import (
+    AgentMessageDeltaNotification,
+    ItemCompletedNotification,
+    TurnCompletedNotification,
+)
 
-from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output
+from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, PendingReply, Reply
 from fugue.core.agents.job import Access, Job
+from fugue.core.agents.prompts import Role
 from fugue.errors import AgentError
+
+_EXTERNAL_FEATURES = ("apps", "goals", "hooks", "plugins", "skill_mcp_dependency_install")
+
+
+async def _start(codex: AsyncCodex) -> None:
+    # The SDK's context entry couples process startup and the handshake. Wait for
+    # the worker that can spawn the process before letting the caller close it.
+    startup = asyncio.create_task(codex._client.start())
+    try:
+        await asyncio.shield(startup)
+    except asyncio.CancelledError:
+        await asyncio.gather(startup, return_exceptions=True)
+        raise
+
+    try:
+        payload = await codex._client.initialize()
+        codex._init = validate_initialize_metadata(payload)
+        codex._initialized = True
+    except Exception:
+        await codex.close()
+        raise
 
 
 class CodexSession(AgentSession):
     def __init__(
         self, codex: AsyncCodex, thread: AsyncThread, job: Job, output: Output, sandbox: Sandbox
     ) -> None:
+        super().__init__()
         self._codex = codex
         self._thread = thread
         self._job = job
         self._output = output
         self._sandbox = sandbox
+        self._read_only_connected = False
 
-    async def send(self, message: str) -> str:
+    async def _send_read_only(self, message: str, pending: PendingReply) -> Reply:
+        if not self._read_only_connected:
+            await self._resume_read_only()
+        return await self._send(message, pending)
+
+    async def _resume_read_only(self) -> None:
+        # Changing the turn sandbox only restricts commands. Resume in a fresh
+        # runtime so tools from the work session cannot run outside that sandbox.
+        cwd = str(self._job.cwd)
+        try:
+            config = await self._codex._client.request(
+                "config/read", {"cwd": cwd}, response_model=ConfigReadResponse
+            )
+            configured = (config.config.model_extra or {}).get("mcp_servers", {})
+            servers = {*configured, *(server.name for server in self._job.servers)}
+            overrides = (
+                *(f"features.{feature}=false" for feature in _EXTERNAL_FEATURES),
+                'web_search="disabled"',
+                *(
+                    self._disabled_server(name, configured.get(name, {}))
+                    for name in sorted(servers)
+                ),
+            )
+            thread_id = self._thread.id
+            await self._codex.close()
+            replacement = AsyncCodex(CodexConfig(cwd=cwd, config_overrides=overrides))
+            try:
+                await _start(replacement)
+                self._thread = await replacement.thread_resume(
+                    thread_id,
+                    approval_mode=ApprovalMode.deny_all,
+                    cwd=cwd,
+                    model=self._job.model,
+                    sandbox=Sandbox.read_only,
+                )
+            except (asyncio.CancelledError, CodexError, OSError, RuntimeError):
+                await replacement.close()
+                raise
+            self._codex = replacement
+        except (CodexError, OSError, RuntimeError) as error:
+            raise AgentError(
+                f"the {self._job.name} agent could not resume read-only: {error}"
+            ) from error
+        self._sandbox = Sandbox.read_only
+        self._read_only_connected = True
+
+    @staticmethod
+    def _disabled_server(name: str, configured: dict[str, Any]) -> str:
+        # Codex validates CLI overrides before merging them. Supply a transport of the
+        # same type without copying the real endpoint or command into the process arguments.
+        transport = 'url="http://127.0.0.1:1"' if "url" in configured else 'command="/bin/false"'
+        return f"mcp_servers.{name}={{{transport},enabled=false}}"
+
+    async def _send(self, message: str, pending: PendingReply) -> Reply:
+        sandbox: Sandbox | None = self._sandbox
+        if self._job.role is Role.CUSTOM and sandbox is Sandbox.workspace_write:
+            sandbox = None  # inherit the custom thread's network policy and writable roots
         try:
             turn = await self._thread.turn(
                 message,
                 approval_mode=ApprovalMode.deny_all,
                 cwd=str(self._job.cwd),
                 model=self._job.model,
-                sandbox=self._sandbox,
+                sandbox=sandbox,
             )
+            pending.started(turn.interrupt)
             try:
-                return await self._answer(turn)
+                return await self._answer(turn, pending)
             except asyncio.CancelledError:
-                await turn.interrupt()  # a timeout cancels the wait: stop the agent too
+                if pending.failure is None:
+                    with suppress(TimeoutError, CodexError):
+                        async with asyncio.timeout(self.INTERRUPT_TIMEOUT):
+                            await turn.interrupt()  # a job timeout stops the agent too
                 raise
         except CodexError as error:
             raise AgentError(f"the {self._job.name} agent failed: {error}") from error
 
-    async def close(self) -> None:
+    async def _close(self) -> None:
         await self._codex.close()
 
-    async def _answer(self, turn: AsyncTurnHandle) -> str:
+    async def _answer(self, turn: AsyncTurnHandle, pending: PendingReply) -> Reply:
         final: str | None = None
         fallback: str | None = None
+        interrupted = False
+        spoken: dict[str, list[str]] = {}
+        pending.partial = lambda: "\n\n".join(map("".join, spoken.values()))
         async for event in turn.stream():
             payload = event.payload
-            if isinstance(payload, ItemCompletedNotification) and payload.turn_id == turn.id:
+            if isinstance(payload, AgentMessageDeltaNotification) and payload.turn_id == turn.id:
+                spoken.setdefault(payload.item_id, []).append(payload.delta)
+            elif isinstance(payload, ItemCompletedNotification) and payload.turn_id == turn.id:
                 item = cast(Any, getattr(payload.item, "root", payload.item))
                 match item.type:
                     case "agentMessage":
                         if item.text.strip():
+                            spoken[item.id] = [item.text]
                             await self._output(item.text)
                             fallback = item.text
                             if getattr(item.phase, "value", None) == "final_answer":
@@ -78,20 +175,23 @@ class CodexSession(AgentSession):
                         await self._output(f"▸ {item.server}.{item.tool}")
             elif isinstance(payload, TurnCompletedNotification) and payload.turn.id == turn.id:
                 done = payload.turn
-                if getattr(done.status, "value", "") == "failed":
+                interrupted = done.status.value == "interrupted"
+                if done.status.value == "failed":
                     reason = done.error.message if done.error else "the turn failed"
                     raise AgentError(f"the {self._job.name} agent failed: {reason}")
+        if interrupted:
+            return Reply(text=pending.partial(), interrupted=True)
         answer = final or fallback
         if answer is None:
             raise AgentError(f"the {self._job.name} agent ended without an answer")
-        return answer.strip()
+        return Reply(text=answer.strip())
 
 
 class CodexAdapter(AgentAdapter):
     name = "codex"
 
     @staticmethod
-    def _config(job: Job) -> dict[str, Any] | None:
+    def _config(job: Job, configured_servers: tuple[str, ...] = ()) -> dict[str, Any] | None:
         """The sandbox's extra writable folders and the tool servers, when the job has some."""
         config: dict[str, Any] = {}
         if job.writable:
@@ -106,27 +206,40 @@ class CodexAdapter(AgentAdapter):
                 }
                 for server in job.servers
             }
+        if job.role is Role.CUSTOM:
+            config.setdefault("sandbox_workspace_write", {})["network_access"] = False
+            config["features"] = dict.fromkeys(_EXTERNAL_FEATURES, False)
+            config["web_search"] = "disabled"
+            config["mcp_servers"] = {name: {"enabled": False} for name in configured_servers}
         return config or None
 
     async def open(self, job: Job, output: Output) -> AgentSession:
+        if job.access is Access.READ_TOOLS:
+            raise AgentError(f"the {job.name} agent requires tools without command access")
         sandbox = Sandbox.workspace_write if job.access is Access.WORKTREE else Sandbox.read_only
         codex = AsyncCodex(CodexConfig(cwd=str(job.cwd)))
         try:
-            await codex.__aenter__()
+            await _start(codex)
             account = await codex.account()
             if getattr(account, "account", None) is None and getattr(
                 account, "requires_openai_auth", False
             ):
                 raise AgentError("Codex is not signed in: run `codex login` and try again")
+            servers: tuple[str, ...] = ()
+            if job.role is Role.CUSTOM:
+                config = await codex._client.request(
+                    "config/read", {"cwd": str(job.cwd)}, response_model=ConfigReadResponse
+                )
+                servers = tuple((config.config.model_extra or {}).get("mcp_servers", {}))
             thread = await codex.thread_start(
                 approval_mode=ApprovalMode.deny_all,
                 cwd=str(job.cwd),
-                config=self._config(job),
+                config=self._config(job, servers),
                 developer_instructions=job.instructions,
                 model=job.model,
                 sandbox=sandbox,
             )
-        except AgentError:
+        except (asyncio.CancelledError, AgentError):
             await codex.close()
             raise
         except (CodexError, OSError, RuntimeError) as error:

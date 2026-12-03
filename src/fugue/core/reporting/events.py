@@ -6,7 +6,8 @@ from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from fugue.models import FieldChange, Ticket
+from fugue.core.reporting.questions import Answer, Ask, Chat, Form, Select
+from fugue.models import FieldChange, PullRequest, Ticket
 
 
 class RunState(StrEnum):
@@ -25,6 +26,7 @@ class StopReason(StrEnum):
 
     DECLINED = "declined"  # the person said no to going on
     FAILED = "failed"  # a step raised an error
+    SCREEN_CLOSED = "screen_closed"
 
 
 class Event(BaseModel):
@@ -125,6 +127,91 @@ class AgentFinished(Event):
     failed: bool = False
 
 
+class AgentHoldChanged(Event):
+    """A work agent's step is held or has been handed back."""
+
+    kind: Literal["agent_hold_changed"] = "agent_hold_changed"
+    agent: str
+    held: bool
+
+
+class ConversationEvent(Event):
+    """Something that happened in a named conversation thread in the run."""
+
+    thread: str
+
+
+class ConversationOpened(ConversationEvent):
+    """A flow opened the thread to talk through a purpose."""
+
+    kind: Literal["conversation_opened"] = "conversation_opened"
+    purpose: str
+
+
+class ConversationMessage(ConversationEvent):
+    """A developer message accepted by the thread, including one waiting for its turn."""
+
+    kind: Literal["conversation_message"] = "conversation_message"
+    text: str
+
+
+class ConversationMessagesDelivered(ConversationEvent):
+    """The oldest waiting developer messages are going into the next turn."""
+
+    kind: Literal["conversation_messages_delivered"] = "conversation_messages_delivered"
+    count: int
+
+
+class ConversationOutput(ConversationEvent):
+    """Output as the session reports it, including descriptions of tool actions."""
+
+    kind: Literal["conversation_output"] = "conversation_output"
+    text: str
+
+
+class ConversationQuestion(ConversationEvent):
+    """A question waiting for an answer in this thread."""
+
+    kind: Literal["conversation_question"] = "conversation_question"
+    question_id: str
+    question: Ask | Select | Chat | Form
+
+
+class ConversationAnswer(ConversationEvent):
+    """The answer to a thread question. None means it was withdrawn unanswered."""
+
+    kind: Literal["conversation_answer"] = "conversation_answer"
+    question_id: str
+    answer: Answer | None
+
+
+class ConversationReply(ConversationEvent):
+    """The session's answer for the turn, including any text kept after an interruption."""
+
+    kind: Literal["conversation_reply"] = "conversation_reply"
+    text: str
+    interrupted: bool = False
+
+
+class ConversationInterrupt(ConversationEvent):
+    kind: Literal["conversation_interrupt"] = "conversation_interrupt"
+
+
+class ConversationEnded(ConversationEvent):
+    kind: Literal["conversation_ended"] = "conversation_ended"
+    error: str = ""
+
+
+class ConversationWorktreeChanged(ConversationEvent):
+    """A file edit or commit made through the conversation."""
+
+    kind: Literal["conversation_worktree_changed"] = "conversation_worktree_changed"
+    action: Literal["written", "deleted", "committed"]
+    files: tuple[str, ...]
+    uncommitted: tuple[str, ...]
+    commit: str | None = None
+
+
 class TicketRead(Event):
     kind: Literal["ticket_read"] = "ticket_read"
     repository: str
@@ -154,6 +241,13 @@ class WorktreeReady(Event):
     base: str
     new_branch: bool
     reused: bool
+
+
+class PullRequestReady(Event):
+    """The run found or opened its pull request."""
+
+    kind: Literal["pull_request_ready"] = "pull_request_ready"
+    pull: PullRequest
 
 
 class RunStarted(Event):

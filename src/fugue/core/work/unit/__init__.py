@@ -5,6 +5,7 @@ from fugue.core.work.unit.commit import CommitMessage
 from fugue.core.work.unit.flow import UnitFlow
 from fugue.core.work.unit.sdk_agents import SdkUnitAgents
 from fugue.core.work.unit.state import UnitState
+from fugue.core.work.unit.step_list import UnitStepList
 
 __all__ = [
     "CommitMessage",
@@ -13,5 +14,6 @@ __all__ = [
     "UnitAgents",
     "UnitFlow",
     "UnitState",
+    "UnitStepList",
     "UnsetAgents",
 ]

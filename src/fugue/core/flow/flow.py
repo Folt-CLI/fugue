@@ -2,6 +2,7 @@
 
 from abc import ABC
 from datetime import UTC, datetime
+from pathlib import Path
 from types import UnionType
 from typing import Any, ClassVar, Union, get_args, get_origin, get_type_hints
 from uuid import uuid4
@@ -11,8 +12,8 @@ from pydantic_graph.step import NodeStep
 
 from fugue.core.flow.checkpoint import Checkpoint
 from fugue.core.flow.config import FlowConfig
-from fugue.core.flow.records import RunReporter
-from fugue.core.flow.state import FlowDeps
+from fugue.core.flow.run import Run
+from fugue.core.flow.state import FlowDeps, TicketState
 from fugue.core.flow.step import Step, StepOutline
 from fugue.core.github import Github
 from fugue.core.reporting import (
@@ -55,27 +56,40 @@ class Flow[ConfigT: FlowConfig, StateT, ResultT](ABC):
         self.github = github or Github()
         self.config: ConfigT = config or self.config_type.load()  # type: ignore[assignment]
         self._graph = self._build()
+        self.current_run: Run | None = None
 
     async def execute(self, state: StateT, reporter: Reporter, subject: str) -> ResultT:
         """Run the flow from its first step. `subject` says what it is about, for the record."""
         run_id = self._new_run_id()
-        scoped = RunReporter(
+        run = Run(
+            self.github,
             reporter,
             run_id=run_id,
             flow=self.name,
             record=self._record(run_id),
             auto=self.config.auto,
+            steps=tuple(step.name for step in self.steps()),
+            ticket_state=state if isinstance(state, TicketState) else None,
         )
+        self.current_run = run
+        self.configure_run(run, state)
+        scoped = run.reporter
         deps = FlowDeps(
             github=self.github,
             config=self.config,
             reporter=scoped,
             checkpoint=Checkpoint(scoped),
             run_id=run_id,
+            run=run,
         )
         await scoped.report(RunStarted(subject=subject))
         try:
-            result = await self._graph.run(state=state, deps=deps, inputs=self.start())
+            try:
+                result = await self._graph.run(state=state, deps=deps, inputs=self.start())
+                await run.wait_for_conversation_writes()
+            finally:
+                run.executing = False
+                await run.stop_conversation_writes()
         except FlowStopped as stopped:
             await scoped.report(RunStopped(reason=StopReason.DECLINED, message=str(stopped)))
             raise
@@ -88,6 +102,10 @@ class Flow[ConfigT: FlowConfig, StateT, ResultT](ABC):
             raise FlowError(message) from error
         await scoped.report(RunFinished())
         return result
+
+    def configure_run(self, run: Run, state: StateT) -> None:
+        """Set up any flow-specific tools before the run starts."""
+        return None
 
     def steps(self) -> list[StepOutline]:
         """Every step the flow can run, in the order the graph reaches them, with their parts.
@@ -128,7 +146,7 @@ class Flow[ConfigT: FlowConfig, StateT, ResultT](ABC):
     def _new_run_id(self) -> str:
         return f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{self.name}-{uuid4().hex[:6]}"
 
-    def _record(self, run_id: str) -> Any:
+    def _record(self, run_id: str) -> Path | None:
         if not self.config.record_runs:
             return None
         folder = self.config.runs_dir or self.github.repository.root / ".fugue" / "runs"

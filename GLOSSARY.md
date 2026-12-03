@@ -21,8 +21,11 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [child proposal](#child-proposal)
 - [choice prompt](#choice-prompt)
 - [Component](#component)
+- [conversation agent](#conversation-agent)
 - [conversation attachment](#conversation-attachment)
+- [conversation thread](#conversation-thread)
 - [cool-down](#cool-down)
+- [custom step](#custom-step)
 - [Disposition](#disposition)
 - [Epic](#epic)
 - [feature branch](#feature-branch)
@@ -73,6 +76,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [unfinished run](#unfinished-run)
 - [usage record](#usage-record)
 - [waiting for a decision](#waiting-for-a-decision)
+- [work agent](#work-agent)
 - [work item](#work-item)
 - [worktree](#worktree)
 
@@ -296,11 +300,29 @@ the `<N>-conversation.md` file uploaded by `fugue new` or `fugue question`: verb
 
 Status: decided.
 
+### conversation agent
+
+The agent the developer talks to about a run in its own conversation thread. It can read the run, ticket, code, worktree and agent logs while the run carries on.
+
+Status: decided.
+
+### conversation thread
+
+The developer's messages and an agent's replies and tool actions in a run, with waiting messages delivered together in order when a reply ends. Its events stay in the run's local record.
+
+Status: decided.
+
 ### cool-down
 
 the interval after an unavailable result during which a later call tries other providers first.
 
 Status: unresolved.
+
+### custom step
+
+A step the developer adds for one unit run. A custom agent step has a title, an instruction and read-only or write access. A custom command step has a name and a command that runs in the worktree.
+
+Status: decided.
 
 ### feature branch
 
@@ -438,7 +460,7 @@ Status: decided.
 
 ### role
 
-a named job for an agent in a run: analyst, implementer, reviewer or stand-in.
+a named job for an agent in a run: analyst, implementer, reviewer, stand-in or conversation agent.
 
 Status: decided.
 
@@ -511,5 +533,11 @@ Status: decided.
 ### waiting for a decision
 
 an M/L ticket or Question with Analysis and no [Selected Solution], or a run in waiting_for_selection, waiting_for_decision or waiting_for_merge_approval.
+
+Status: decided.
+
+### work agent
+
+An agent that does a run's step. The developer can connect to its conversation thread and send messages without changing its tools or access.
 
 Status: decided.

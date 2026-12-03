@@ -17,7 +17,7 @@ The flows are pydantic-graph graphs of class nodes. Each step reports `StepStart
 
 A ticket with no type, or a type with no flow, is refused with a message that says so.
 
-The unit flow has these steps:
+The unit flow starts with this default schedule. The developer can change pending steps during the run as described in [Changing a unit's steps](#changing-a-units-steps).
 
 1. Read the ticket, and the project's fields for it. A closed ticket is refused, and so is one whose status is not `S0: To Do`. Its Size must be XS or S (it is asked when missing). A ticket that an open ticket blocks is refused, except when the blocker is a unit of the same M and is `S5: Done`: its commits are already on the M's branch, although it stays open until the M is merged.
 2. Check the parent. A unit may have none: it is then its own delivery, with its own branch, lock and pull request. A parent must be a Feature, Bug or Maintenance, and it must be open. When the M says `Builds on #N` and #N is still open, the run is refused until #N is closed, because the M's code would be missing from the base branch.
@@ -26,7 +26,7 @@ The unit flow has these steps:
 5. The stages. XS goes through: start the analysis (S1), plan, mark ready (S2), start the implementation (S3), implement, check the commits, gate, push, wait for the checks, mark done (S5). S adds start the review (S4) and review after the push. Plan, implementation and review are done by the unit's agents (`UnitAgents`). With no agent set the plan and the review are skipped, and the implementation stops the run, because nothing could change. Because the run asks before each step, it can be stopped at S2 to read the plan.
    - **Start the analysis.** The unit moves to S1. Its M, when it has one and it is at S2, moves to S3, so a first unit marks the M as in implementation. An M at any other status is left as it is, and a failure to move it is a warning.
    - **Implement.** The agent changes the code and commits it in the worktree. It may make several commits.
-   - **Check the commits.** Fugue looks at the commits made since the run began (`base_head`). With no commit and nothing changed, the unit has failed and the run stops. Each message must follow the commit rules. Uncommitted files go back to the agent, which checks they are leftovers and deletes them, or commits what belongs. The history before the run must be intact (no reset or rebase past it), or the run stops. A wrong commit goes back to the agent, up to three times, then the run stops.
+   - **Check the commits.** Fugue looks at the commits made since the run began (`base_head`). With no commit and nothing changed, the unit has failed and the run stops. Each message must follow the commit rules. The implementation agent checks its uncommitted files and commits the work or deletes leftovers. Pending conversation edits hold the run before this check. The history before the run must be intact, or the run stops. Each scheduled commit check sends problems back to the agent and stops the run on its third consecutive failure.
    - **Gate.** The checks run in the worktree. A failure sends the unit back to the implementation with the results; the commits stay and nothing is pushed.
    - **Push.** The branch is pushed (never forced; a rejected push is an error). The M's pull request is opened ready for review, titled after the M, on the first push. Later units are added to its `## Units` list. A failure to update the list is a warning. A unit with no M gets its own pull request, titled `<unit type>[#<N>]: <title>`, with no list.
    - **Review (S).** The reviewer reads the unit's commits, from the head before the run to now. A blocking finding sends the unit back to the implementation (S3).
@@ -35,7 +35,7 @@ The unit flow has these steps:
    - **Going back.** A failed gate, a blocking review or failed checks all ask "Continue with fixing?" with Yes, No or a note for the agent. No stops the run with everything kept. There is no fixed number of rounds. The question is asked even with `--auto`, because it is a decision.
 6. Finish, and let go of the lock.
 
-**Agreed.** The L and M flows below, and the agents of the unit flow.
+**Agreed.** The L flow below.
 
 **Open.** Merging the M's pull request, and closing the M and its units with their Disposition (`Developed` for a unit under an M, `Merged` for the M and for a unit that stands alone). The actions exist (`MergePullRequest`, `CloseDeveloped`, `UnitsLeft`) and are tried, but no flow uses them yet: it is not a unit's job.
 
@@ -45,9 +45,17 @@ The unit flow has these steps:
 
 - A **no** stops the run. The run is Stopped and not Finished. The same question is held back quietly, and the developer brings it up with `r` and can say no again as often as they like. A yes goes on. The status bar says "Stopped" and "press r to continue".
 - `--auto` answers permission questions by itself with their default, says so ("yes (automatic)") and records it as automatic. Other questions are still asked.
-- A terminal prompt cannot hold a question for later, so with `--headless` a no ends the process, the run stays Stopped, and running the command again continues, because every step is safe to repeat.
+- A terminal prompt cannot hold a question for later, so with `--headless` a no ends the process and leaves the run Stopped. Another invocation starts a new run and checks the worktree again.
 
 See [the interface](interface.md#run-states).
+
+## Opening a conversation from a flow
+
+**Built.** From a flow step, call `await ctx.deps.converse("Discuss the trade-offs before drafting the proposed changes.")`. `FlowDeps.converse(purpose)` requires an active run. Core opens or reuses that run's conversation agent, reports `ConversationOpened` with the purpose and gives the agent the first turn. The step awaits the developer ending the thread with `/end` or its screen shortcut. The ready tool is offered when the flow opens a new thread. Its answer goes to the agent, while ending the thread releases the flow.
+
+The screen sends replies and answers directly to the thread. In line-by-line mode the reporter converts each reply or question into a free-text prompt in turn. End of input or no terminal input stops the flow as an unanswered question. Existing M and unit flow questions keep their content, choices and defaults.
+
+The run waits for a conversation in three cases. A developer has held a work agent, pending conversation file changes hold the run between steps, or the flow itself has opened a conversation. A developer-opened read-only conversation can run alongside the flow. A request to edit files from a flow-opened conversation inside a running step is refused because the step is waiting for the conversation to end.
 
 ## The L flow: interview
 
@@ -116,38 +124,20 @@ flowchart TD
 
 **Open.** What happens to an M left in S1 when the process is killed and not stopped by a question. Files from an earlier run stay attached and a later run continues their numbering.
 
-## The S flow and the XS flow: a unit
+## Changing a unit's steps
 
-**Agreed, not built.** For a Task, a Test or a Documentation. Always automatic.
+**Built.** The conversation agent reads the schedule with `read_unit_steps` and proposes the full replacement with `propose_unit_steps`. `UnitStepChanges` validates it through `UnitStepList`, previews the before and after lists, shows the entire text of any custom command and names the checks, status updates or pushes being removed. The developer must explicitly confirm, including with `--auto`.
 
-```mermaid
-flowchart TD
-    A[Read the ticket] --> B[Move the status]
-    B --> C[Open the owner's worktree, take its lock]
-    C --> D[Plan agent reads the logic]
-    D --> E{Fits the logic?}
-    E -- no --> F[Promote and stop]
-    E -- yes --> G[Implementation agent]
-    G --> H[Gate]
-    H -- fails --> G
-    H -- passes --> I{S?}
-    I -- yes --> J[Reviewer]
-    J -- blocking --> G
-    J -- clean --> K[Commit and push]
-    I -- no --> K
-```
+- Core refuses changes to started positions, including the step currently running. The first four steps stay in order. Implementation and commit checking are required, and “Fix what failed” stays last as the conditional repair step.
+- Core refuses unknown steps and any list missing a prerequisite in order. Planning can be removed only if a plan already exists on the ticket. Commit checking follows the last implementation. Review and CI checks need an earlier push. Removing the remaining pushes also requires removing pending reviews and CI checks.
+- Existing stages can be repeated when their prerequisites are met. The outline numbers repeated display names such as “Run the gate 2”.
+- A custom agent step has a title, an instruction and read-only or write access. It runs after worktree preparation and, if it can write, after implementation. It appears in AI as a work agent and can be steered. Its answer is displayed, and an agent error fails the step.
+- A custom command step has a name and a command. It runs after worktree preparation and implementation, with the gate runner and its timeout. Failure, including an unavailable command or a timeout, uses the existing “Continue with fixing?” question. If the developer continues, the repair returns to implementation and the step runs again.
+- Core revalidates the whole list after confirmation. A proposal that would change a step that started in the meantime is refused without applying any part. An identical proposal reports that there is nothing to change. On success `UnitStepsChanged` updates the checklist and local record with the current run's schedule. If the next step changes at a pause, core withdraws the stale question and asks again with the new step and the same choices and default. The schedule is scoped to the run.
 
-1. Read the ticket. A ticket with no parent is worked as its own delivery.
-2. Move the status.
-3. Open the worktree of the M, or of the unit itself when it has no M. Units of one M run one at a time, so a lock is taken. Units of different Ms can run in parallel.
-4. Plan. The plan agent reads the ticket and the logic it cites and writes the plan. It may promote the ticket (XS to S, S to M) and stop.
-5. Implement. The implementation agent works on the M's branch and leaves uncommitted changes.
-6. Gate. The configured checks run, every one even after a failure, and the output streams to the STDOUT and STDERR windows. A failure goes back to the implementer with the failing output, and the gate runs again. **Open.** The limit on repair rounds. In the earlier docs, reaching the repair limit re-sized an S to an M.
-7. Review (S only). The reviewer reads the unit's own commits. A blocking finding goes back to the implementer, then the gate, then the review again, with no limit on rounds. A non-blocking one is filed. See [Review and follow-ups](review-and-follow-ups.md).
-8. Commit and push. See [commit rules](branches-and-commits.md#commits).
-9. Status, and the closing of the unit's ticket. **Open.**
+### Verification before a push
 
-**Built.** The gate step and its parts in the checklist. Everything else in this flow is not built.
+Implementation, write-access custom agent steps, custom commands and commits from the conversation agent make verification due. Core adds any missing commit check and, when still enabled, gate before the next push. When delivery remains enabled, core adds a push if a pending review or CI wait would otherwise use an older head, or if the change follows the final push. A repair respects confirmed removal of the gate or delivery. Added verification is shown in the checklist and recorded with the revised schedule.
 
 ### The gate
 
@@ -164,9 +154,11 @@ flowchart TD
 | Confirm the list of tickets to create | form or table | **Open** |
 | Missing Size | pick | no |
 | Review follow-ups to file | yes or no | yes, to be tagged a permission |
+| Apply a Talk step change, including a custom command | before and after lists and explicit confirmation | no |
+| Send a Talk pull request reply, resolution or review | action preview and explicit confirmation, default No | no |
 
 ## Run records
 
-**Built.** Every event of a run is stamped with the run id and the flow, and appended to `.fugue/runs/<run id>.jsonl` in the repository. Questions and their answers are recorded, with an automatic answer marked. The folder can be moved with `work.runs_dir` and recording turned off with `work.record_runs`.
+**Built.** Every event of a run is stamped with the run id and the flow, and appended to `.fugue/runs/<run id>.jsonl` in the repository when recording is enabled. The record includes questions and answers, Talk messages and replies, interruptions, tool actions, worktree changes and revised step lists. Automatic run answers are marked. The folder can be moved with `work.runs_dir` and recording turned off with `work.record_runs`. Conversations stay local and a new invocation starts with fresh threads and the default schedule.
 
-**Open.** Nothing reads the records back yet, so a run cannot be listed with its state or resumed from the step where it stopped. Today a rerun repeats every step, which is safe but wasteful for agent steps.
+**Open.** The `fugue work` record does not restore a stopped run from its last step.

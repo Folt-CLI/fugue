@@ -68,7 +68,7 @@ These rules come from the project's own process documents and still hold.
 - Every commit body has a **Summary** (why the commit exists) and, when it touches more than one thing or the reason is not obvious, **Changes**: bullets of "what changed: why it changed".
 - Never name an AI tool, a model or a provider in a commit message, an issue, a comment or a pull request. Use roles: orchestrator, implementation agent, reviewer.
 - Merge commits, not squash, so each unit's tag stays in history.
-- **Agreed.** The implementation agent commits its own work, in the M's worktree, with the repository's Git identity (the developer's). It never pushes: Fugue pushes after the gate passes. A tool hook refuses `git push` where the SDK allows it, and not only the prompt. Fugue checks the commits and never writes a message. An earlier design had Fugue commit; it was dropped.
+- **Built.** The implementation agent commits its own work in the worktree with the repository's Git identity. The conversation agent supplies its commit message to a core tool that commits its changes under the same unit rules. Fugue checks commits from either agent and owns delivery. See [Verification before a push](flows.md#verification-before-a-push).
 - **Agreed.** Fugue checks every commit the agent made in the run: the subject starts with `<Tag>[#<unit>]: `, is within 72 characters and has a title; the body has a Summary; there is no `Co-Authored-By` line and no AI tool, model or provider named. The agent is told to turn off its own co-author line. A unit may have several commits. A wrong commit goes back to the agent to amend (nothing is pushed yet), up to three times.
 
 ## The pull request
@@ -86,7 +86,7 @@ These rules come from the project's own process documents and still hold.
 
 ## When a unit fails
 
-**Agreed.** A failed or stopped unit leaves uncommitted changes in the shared worktree. A rerun continues from them, because every step is safe to repeat. Discarding them is an explicit command and is never automatic, because the same worktree holds earlier units' work and may hold changes the developer made.
+**Built.** A failed or stopped unit leaves commits and uncommitted changes in the shared worktree, including changes made by the conversation agent. A new invocation refuses a dirty worktree or a branch ahead of origin, preserving local work for the developer.
 
 ## Drift from the base
 

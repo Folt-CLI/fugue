@@ -1,0 +1,67 @@
+"""The agent that talks with the developer during a run."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+from fugue.core.agents.adapter import AgentAdapter
+from fugue.core.agents.claude import ClaudeAdapter
+from fugue.core.agents.conversation import ConversationThread
+from fugue.core.agents.job import Access, Job
+from fugue.core.agents.prompts import Prompts, Role
+from fugue.core.agents.tools import QuestionReporter, Tool, UserTools
+from fugue.core.agents.toolsets import ConversationPullTools
+from fugue.core.github import Github
+from fugue.core.reporting import Answer, ConversationReporter, Question
+from fugue.models import PullRequest
+
+
+class ConversationAgent:
+    name = Role.CONVERSATION.value
+
+    def __init__(self, adapter: AgentAdapter | None = None, prompts: Prompts | None = None) -> None:
+        self._adapter = adapter or ClaudeAdapter()
+        self._prompts = prompts or Prompts()
+
+    async def open(
+        self,
+        cwd: Path,
+        tools: tuple[Tool, ...],
+        reporter: ConversationReporter,
+        *,
+        flow_owns_conversation: Callable[[], bool] = lambda: False,
+        run_is_read_only: Callable[[], bool] = lambda: False,
+        github: Github | None = None,
+        current_pull: Callable[[], PullRequest | None] = lambda: None,
+        flow_tools: Callable[[QuestionReporter], tuple[Tool, ...]] | None = None,
+    ) -> ConversationThread:
+        class ThreadQuestions:
+            async def ask(self, question: Question) -> Answer:
+                # The adapter opens the session before the thread starts its first turn.
+                return await thread.ask(question)
+
+        port = ThreadQuestions()
+        extra_tools = flow_tools(port) if flow_tools is not None else ()
+        questions = UserTools.for_role(
+            Role.CONVERSATION, port, self.name, flow_owns_conversation=flow_owns_conversation
+        )
+        pull_tools = (
+            ConversationPullTools(
+                github, current_pull, port.ask, reporter, self.name, run_is_read_only
+            ).tools()
+            if github is not None
+            else ()
+        )
+        job = Job(
+            role=Role.CONVERSATION,
+            name=self.name,
+            instructions=self._prompts.agent(Role.CONVERSATION),
+            input="",
+            cwd=cwd,
+            access=Access.READ_TOOLS,
+            tools=tuple(
+                tool.during_run(run_is_read_only)
+                for tool in (*tools, *questions, *pull_tools, *extra_tools)
+            ),
+        )
+        thread = await ConversationThread.open(self._adapter, job, reporter, recover=True)
+        return thread

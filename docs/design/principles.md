@@ -30,7 +30,7 @@ Core never prints and never prompts. It raises exceptions and sends events.
 
 ### The reporter is the seam
 
-A flow takes a `Reporter` with two methods: `report(event)` and `ask(question)`. Events and questions are Pydantic models, so they can be sent as JSON. The command line supplies a Rich reporter for plain output and the terminal screen supplies a Textual reporter. A silent reporter answers every question with its default. Agent output is reported live and can be suppressed with `--quiet`.
+A flow takes a `Reporter` for events and questions. Events and questions are Pydantic models that can be sent as JSON. Reporters also declare conversation capabilities and can collect turn-by-turn text for a flow-opened conversation. The screen forwards Talk input directly to core, which owns turn taking, session holds and schedule changes. See [Reporters](interface.md#reporters).
 
 ### Classes and Pydantic
 

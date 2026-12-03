@@ -15,6 +15,7 @@ class Access(StrEnum):
     """What an agent may do to the repository."""
 
     READ_ONLY = "read_only"  # read the code and run read-only commands; change nothing
+    READ_TOOLS = "read_tools"  # read through tools only, with no command access
     WORKTREE = "worktree"  # change files and run commands inside the worktree
 
 
@@ -50,3 +51,13 @@ class Job(BaseModel):
     writable: tuple[Path, ...] = ()
     servers: tuple[McpServer, ...] = ()
     check: Callable[[str], list[str]] | None = None
+
+    def available_tools(self) -> tuple[Tool, ...]:
+        """The tools currently offered to the agent."""
+        return tuple(tool for tool in self.tools if tool.available is None or tool.available())
+
+    def for_read_only_talk(self, access: Access) -> "Job":
+        """Keep the job's context without its write access or work tools."""
+        return self.model_copy(
+            update={"access": access, "tools": (), "servers": (), "writable": ()}
+        )

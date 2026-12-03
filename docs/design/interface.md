@@ -1,6 +1,6 @@
 # The interface
 
-`fugue work N` opens a full-screen terminal interface when it runs in a terminal. Everything the flow says reaches it through the reporter, and it holds no logic of its own.
+`fugue work N` opens a full-screen terminal interface when it runs in a terminal. Core owns conversation rules, agent holds and step changes. The screen renders reported events and run activity, collects input and sends it to core.
 
 ## Modes
 
@@ -9,7 +9,7 @@
 - **The screen** is the default in a terminal. It is built with Textual.
 - **`--headless`** (or `FUGUE_HEADLESS`) prints progress as lines instead. The developer asked for it as "an option called HEADLESS, this is without tui". It is also used with `--quiet` and whenever stdin or stdout is not a terminal, so scripts and continuous integration never open the screen.
 - **`--quiet`** shows no progress, only the final line. Questions are still asked, because the flow cannot go on without an answer.
-- **`--auto`** answers the questions tagged as permissions by itself.
+- **`--auto`** answers run questions tagged as permissions. Talk still requires the developer to confirm outward actions, step changes and custom commands.
 - **`--project N`** sets the project for the ticket's status for one run.
 
 ## The screen
@@ -22,7 +22,7 @@ The developer's first brief: a Github Ticket window, an AI log window ("this can
 +--------------------------------------------------------------------------+
 | Header: fugue work #N                                                    |
 +--------------------+-----------------------------------------------------+
-| Checklist (c)      | Ticket (t) | STDOUT (o) | STDERR (e) | AI (a)        |
+| Checklist (c)      | Ticket | STDOUT | STDERR | AI | Talk                 |
 |  v Read the ticket |-----------------------------------------------------|
 |  v Move the status |  the page in front, one at a time                   |
 |  * Prepare ...     |                                                     |
@@ -31,13 +31,13 @@ The developer's first brief: a Github Ticket window, an AI log window ("this can
 +--------------------+-----------------------------------------------------+
 | Action needed: the question, its body, and its answers                   |
 +--------------------------------------------------------------------------+
-| Status bar: Running, step 3 of 5 | Stopped ... | Finished                |
+| Status bar: Running | Held: Plan | Step 3 of 5 | Working: ...             |
 | Footer: the keys                                                         |
 +--------------------------------------------------------------------------+
 ```
 
-- **One class for all windows.** `Window` is a framed, scrollable area with a title and a key. `ChecklistWindow`, `TicketWindow`, `LogWindow` (with `StdoutWindow` and `StderrWindow`) and `AiWindow` inherit from it. A window never knows about flows or events: the app feeds it.
-- **Pages, not one crowded screen.** The developer found five windows at once too crowded: "dont you think we can create a better flow by separating them so they are not in one screen?" The ticket, STDOUT, STDERR and AI output are tabs, one in front at a time. The checklist stays at the side. They are tabs and not separate Textual screens because a screen that is not showing is not built yet, so events for it would be lost.
+- **One class for all windows.** `Window` gives the checklist, ticket, log, AI and Talk windows a common frame, title and key. The app routes events to the windows that display them.
+- **Pages.** Ticket, STDOUT, STDERR, AI and Talk are tabs, one in front at a time. The checklist stays at the side. The windows stay mounted to receive events while another page is in front.
 - **A dot marks a page** that got something while it was out of sight, until it is opened.
 - **Three outputs.** The developer: "There is 3 different outputs: STDERR, STDOUT, AIOUT. These are all separate log windows." Process output and Fugue's own notes go to STDOUT, warnings and failures to STDERR, agent output to the AI window.
 
@@ -45,7 +45,7 @@ The developer's first brief: a Github Ticket window, an AI log window ("this can
 
 Shows every step of the flow from the start: pending, running with a spinner, done or failed, with the step's detail. A step made of parts, such as a gate's checks, lists them indented under it. The developer asked for this: "Speaking of gates, they need to also be shown in the check list".
 
-- **Built.** The checklist starts with the steps every ticket has, and takes the steps of the ticket's pipeline when its Size is known (the `OutlineChanged` event), keeping the state of steps that already ran. A promotion sends the event again.
+- **Built.** The checklist starts with the steps every ticket has and takes the ticket's pipeline when its Size is known (`OutlineChanged`). Confirmed unit step changes and added verification update the same checklist through `UnitStepsChanged`, which carries the revised outline and preserves the state of steps that already ran.
 - The position in the status bar ("step 3 of 5") follows the checklist.
 - **Built.** Sub-steps. A step lists the real operations it is made of (an API call, a git command, a gate check, an agent job) as parts, before it runs. A step with one operation has none, so nothing is listed only to look busy. Collapsed, the checklist shows the parts of the step that is running and of a step that failed; `s` expands it to show the parts of every step. A step that runs again, because a fix goes back to the implementation, says which round it is in and starts its parts over. The parts are events (`PartStarted`, `PartFinished`) so the run record has them too.
 
@@ -61,6 +61,14 @@ Shows every step of the flow from the start: pending, running with a spinner, do
 - Each agent's log is a column of lines that wrap at the real width, follows new lines while it is at the bottom, and stays put once scrolled up. It keeps the newest 5,000 lines.
 - The window gets the accent border when focus is anywhere inside it.
 
+### Talk
+
+**Built.** `m` opens the conversation agent's thread from outside AI. With an agent selected on the AI page, `m` opens that work agent's own thread. A flow can also bring Talk to the front with a purpose. The writing box sends to the thread in front and stays usable while the agent replies. Talk marks waiting messages until core reports their delivery, keeps partial replies marked after an interrupt and shows a work agent's state, including read-only follow-up after it finishes.
+
+Conversation agent questions appear inline with choices or grouped fields where applicable. The developer can use those controls or answer with text in the writing box. A withdrawn question remains visible as unanswered. When a run question arrives during Talk, the screen shows a notice and leaves focus where it is. Escape leaves the writing box and `r` opens the run's original question with its choices and default. The draft stays in Talk.
+
+The status bar on every page uses core's `RunActivity` to show the run state, step and position, working agents, held agents and a worktree held by the conversation. Finished and failed runs keep Talk available for read-only follow-up. A failure still displays the error screen. Closing the screen stops active work, closes kept sessions and records a Stopped run when applicable. Commits and uncommitted files stay in the worktree.
+
 ### Keys
 
 | Key | Does |
@@ -68,6 +76,7 @@ Shows every step of the flow from the start: pending, running with a spinner, do
 | `c` | show or hide the checklist |
 | `s` | show or hide the sub-steps of every step in the checklist |
 | `t`, `o`, `e`, `a` | bring a page to the front and focus it |
+| `m` | open Talk with the conversation agent or the selected work agent on the AI page |
 | Shift+H, Shift+L | focus the checklist, focus the page in front |
 | Shift+J, Shift+K | next page, previous page |
 | arrows, PageUp, PageDown, `j`, `k` | scroll the focused window |
@@ -79,6 +88,10 @@ Shows every step of the flow from the start: pending, running with a spinner, do
 | In the AI window: `[` and `]` | previous and next agent from anywhere in the window |
 | In the AI window: right (`l`), left (`h`) | into the log, back to the list |
 | In the AI window: PageUp, PageDown | scroll the log from the list |
+| In Talk: Enter, Ctrl+J | send the draft, add a line |
+| In Talk: Ctrl+T | interrupt the current reply |
+| In Talk: Ctrl+G or `/end` | end the conversation agent's thread or leave a work agent's thread for the AI page |
+| In Talk: Ctrl+R or `/resume` | hand back a held work agent |
 
 The developer first found only the mouse worked to select a window, and asked for "shift+hjkl", and later for arrow keys in the AI window.
 
@@ -125,7 +138,7 @@ The developer: "There is 3 states: Running, Stopped, Finished. When stopped i ca
 
 - A run is **Running**, **Stopped** or **Finished**, and nothing else. Every run event says which state it leaves the run in.
 - **Finished** only by finishing. A force-finish command from outside is for later.
-- **Stopped** has a reason. Today there are two: declined (the developer said no) and failed (a step raised an error). More are expected, such as an agent that needs help or a gate that cannot pass.
+- **Stopped** records its reason, including a declined question, a failed step or the screen closing during active work. The screen renders a failed stop as Failed.
 - A declined stop keeps the question: `r` brings it up and the developer can say no again as often as they like. A failed stop has nothing to answer.
 - Closing the screen while stopped leaves the run Stopped. The command prints "Stopped before X. Run the command again to continue." and exits with code 1.
 
@@ -136,10 +149,12 @@ Core never prints. It reports these events, each stamped with the run id and the
 - Steps: `StepStarted`, `StepFinished`, `StepFailed`, and for the parts of a step `PartStarted` and `PartFinished`.
 - Run: `RunStarted`, `RunResumed`, `RunStopped` (with a reason and a message), `RunFinished`.
 - Content: `TicketRead`, `TicketDetails`, `StatusMoved`, `WorktreeReady`, `OutlineChanged`, `Message`, `Output` (stream `stdout`, `stderr` or `ai`, and the agent's name), `AgentStarted`, `AgentFinished`, `Answered`.
+- Talk: `ConversationOpened` carries a flow's purpose. `ConversationMessage` queues a message in the display and `ConversationMessagesDelivered` clears the waiting mark on the oldest delivered messages. `ConversationOutput` carries visible text and tool actions. `ConversationReply`, `ConversationInterrupt` and `ConversationEnded` describe turn and thread outcomes.
+- Questions and changes: `ConversationQuestion` and `ConversationAnswer` share a question id and an absent answer marks a withdrawal. `AgentHoldChanged` reports holds and hand-backs. `ConversationWorktreeChanged` reports edits and commits. `PullRequestReady` identifies the run's pull request. `UnitStepsChanged` carries the unit's revised schedule as well as its outline.
 
 ## Reporters
 
-- **The terminal screen's reporter** forwards everything to the app, and can hold a question for later.
-- **The headless reporter** prints with Rich and prompts for all four kinds of question. A choice can be typed in full or by its first letters. Ctrl-C or end of input stops the flow. It cannot hold a question, so a no ends the process.
-- **A silent reporter** answers every question with its default answer.
-- **The run reporter** wraps whichever reporter the caller gave. It stamps and records events, answers permission questions automatically in an automatic run, and passes `can_hold` through.
+- **The terminal screen's reporter** forwards events to the app and can hold a run question for later. It declares direct conversation input and keeps successful work sessions until screen teardown. The app sends Talk input to the active core thread.
+- **The headless reporter** prints with Rich and prompts for all four kinds of run question. A choice can be typed in full or by its first letters. A flow-opened conversation uses `read_conversation` to show replies or questions and collect one text response at a time. End of input or unavailable terminal input stops it as an unanswered question. Line-by-line mode offers only flow-opened conversations. A declined run question ends the process.
+- **A silent reporter** answers ordinary questions with their defaults and reports that conversation input is unavailable.
+- **The run reporter** wraps the interface reporter and forwards its capabilities. It stamps events, lets core observe them, records them locally when enabled and forwards them to the interface. It answers tagged run permission questions automatically with `--auto`. Talk confirmations go through the conversation thread.

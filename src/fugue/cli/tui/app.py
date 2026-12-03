@@ -1,5 +1,6 @@
 """The screen `fugue work` runs in."""
 
+import asyncio
 from pathlib import Path
 from typing import ClassVar
 
@@ -8,7 +9,7 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal
-from textual.widgets import Footer, Header, TabbedContent, TabPane
+from textual.widgets import Footer, Header, Static, TabbedContent, TabPane
 
 from fugue.cli.tui.action import ActionWindow
 from fugue.cli.tui.error_screen import ErrorScreen
@@ -21,15 +22,24 @@ from fugue.cli.tui.windows import (
     LogWindow,
     StderrWindow,
     StdoutWindow,
+    TalkWindow,
     TicketWindow,
     Window,
 )
 from fugue.cli.views import WorkView
+from fugue.core.agents import ConversationThread
+from fugue.core.agents.conversation_agent import ConversationAgent
+from fugue.core.agents.work_thread import WorkAgentThread
 from fugue.core.flow import StepOutline
 from fugue.core.reporting import (
     AgentFinished,
+    AgentHoldChanged,
     AgentStarted,
     Answer,
+    ConversationEnded,
+    ConversationEvent,
+    ConversationOpened,
+    ConversationQuestion,
     Event,
     Form,
     Message,
@@ -40,13 +50,13 @@ from fugue.core.reporting import (
     Question,
     RunFinished,
     RunResumed,
+    RunStarted,
     RunState,
     RunStopped,
     StatusMoved,
     StepFailed,
     StepFinished,
     StepStarted,
-    StopReason,
     TicketDetails,
     TicketRead,
     WorktreeReady,
@@ -54,15 +64,14 @@ from fugue.core.reporting import (
 from fugue.core.work import Work, WorkResult
 from fugue.errors import FlowError, FlowStopped, FugueError
 
-PAGES: tuple[type[Window], ...] = (TicketWindow, StdoutWindow, StderrWindow, AiWindow)
+PAGES: tuple[type[Window], ...] = (TicketWindow, StdoutWindow, StderrWindow, AiWindow, TalkWindow)
 
 
 class WorkApp(App[None]):
     """Runs the work flow for one ticket and shows it live: the checklist of every step, the
-    ticket, and three log windows (STDOUT, STDERR, AI), with a status bar under them that
-    names the current step.
+    ticket, logs and Talk, with the run's activity under them.
     A window is shown or hidden with its key; Tab moves between them. A question from the flow
-    floats over whatever is showing.
+    opens where the developer is working, unless Talk is active.
 
     The screen stays open when the run ends, so the result can be read; `q` closes it. After
     `run()` returns, `result` or `error` says how it went."""
@@ -78,6 +87,9 @@ class WorkApp(App[None]):
         Binding("L", "move('right')", "Page", show=False),
         Binding("r", "answer", "Answer"),
         Binding("escape", "toggle_question", "Hide the question", show=False),
+        Binding("ctrl+t", "interrupt_reply", "Interrupt reply", show=False),
+        Binding("ctrl+g", "end_conversation", "End or leave conversation", show=False),
+        Binding("ctrl+r", "resume_work_agent", "Hand back", show=False),
         Binding("q", "quit", "Quit"),
     ]
 
@@ -89,6 +101,15 @@ class WorkApp(App[None]):
         self.error: FugueError | None = None
         self.state = RunState.RUNNING
         self.stop_message: str | None = None  # why the run is stopped, while it is
+        self._execution: asyncio.Task[None] | None = None
+        self._talk_thread: ConversationThread | None = None
+        self._talk_opening = False
+        self._conversation_status = "Conversation agent"
+        self._work_agent: str | None = None
+        self._work_thread: WorkAgentThread | None = None
+        self._run_question_ready: asyncio.Event | None = None
+        self._run_question_notice = Static("Run question waiting · Esc, then r", id="run-question")
+        self._run_question_notice.display = False
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -97,37 +118,69 @@ class WorkApp(App[None]):
             with TabbedContent(id="pages", initial=self._pane(TicketWindow)):
                 for page in PAGES:
                     with TabPane(self._label(page), id=self._pane(page)):
-                        yield page()
+                        if page is TalkWindow:
+                            yield TalkWindow(self._send_talk, self._answer_talk_question)
+                        else:
+                            yield page()
         yield ActionWindow()
+        yield self._run_question_notice
         yield StatusBar()
         yield Footer()
 
     def on_mount(self) -> None:
         self.title = f"fugue work #{self._number}"
-        self.run_worker(self._run(), exit_on_error=False)
+        self.run_worker(self._run_until_closed(), exit_on_error=False)
+
+    async def _run_until_closed(self) -> None:
+        # Textual cancels its workers before unmount. Keep the run available to unmount
+        # so core can stop it, wait for the active job's cleanup and close retained sessions.
+        self._execution = asyncio.create_task(self._run())
+        await asyncio.shield(self._execution)
+
+    async def on_unmount(self) -> None:
+        if (execution := self._execution) is None:
+            return
+        if (run := self._work.current_run) is None:
+            execution.cancel()
+            await asyncio.gather(execution, return_exceptions=True)
+        else:
+            message = await run.close_screen(execution)
+            self.stop_message = message or self.stop_message
+            self.state = run.activity.state
 
     async def action_answer(self) -> None:
         """Call up the question the run is waiting on, and focus it."""
-        actions = self.query_one(ActionWindow)
-        if actions.waiting:
+        if self._run_question_ready is not None:
+            self._run_question_ready.set()
+        elif (actions := self.query_one(ActionWindow)).waiting:
+            self._run_question_notice.display = False
             actions.show()
 
     async def action_toggle_question(self) -> None:
-        """Escape puts a pending question away, so the other windows can be read; it brings
-        the question back when it is already away."""
+        """Put a run question away or leave the writing box to use page shortcuts."""
         actions = self.query_one(ActionWindow)
-        if not actions.waiting:
-            return
-        if actions.is_open:
+        talk = self.query_one(TalkWindow)
+        if talk.has_focus_within:
+            self.set_focus(None)
+        elif actions.is_open:
             actions.hide()
             self.set_focus(None)
-        else:
-            actions.show()
+            self._run_question_notice.display = self._talk_active
+        elif actions.waiting and not self._talk_active:
+            await self.action_answer()
+
+    @property
+    def _talk_active(self) -> bool:
+        return self.query_one(TabbedContent).active == self._pane(TalkWindow)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
-        """The `r` key is only offered while the run is waiting on a question."""
+        """Offer keys for the active page and pending questions."""
         if action == "answer":
-            return self.query_one(ActionWindow).waiting
+            return self._run_question_ready is not None or self.query_one(ActionWindow).waiting
+        if action in ("interrupt_reply", "end_conversation"):
+            return self._talk_active
+        if action == "resume_work_agent":
+            return self._talk_active and self._work_thread is not None and self._work_thread.held
         return True
 
     async def action_toggle_checklist(self) -> None:
@@ -139,7 +192,19 @@ class WorkApp(App[None]):
 
     async def action_show_page(self, key: str) -> None:
         """Bring the page with this key to the front and focus it, so the arrow keys scroll it."""
-        self.query_one(TabbedContent).active = f"page-{key}"
+        tabs = self.query_one(TabbedContent)
+        pane = f"page-{key}"
+        if key == TalkWindow.key:
+            agent = self.query_one(AiWindow).selected_agent
+            if tabs.active == self._pane(AiWindow) and agent is not None:
+                run = self._work.current_run
+                self._work_agent = agent.name
+                self._work_thread = run.connect_work_agent(agent.name) if run is not None else None
+                self._activate_talk()
+            else:
+                self._show_conversation()
+            return
+        tabs.active = pane
         for page in PAGES:
             if page.key == key:
                 self.call_after_refresh(self.query_one(page).focus)
@@ -175,6 +240,119 @@ class WorkApp(App[None]):
         for page in PAGES:
             if self._pane(page) == event.pane.id:
                 self.query_one(TabbedContent).get_tab(event.pane.id).label = self._label(page)
+        if event.pane.id == self._pane(TalkWindow) and event.tabbed_content.active == event.pane.id:
+            self._show_talk()
+
+    def _show_conversation(self) -> None:
+        self._work_agent = None
+        self._work_thread = None
+        self._activate_talk()
+
+    def _activate_talk(self) -> None:
+        if self._talk_active:
+            self._show_talk()
+        else:
+            self.query_one(TabbedContent).active = self._pane(TalkWindow)
+
+    def _show_talk(self) -> None:
+        talk = self.query_one(TalkWindow)
+        talk.select(self._work_agent or ConversationAgent.name)
+        self._update_talk_status()
+        talk.focus()
+        if self._work_agent is None:
+            self._connect_talk()
+
+    def _update_talk_status(self) -> None:
+        talk = self.query_one(TalkWindow)
+        if (name := self._work_agent) is None:
+            status = self._conversation_status
+            run = self._work.current_run
+            if self._talk_thread is not None and run is not None and run.read_only:
+                status += " (read-only)"
+            talk.status(status)
+        elif (thread := self._work_thread) is None:
+            agent = self.query_one(AiWindow).selected_agent
+            state = (
+                "Failed"
+                if agent and agent.name == name and agent.state == "failed"
+                else "Unavailable"
+            )
+            talk.status(f"{name} · {state}", "Ctrl+G leaves")
+        else:
+            state = thread.state.value.capitalize()
+            if thread.read_only:
+                state += " (read-only)"
+            hint = "Ctrl+G leaves"
+            if thread.accepting_messages:
+                hint = f"{talk.writing_hint} · {hint}"
+            if thread.held:
+                hint += " · Ctrl+R or /resume hands back"
+            talk.status(f"{name} · {state}", hint)
+
+    def _set_conversation_status(self, text: str) -> None:
+        self._conversation_status = text
+        if self._work_agent is None:
+            self._update_talk_status()
+
+    def _connect_talk(self) -> None:
+        if self._talk_thread is None and not self._talk_opening:
+            self._talk_opening = True
+            self.run_worker(self._open_talk(), exit_on_error=False)
+
+    async def _open_talk(self) -> None:
+        try:
+            if (run := self._work.current_run) is None:
+                self._set_conversation_status("The run has not started.")
+                return
+            self._set_conversation_status("Opening conversation…")
+            self._talk_thread = await run.open_conversation()
+            self._set_conversation_status("Conversation agent")
+        except FugueError as error:
+            self._set_conversation_status(str(error))
+        finally:
+            self._talk_opening = False
+
+    async def _send_talk(self, text: str, question_id: str | None) -> bool:
+        """Submit the current draft, keeping it in the editor while the thread is unavailable."""
+        if self._work_agent is not None:
+            if text.strip() == "/end":
+                await self.action_show_page(AiWindow.key)
+                return True
+            work_thread = self._work_thread
+            if work_thread is None or not work_thread.accepting_messages:
+                return False
+            await work_thread.send(text)
+            return True
+        if (thread := self._talk_thread) is None:
+            self._connect_talk()
+            return False
+        if not thread.accepting_messages:
+            return False
+        if text.strip() == "/end":
+            self.run_worker(thread.send(text), exit_on_error=False)
+        else:
+            await thread.send(text, question_id=question_id)
+        return True
+
+    async def _answer_talk_question(self, event: ConversationQuestion, answer: Answer) -> bool:
+        if event.thread == ConversationAgent.name and self._talk_thread is not None:
+            return await self._talk_thread.answer_question(event.question_id, answer)
+        return False
+
+    def action_interrupt_reply(self) -> None:
+        thread = self._work_thread if self._work_agent is not None else self._talk_thread
+        if thread is not None:
+            self.run_worker(thread.interrupt(), exit_on_error=False)
+
+    async def action_end_conversation(self) -> None:
+        if self._work_agent is not None:
+            await self.action_show_page(AiWindow.key)
+        elif (thread := self._talk_thread) is not None:
+            self.run_worker(thread.end(), exit_on_error=False)
+
+    async def action_resume_work_agent(self) -> None:
+        if self._work_thread is not None:
+            await self._work_thread.resume()
 
     async def _write(self, page: type[LogWindow], content: RenderableType) -> None:
         """Write to a page, and mark it if it is not the one in front."""
@@ -200,20 +378,45 @@ class WorkApp(App[None]):
     async def _fail(self, error: FugueError) -> None:
         self.error = error
         self.state = RunState.STOPPED
-        self.query_one(StatusBar).failed(str(error))
-        await self._write(StderrWindow, str(error))
-        self.push_screen(ErrorScreen(str(error)))
+        if self.is_running:
+            self._update_activity()
+            self._update_talk_status()
+            await self._write(StderrWindow, str(error))
+            self.push_screen(ErrorScreen(str(error)))
+
+    def _update_activity(self) -> None:
+        run = self._work.current_run
+        message = str(self.error) if self.error is not None else self.stop_message or ""
+        self.query_one(StatusBar).show(
+            run.activity if run is not None else None,
+            message=message,
+            failed=self.error is not None,
+        )
 
     async def show(self, event: Event) -> None:
         """Show one event from the flow in the window it belongs to."""
         checklist = self.query_one(ChecklistWindow)
-        status = self.query_one(StatusBar)
         if event.state is not None:
             self.state = event.state
         match event:
+            case ConversationEvent():
+                talk = self.query_one(TalkWindow)
+                talk.show_event(event)
+                self._mark(TalkWindow)
+                if isinstance(event, ConversationOpened):
+                    self._show_conversation()
+                if isinstance(event, ConversationEnded) and event.thread == ConversationAgent.name:
+                    self._talk_thread = None
+                    self._set_conversation_status("Conversation ended · Enter to reopen")
+                elif isinstance(event, ConversationEnded):
+                    if event.error:
+                        self.query_one(AiWindow).finish(event.thread, failed=True)
+                    if event.thread == self._work_agent:
+                        self._update_talk_status()
+            case RunStarted() if self._talk_active and self._work_agent is None:
+                self._connect_talk()
             case StepStarted(step=step):
                 checklist.start(step)
-                status.running(step, checklist.position(step), checklist.total)
             case StepFinished(step=step):
                 checklist.finish(step)
             case StepFailed(step=step):
@@ -252,29 +455,63 @@ class WorkApp(App[None]):
                 self._mark(AiWindow)
             case AgentFinished(agent=agent, failed=failed):
                 self.query_one(AiWindow).finish(agent, failed=failed)
+                if agent == self._work_agent:
+                    self._update_talk_status()
+            case AgentHoldChanged(agent=agent) if agent == self._work_agent:
+                self._update_talk_status()
             case Output(stream="ai", text=text, agent=agent):
                 await self.query_one(AiWindow).write(agent, text)
                 self._mark(AiWindow)
-            case RunStopped(reason=reason, message=message):
+            case RunStopped(message=message):
                 self.stop_message = message
-                status.stopped(message, resumable=reason is StopReason.DECLINED)
+                self._update_talk_status()
             case RunResumed():
                 self.stop_message = None
-                status.resumed()
             case RunFinished():
-                status.finished()
+                self._update_talk_status()
+        if isinstance(
+            event,
+            RunStarted
+            | RunStopped
+            | RunResumed
+            | RunFinished
+            | StepStarted
+            | StepFinished
+            | StepFailed
+            | OutlineChanged
+            | AgentStarted
+            | AgentFinished
+            | AgentHoldChanged
+            | ConversationEvent,
+        ):
+            self._update_activity()
 
     async def ask(self, question: Question) -> Answer:
         """Stop the flow until the person has answered. A form opens its own window; every other
         kind of question is asked in the window at the bottom."""
-        if isinstance(question, Form):
-            answer = await self.push_screen_wait(FormScreen(question))
-        else:
-            self.refresh_bindings()
-            try:
-                answer = await self.query_one(ActionWindow).ask(question, returning_to=self.focused)
-            finally:
+        returning_to = self.focused
+        deferred = self._talk_active
+        try:
+            if deferred:
+                ready = self._run_question_ready = asyncio.Event()
+                self._run_question_notice.display = True
                 self.refresh_bindings()
+                await ready.wait()
+                self._run_question_ready = None
+                self._run_question_notice.display = False
+                returning_to = self.focused or returning_to
+            if isinstance(question, Form):
+                answer = await self.push_screen_wait(FormScreen(question))
+                if returning_to is not None and returning_to.is_attached:
+                    returning_to.focus()
+            else:
+                answer = await self.query_one(ActionWindow).ask(
+                    question, returning_to=returning_to, open_held=deferred
+                )
+        finally:
+            self._run_question_ready = None
+            self._run_question_notice.display = False
+            self.refresh_bindings()
         shown = Text.assemble((f"{question.text} ", "dim"), (answer.text or "(nothing)", "bold"))
         await self._write(StdoutWindow, shown)
         return answer

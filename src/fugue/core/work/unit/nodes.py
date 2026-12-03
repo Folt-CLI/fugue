@@ -8,6 +8,7 @@ circular import.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any, ClassVar, cast
 
@@ -31,13 +32,15 @@ from fugue.core.flow import (
     WaitForChecks,
 )
 from fugue.core.gitops import Commits
-from fugue.core.reporting import Ask, Message, OutlineChanged, PlannedStep
+from fugue.core.reporting import Ask, Message, OutlineChanged, PullRequestReady
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
 from fugue.core.work.size import UNIT_SIZES, Size
 from fugue.core.work.unit.commit import CommitMessage
+from fugue.core.work.unit.custom_steps import CustomAgentStep, CustomCommandStep
 from fugue.core.work.unit.state import UnitState
+from fugue.core.work.unit.verification import Verification
 from fugue.errors import FlowError
 
 Deps = FlowDeps[WorkConfig]
@@ -45,18 +48,81 @@ Context = GraphRunContext[UnitState, Deps]
 
 
 class UnitStep(Step[UnitState, Deps, WorkResult]):
-    """The base of the steps of this flow: it only fixes the types.
-
-    A step that belongs to the pipeline has a `stage`, its name there. `after` says what comes
-    next in the unit's pipeline, so a step does not have to know the sizes."""
+    """A step of the unit flow, identified by its stage key."""
 
     stage: ClassVar[str] = ""
 
+    @classmethod
+    def display_name(cls, occurrence: int) -> str:
+        return cls.name if occurrence == 1 else f"{cls.name} {occurrence}"
+
+    @staticmethod
+    def next_at(state: UnitState, position: int) -> Next:
+        state.next_position = position
+        if position == len(state.pipeline):
+            return Finish()
+        node, _ = PipelineStep.at(state, position)
+        return cast(Next, node)
+
+
+class PipelineStep(UnitStep):
+    """Run a scheduled stage, reselecting it if its checkpoint is withdrawn."""
+
+    @staticmethod
+    def at(state: UnitState, position: int) -> tuple[PipelineStep, str]:
+        step = state.pipeline[position]
+        if isinstance(step, CustomAgentStep):
+            return CustomAgentNode(step), step.display_name(position + 1)
+        if isinstance(step, CustomCommandStep):
+            return CustomCommandNode(step), step.display_name(position + 1)
+        node = STAGES[step]()
+        return node, node.display_name(state.stage_occurrence(step))
+
+    async def run(self, ctx: Context) -> Next:
+        from fugue.core.work.unit.step_list import UnitStepList
+
+        state = ctx.state
+        deps = ctx.deps
+        position = state.next_position
+        changed = state.pause_changed = asyncio.Event()
+        try:
+            while True:
+                if deps.run is not None:
+                    await deps.run.wait_for_conversation_writes()
+                await UnitStepList.schedule_verification(state, deps.config, deps.reporter)
+                changed.clear()
+                if position < len(state.pipeline) and Verification.skips(
+                    state.pipeline[position],
+                    gate_enabled=state.gate_enabled,
+                    push_enabled=state.push_enabled,
+                ):
+                    return self.next_at(state, position + 1)
+                node, name = (
+                    self.at(state, position)
+                    if position < len(state.pipeline)
+                    else (None, "Finish the run")
+                )
+                if not await deps.checkpoint.pass_(name, changed=changed):
+                    continue
+                if deps.run is not None:
+                    await deps.run.wait_for_conversation_writes()
+                if not changed.is_set():
+                    break
+        finally:
+            state.pause_changed = None
+        if node is None:
+            return self.next_at(state, position)
+        state.started = max(state.started, position + 1)
+        if node.stage == ImplementNode.stage:
+            state.implementation_position = position
+        state.verification = state.verification.after(
+            state.pipeline[position], gate_enabled=state.gate_enabled
+        )
+        await node.perform(ctx, name)
+        return node.after(state)
+
     def after(self, state: UnitState) -> Next:
-        """The step after this one in the pipeline, or the end of the flow."""
-        pipeline = state.pipeline
-        at = pipeline.index(self.stage) + 1 if self.stage in pipeline else 0
-        return cast(Next, STAGES[pipeline[at]]()) if at < len(pipeline) else Finish()
+        return self.next_at(state, state.next_position + 1)
 
 
 @dataclass
@@ -65,6 +131,7 @@ class ReadTicketNode(UnitStep):
     run will do."""
 
     name = "Read the ticket"
+    stage = "read_ticket"
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
@@ -85,7 +152,11 @@ class ReadTicketNode(UnitStep):
         )
         state.size = await self._size(state, deps)
         state.pipeline = PIPELINES[state.size]
-        await deps.reporter.report(OutlineChanged(steps=outline(deps.config, state.pipeline)))
+        from fugue.core.work.unit.step_list import UnitStepList
+
+        # The default checklist only adds the conditional fix step when a repair is needed.
+        steps = UnitStepList.from_pipeline(state.pipeline).outline(deps.config)[:-1]
+        await deps.reporter.report(OutlineChanged(steps=steps))
         return f"#{state.ticket.number} {state.ticket.title}"
 
     @staticmethod
@@ -127,6 +198,7 @@ class ReadParentNode(UnitStep):
     and a pull request of its own."""
 
     name = "Check the parent"
+    stage = "read_parent"
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
@@ -148,6 +220,7 @@ class LockBranchNode(UnitStep):
     """Two runs must not work the same M's worktree at once."""
 
     name = "Lock the branch"
+    stage = "lock_branch"
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         branch = Naming(deps.config.slug_length).branch(state.owner)
@@ -166,6 +239,7 @@ class PrepareBranchNode(UnitStep):
     """The M's branch, brought up to date with origin, in its worktree."""
 
     name = "Prepare the branch"
+    stage = "prepare_branch"
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         state.worktree = await PrepareBranch(deps.github, deps.reporter).perform(
@@ -176,14 +250,28 @@ class PrepareBranchNode(UnitStep):
         )
         token = deps.github.config.token.get_secret_value()
         state.base_head = await Commits(state.worktree.path, token).head()
+        if deps.run is not None:
+
+            async def committed() -> None:
+                from fugue.core.work.unit.step_list import UnitStepList
+
+                state.verification = Verification.COMMITS
+                if state.pause_changed is not None:
+                    await UnitStepList.schedule_verification(state, deps.config, deps.reporter)
+
+            deps.run.prepare_conversation_writes(
+                state.worktree.path,
+                CommitMessage(state.read_ticket, state.parent),
+                on_commit=committed,
+            )
         return state.worktree.branch
 
     async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
-        return self.after(ctx.state)  # the first stage of the pipeline
+        return self.next_at(ctx.state, 0)
 
 
-class StatusStage(UnitStep):
+class StatusStage(PipelineStep):
     """A stage that moves the unit to a status of the project, named by a setting."""
 
     setting: ClassVar[str] = ""
@@ -196,10 +284,6 @@ class StatusStage(UnitStep):
             return "skipped"
         state.status = change.value
         return f"{change.field} = {change.value}"
-
-    async def run(self, ctx: Context) -> Next:
-        await self.execute(ctx)
-        return self.after(ctx.state)
 
 
 @dataclass
@@ -249,7 +333,7 @@ class StartReviewNode(StatusStage):
 
 
 @dataclass
-class PlanNode(UnitStep):
+class PlanNode(PipelineStep):
     """Read the M ticket and plan the unit: what to change and where. Only the plan agent may
     promote a unit (XS to S, S to M)."""
 
@@ -259,13 +343,9 @@ class PlanNode(UnitStep):
     async def act(self, state: UnitState, deps: Deps) -> str:
         return await state.agents.plan(state, deps.reporter)
 
-    async def run(self, ctx: Context) -> Next:
-        await self.execute(ctx)
-        return self.after(ctx.state)
-
 
 @dataclass
-class ImplementNode(UnitStep):
+class ImplementNode(PipelineStep):
     """The implementation agent changes the code and commits it in the worktree. What it
     committed is checked in the next step, and sent back if it is wrong."""
 
@@ -283,13 +363,9 @@ class ImplementNode(UnitStep):
         state.feedback = ""
         return ""
 
-    async def run(self, ctx: Context) -> Next:
-        await self.execute(ctx)
-        return self.after(ctx.state)
-
 
 @dataclass
-class CheckCommitsNode(UnitStep):
+class CheckCommitsNode(PipelineStep):
     """Check what the agent committed: that there is something, that every message follows the
     rules, that nothing is left uncommitted and that the history before this run is intact. A
     unit that changed nothing has failed. Anything else wrong goes back to the agent, a few
@@ -343,11 +419,13 @@ class CheckCommitsNode(UnitStep):
                     "really are leftovers of your work and delete them, or commit what belongs."
                 )
                 part.detail = f"{len(leftover)} files"
+        position = state.next_position
         if not problems:
-            state.format_tries = 0
+            state.format_tries.pop(position, None)
             return f"{len(state.commits)} commits"
-        state.format_tries += 1
-        if state.format_tries >= self.TRIES:
+        tries = state.format_tries.get(position, 0) + 1
+        state.format_tries[position] = tries
+        if tries >= self.TRIES:
             raise FlowError(
                 f"the commits are still wrong after {self.TRIES} tries: " + "; ".join(problems)
             )
@@ -358,9 +436,12 @@ class CheckCommitsNode(UnitStep):
         )
         return state.reason
 
-    async def run(self, ctx: Context) -> Next:
-        await self.execute(ctx)
-        return ImplementNode() if ctx.state.reason else self.after(ctx.state)
+    def after(self, state: UnitState) -> Next:
+        return (
+            self.next_at(state, state.implementation_position)
+            if state.reason
+            else super().after(state)
+        )
 
 
 @dataclass
@@ -370,6 +451,7 @@ class FixNode(UnitStep):
     feedback."""
 
     name = "Fix what failed"
+    stage = "fix"
     checkpoint = False  # it asks its own question
 
     async def act(self, state: UnitState, deps: Deps) -> str:
@@ -378,13 +460,22 @@ class FixNode(UnitStep):
             state.feedback = f"{state.feedback}\n\nNote from the developer: {note}".strip()
         return "back to the implementation"
 
-    async def run(self, ctx: Context) -> StartImplementationNode:
+    async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
-        return StartImplementationNode()
+        state = ctx.state
+        position = state.implementation_position
+        for index in reversed(range(position)):
+            stage = state.pipeline[index]
+            if stage == ImplementNode.stage:
+                break
+            if stage == StartImplementationNode.stage:
+                position = index
+                break
+        return self.next_at(state, position)
 
 
 @dataclass
-class ReviewNode(UnitStep):
+class ReviewNode(PipelineStep):
     """Read the unit's commits as a reviewer: a blocking finding goes back to be fixed."""
 
     name = "Review the change"
@@ -413,13 +504,12 @@ class ReviewNode(UnitStep):
         state.feedback = feedback
         return state.reason
 
-    async def run(self, ctx: Context) -> Next:
-        await self.execute(ctx)
-        return FixNode() if ctx.state.reason else self.after(ctx.state)
+    def after(self, state: UnitState) -> Next:
+        return FixNode() if state.reason else super().after(state)
 
 
 @dataclass
-class GateNode(UnitStep):
+class GateNode(PipelineStep):
     """Run the checks the repository asks for, in the worktree. Every check runs. If one fails,
     the results go back to the implementation."""
 
@@ -439,7 +529,10 @@ class GateNode(UnitStep):
         if worktree is None:
             raise FlowError("there is no worktree to run the gate in")
         state.gate = await RunGate(deps.github, deps.reporter).perform(
-            self.name, checks, worktree.path, timeout=deps.config.gate_timeout
+            self.display_name(state.stage_occurrence(self.stage)),
+            checks,
+            worktree.path,
+            timeout=deps.config.gate_timeout,
         )
         if state.gate.passed:
             return f"{len(state.gate.checks)} checks passed"
@@ -452,13 +545,65 @@ class GateNode(UnitStep):
         )
         return state.reason
 
-    async def run(self, ctx: Context) -> Next:
-        await self.execute(ctx)
-        return FixNode() if ctx.state.reason else self.after(ctx.state)
+    def after(self, state: UnitState) -> Next:
+        return FixNode() if state.reason else super().after(state)
 
 
 @dataclass
-class PushNode(UnitStep):
+class CustomAgentNode(PipelineStep):
+    """Run a work agent with a developer-confirmed instruction."""
+
+    name = "Run a custom agent"
+    step: CustomAgentStep
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        position = state.next_position
+        attempt = state.custom_agent_attempts.get(position, 0) + 1
+        state.custom_agent_attempts[position] = attempt
+        # A repair can run this step again while the previous session is still available.
+        name = (
+            self.step.display_name(position + 1)
+            if attempt == 1
+            else f"Custom agent {position + 1} (attempt {attempt}): {self.step.title}"
+        )
+        await state.agents.custom(state, self.step, name, deps.reporter)
+        return ""
+
+
+@dataclass
+class CustomCommandNode(PipelineStep):
+    """Run one developer-confirmed command with the gate's runner and timeout."""
+
+    name = "Run a custom command"
+    step: CustomCommandStep
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        state.reason = ""
+        worktree = state.worktree
+        if worktree is None:
+            raise FlowError("there is no worktree to run the custom command in")
+        result = await RunGate(deps.github, deps.reporter).perform(
+            self.step.display_name(state.next_position + 1),
+            {self.step.name: self.step.command},
+            worktree.path,
+            timeout=deps.config.gate_timeout,
+        )
+        check = result.checks[0]
+        if check.passed:
+            return check.detail
+        state.reason = f"The custom command failed: {check.name}"
+        state.feedback = (
+            f"## {check.name}\n`{check.command}` ({check.detail})\n\n"
+            f"{(check.stderr or check.stdout)[-3000:]}"
+        )
+        return state.reason
+
+    def after(self, state: UnitState) -> Next:
+        return FixNode() if state.reason else super().after(state)
+
+
+@dataclass
+class PushNode(PipelineStep):
     """Push the M's branch and open its pull request, or add this unit to the one that is open."""
 
     name = "Push and open the pull request"
@@ -480,15 +625,12 @@ class PushNode(UnitStep):
             owner=state.owner,
             unit=state.read_ticket,
         )
+        await deps.reporter.report(PullRequestReady(pull=state.pull))
         return f"#{state.pull.number}"
-
-    async def run(self, ctx: Context) -> Next:
-        await self.execute(ctx)
-        return self.after(ctx.state)
 
 
 @dataclass
-class WaitForChecksNode(UnitStep):
+class WaitForChecksNode(PipelineStep):
     """Wait for the pull request's checks on the pushed commit. A failure goes back to the
     implementation."""
 
@@ -522,17 +664,27 @@ class WaitForChecksNode(UnitStep):
         state.feedback = "\n\n".join(parts)
         return state.reason
 
-    async def run(self, ctx: Context) -> Next:
-        await self.execute(ctx)
-        return FixNode() if ctx.state.reason else self.after(ctx.state)
+    def after(self, state: UnitState) -> Next:
+        return FixNode() if state.reason else super().after(state)
 
 
 @dataclass
 class Finish(BaseNode[UnitState, Deps, WorkResult]):
     """The end of the flow: gather what the run left behind."""
 
-    async def run(self, ctx: Context) -> End[WorkResult]:
+    async def run(self, ctx: Context) -> End[WorkResult] | Next:
+        from fugue.core.work.unit.step_list import UnitStepList
+
         state = ctx.state
+        deps = ctx.deps
+        if deps.run is not None:
+            await deps.run.wait_for_conversation_writes()
+        await UnitStepList.schedule_verification(state, deps.config, deps.reporter)
+        if state.next_position < len(state.pipeline):
+            return UnitStep.next_at(state, state.next_position)
+        state.schedule_closed = True
+        if deps.run is not None:
+            await deps.run.stop_conversation_writes()
         return End(
             WorkResult(
                 repository=ctx.deps.github.slug,
@@ -554,6 +706,8 @@ Next = (
     | ImplementNode
     | CheckCommitsNode
     | GateNode
+    | CustomAgentNode
+    | CustomCommandNode
     | PushNode
     | WaitForChecksNode
     | MarkDoneNode
@@ -563,7 +717,7 @@ Next = (
     | Finish
 )
 
-STAGES: dict[str, type[UnitStep]] = {
+STAGES: dict[str, type[PipelineStep]] = {
     "start_analysis": StartAnalysisNode,
     "plan": PlanNode,
     "ready": MarkReadyNode,
@@ -605,12 +759,6 @@ PREFIX: tuple[type[UnitStep], ...] = (
     PrepareBranchNode,
 )
 """The steps every unit starts with."""
-
-
-def outline(config: Any, pipeline: tuple[str, ...]) -> tuple[PlannedStep, ...]:
-    """The steps a run with this pipeline goes through, as a checklist lists them."""
-    nodes = [*PREFIX, *(STAGES[stage] for stage in pipeline)]
-    return tuple(PlannedStep(name=node.name, parts=node.parts(config)) for node in nodes)
 
 
 __all__: list[Any] = [

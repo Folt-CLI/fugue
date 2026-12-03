@@ -199,6 +199,50 @@ The chat component also understands `/help` (list commands), `/save PATH`
 overwritten) and `/quit`. End a line with a backslash to continue it on the
 next line. End of input also ends a chat.
 
+## Talk with agents during a run
+
+Start `fugue work N` in an interactive terminal. Press `m` from the Ticket or a log page to open Talk with the conversation agent. To talk to a work agent, press `a` for the AI page, highlight the agent with Up or Down, then press `m`. Each connected work agent has its own conversation thread.
+
+### Write, interrupt and hand back
+
+| Key or command | What it does |
+| --- | --- |
+| Enter | Send the message. Empty messages are ignored. |
+| Ctrl+J | Add a line to the draft. |
+| Ctrl+T | Interrupt the current reply. Talk keeps and marks the partial reply and tells the agent about the interruption. |
+| Ctrl+R or `/resume` | Hand a held work agent back to its step. |
+| Ctrl+G or `/end` | End the conversation agent's thread, or leave a work agent's thread and return to the AI page. |
+| Esc, then `r` | Open a waiting run question when Talk shows a notice. |
+
+You can write while an agent replies. Waiting messages go together in the order you sent them when the reply ends or is interrupted. The conversation agent's questions appear in its thread. Choose an answer or write one in your own words. To answer by typing, open the question's thread in Talk and scroll through the full question, including any preview and choices, before starting your draft while the question is in view. Other drafts are queued as ordinary messages. An interrupted question is marked unanswered. If a flow opens Talk, the conversation agent speaks first and the flow waits for you to end the conversation.
+
+To steer a busy work agent, open its thread and press Ctrl+T while it is replying. Once the agent is held, send your question or new direction. When you are done, press Ctrl+R or send `/resume` so it can carry on and give its full answer. Leaving the thread keeps the hold in place. The run waits at that step until you hand the agent back or close the screen, and held time does not count against the agent's time limit. The status line shows the current step and any held agents.
+
+You can also send a busy work agent a message without interrupting. The step waits for the agent to answer all queued messages and give its full answer. For a follow-up after the step finishes, connect to the finished work agent in read-only mode. It can answer questions about its work until the screen closes. Conversation with a reviewer can affect the independence of the review, especially if you steer it toward a finding or verdict.
+
+### What the conversation agent can do
+
+- Read the ticket, run state, code, worktree and agents' visible replies and tool calls. Ask it about a work agent's progress to let that agent carry on undisturbed.
+- Once the run has a pull request, list its review conversations and propose a reply as author or reviewer, a resolution, or a review. Each outward action is previewed and requires your explicit confirmation, with No as the default, even with `--auto`.
+- Edit files in the prepared unit worktree at your request. If a step is running, the edit waits and the run holds before the next step. The conversation agent must commit its changes under the unit's commit rules before the run continues. The run stays held and lists any uncommitted conversation files.
+
+The conversation agent cannot run shell commands, push, contact GitHub directly, answer the run's questions or send messages to work agents. After a run completes or fails, Talk is read-only.
+
+### Change the remaining steps of a unit run
+
+Tell the conversation agent what to change. Fugue checks the proposed list, shows the before and after, and asks for your confirmation even with `--auto`. If an affected step starts before you confirm, Fugue refuses the change. Confirmed changes update the checklist and apply only to this run.
+
+- Only steps that have yet to start can change. The first four steps stay in order, and **Implement the change**, **Check the commits** and **Fix what failed** are required. You can repeat an existing step if its prerequisites come earlier. Removing the plan step requires a plan already on the ticket.
+- You can remove a pending gate, review, checks or status step. The preview explains which verification or status update you are dropping. Removing the push requires removing any pending review and checks as well.
+- After the worktree is prepared, you can add a custom agent step with a title, instructions and read-only or write access. It appears on the AI page and you can steer it like other work agents. A custom command step takes a name and the full command, runs in the worktree with the gate's timeout, and offers the usual fix if it fails. A command or a writing agent must come after implementation. The confirmation shows the full command and is required even with `--auto`.
+- After the conversation agent commits changes, or after an added step that can write files, Fugue schedules another commit check and reruns the gate if the run still has one. These checks come before the next push. If pushes are enabled, Fugue adds another push when changes come after the final push or when a review or wait for pull request checks needs the new head sooner.
+
+### Line-by-line mode and closing the screen
+
+Line-by-line mode, including `--headless`, has no Talk page, work agent connections or step editing. A conversation opened by the flow uses prompts one turn at a time. Type `/end` to finish it. End of input or no terminal is treated as an unanswered question.
+
+Press Esc to leave the writing box, then `q` to close the screen. Closing while a work agent is held stops the run and leaves any commits and uncommitted files in the worktree. Live threads and step changes end with the screen and are unavailable in the next invocation. When run recording is enabled, messages, replies, interrupts, tool actions and step changes stay in the local run record. Fugue never posts the conversation itself to the ticket.
+
 ## Select a solution
 
 A Question with pending Analysis starts an interview with the analyst. Discuss
