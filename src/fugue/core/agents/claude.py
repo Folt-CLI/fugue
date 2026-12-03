@@ -31,6 +31,7 @@ from claude_agent_sdk import (
 
 from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, PendingReply, Reply
 from fugue.core.agents.job import Access, Job
+from fugue.core.agents.prompts import Role
 from fugue.core.agents.tools import Tool
 from fugue.errors import AgentError
 
@@ -205,7 +206,8 @@ class ClaudeAdapter(AgentAdapter):
 
     def _options(self, job: Job) -> ClaudeAgentOptions:
         writes = job.access is Access.WORKTREE
-        read_tools_only = job.access is Access.READ_TOOLS
+        custom = job.role is Role.CUSTOM
+        read_tools_only = job.access is Access.READ_TOOLS or (custom and not writes)
         if writes:
             built_in = self.WRITE_TOOLS
             allowed = list(built_in)
@@ -230,6 +232,20 @@ class ClaudeAdapter(AgentAdapter):
                 "env": {name: os.environ[name] for name in server.env_vars if name in os.environ},
             }
             allowed.append(f"mcp__{server.name}")
+        settings = self.SETTINGS
+        if custom and writes:
+            settings = json.dumps(
+                {
+                    **json.loads(settings),
+                    "sandbox": {
+                        "enabled": True,
+                        "failIfUnavailable": True,
+                        "autoAllowBashIfSandboxed": False,
+                        "allowUnsandboxedCommands": False,
+                        "network": {"allowedDomains": []},
+                    },
+                }
+            )
         return ClaudeAgentOptions(
             system_prompt={"type": "preset", "preset": "claude_code", "append": job.instructions},
             cwd=job.cwd,
@@ -238,8 +254,8 @@ class ClaudeAdapter(AgentAdapter):
             permission_mode="dontAsk",
             mcp_servers=servers,
             strict_mcp_config=True,
-            setting_sources=[] if read_tools_only else ["project"],
-            settings=self.SETTINGS,
+            setting_sources=[] if read_tools_only or custom else ["project"],
+            settings=settings,
             model=job.model,
             max_turns=job.max_turns,
             include_partial_messages=True,

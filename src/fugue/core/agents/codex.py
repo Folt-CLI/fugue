@@ -8,7 +8,6 @@ not do (push) rests on the sandbox, and on Fugue's own checks of what it committ
 """
 
 import asyncio
-import json
 from contextlib import suppress
 from typing import Any, cast
 
@@ -66,7 +65,10 @@ class CodexSession(AgentSession):
             overrides = (
                 *(f"features.{feature}=false" for feature in _EXTERNAL_FEATURES),
                 'web_search="disabled"',
-                *(f"mcp_servers.{json.dumps(name)}.enabled=false" for name in sorted(servers)),
+                *(
+                    self._disabled_server(name, configured.get(name, {}))
+                    for name in sorted(servers)
+                ),
             )
             thread_id = self._thread.id
             await self._codex.close()
@@ -84,6 +86,13 @@ class CodexSession(AgentSession):
             ) from error
         self._sandbox = Sandbox.read_only
         self._read_only_connected = True
+
+    @staticmethod
+    def _disabled_server(name: str, configured: dict[str, Any]) -> str:
+        # Codex validates CLI overrides before merging them. Supply a transport of the
+        # same type without copying the real endpoint or command into the process arguments.
+        transport = 'url="http://127.0.0.1:1"' if "url" in configured else 'command="/bin/false"'
+        return f"mcp_servers.{name}={{{transport},enabled=false}}"
 
     async def _send(self, message: str, pending: PendingReply) -> Reply:
         sandbox: Sandbox | None = self._sandbox
