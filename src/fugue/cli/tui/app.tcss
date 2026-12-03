@@ -327,8 +327,65 @@ ThreadLog {
     scrollbar-size-vertical: 1;
 }
 
-ThreadLog > Static {
+ThreadLog > Static, ToolBox {
     margin-bottom: 1;
+}
+
+ThreadLog > .talk-note {
+    padding: 0 2;
+}
+
+ThreadLog > .talk-warning {
+    color: $warning;
+    text-style: bold;
+}
+
+DeveloperMessage, AgentReply {
+    padding: 0 1;
+    border-title-style: bold;
+}
+
+DeveloperMessage {
+    border: round $accent;
+    border-title-color: $accent;
+}
+
+AgentReply {
+    border: round $primary-background-lighten-2;
+    border-title-color: $text;
+}
+
+ToolBox {
+    height: auto;
+    padding: 0 1;
+    border: round $primary-background-lighten-2 70%;
+    pointer: pointer;
+}
+
+ToolBox:hover, ToolBox:focus {
+    border: round $accent;
+}
+
+ToolBox > .tool-title {
+    color: $text-muted;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+ToolBox:focus > .tool-title {
+    color: $text;
+    text-style: bold;
+}
+
+ToolBox > .tool-part {
+    display: none;
+    padding: 0 1;
+    border: round $primary-background-lighten-2 70%;
+    border-title-color: $text-muted;
+}
+
+ToolBox.-open > .tool-part {
+    display: block;
 }
 
 ThreadQuestion {

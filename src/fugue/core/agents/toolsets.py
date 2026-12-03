@@ -350,6 +350,7 @@ class ConversationPullTools:
             ConversationOutput(
                 thread=self._thread,
                 text=f"{action}. Confirmed by the developer. {result}",
+                notice=True,
             )
         )
         return result

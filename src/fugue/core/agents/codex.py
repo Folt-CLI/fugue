@@ -8,6 +8,7 @@ not do (push) rests on the sandbox, and on Fugue's own checks of what it committ
 """
 
 import asyncio
+import json
 from contextlib import suppress
 from typing import Any, cast
 
@@ -25,15 +26,18 @@ from openai_codex.generated.v2_all import ConfigReadResponse
 from openai_codex.models import (
     AgentMessageDeltaNotification,
     ItemCompletedNotification,
+    ItemStartedNotification,
     TurnCompletedNotification,
 )
 
 from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, PendingReply, Reply
 from fugue.core.agents.job import Access, Job
 from fugue.core.agents.prompts import Role
+from fugue.core.reporting import ToolAction
 from fugue.errors import AgentError
 
 _EXTERNAL_FEATURES = ("apps", "goals", "hooks", "plugins", "skill_mcp_dependency_install")
+_TOOL_ITEMS = ("commandExecution", "fileChange", "mcpToolCall")
 
 
 async def _start(codex: AsyncCodex) -> None:
@@ -148,6 +152,67 @@ class CodexSession(AgentSession):
         await self._codex.close()
 
     async def _answer(self, turn: AsyncTurnHandle, pending: PendingReply) -> Reply:
+        running: dict[str, Any] = {}
+        try:
+            return await self._read_answer(turn, pending, running)
+        finally:
+            # The AI page lists only the tools that completed.
+            for item in list(running.values()):
+                await self._output(
+                    self._line(item), self._action(item, completed=False), on_page=False
+                )
+
+    @staticmethod
+    def _line(item: Any) -> str:
+        """A tool item in one line."""
+        match item.type:
+            case "commandExecution":
+                return f"▸ {item.command}"
+            case "fileChange":
+                return f"▸ changed {len(item.changes)} files"
+            case _:
+                return f"▸ {item.server}.{item.tool}"
+
+    @staticmethod
+    def _action(item: Any, *, completed: bool = True) -> ToolAction:
+        """A tool item with what it was asked and, once completed, what it returned."""
+        result: str | None = None
+        match item.type:
+            case "commandExecution":
+                title, asked = f"Command {item.command}", item.command
+                if completed and (item.aggregated_output is not None or item.exit_code is not None):
+                    result = item.aggregated_output or ""
+                    if item.exit_code:
+                        result = f"{result.rstrip()}\n[Exit code {item.exit_code}]".lstrip()
+                elif completed and item.status.value == "declined":
+                    result = "Declined."
+            case "fileChange":
+                title = f"Changed {len(item.changes)} files"
+                asked = "\n\n".join(
+                    f"{change.kind.root.type} {change.path}\n{change.diff}".rstrip()
+                    for change in item.changes
+                )
+                if completed:
+                    result = item.status.value.capitalize() + "."
+            case _:
+                title = f"{item.server}.{item.tool}"
+                asked = json.dumps(item.arguments, ensure_ascii=False, indent=2)
+                if completed and item.error is not None:
+                    result = item.error.message
+                elif completed and item.result is not None:
+                    result = "\n".join(
+                        str(part["text"])
+                        if isinstance(part, dict) and "text" in part
+                        else json.dumps(part, ensure_ascii=False)
+                        for part in item.result.content
+                    )
+                    if not result and item.result.structured_content is not None:
+                        result = json.dumps(item.result.structured_content, ensure_ascii=False)
+        return ToolAction.of(title, asked, result)
+
+    async def _read_answer(
+        self, turn: AsyncTurnHandle, pending: PendingReply, running: dict[str, Any]
+    ) -> Reply:
         final: str | None = None
         fallback: str | None = None
         interrupted = False
@@ -157,6 +222,10 @@ class CodexSession(AgentSession):
             payload = event.payload
             if isinstance(payload, AgentMessageDeltaNotification) and payload.turn_id == turn.id:
                 spoken.setdefault(payload.item_id, []).append(payload.delta)
+            elif isinstance(payload, ItemStartedNotification) and payload.turn_id == turn.id:
+                item = cast(Any, getattr(payload.item, "root", payload.item))
+                if item.type in _TOOL_ITEMS:
+                    running[item.id] = item
             elif isinstance(payload, ItemCompletedNotification) and payload.turn_id == turn.id:
                 item = cast(Any, getattr(payload.item, "root", payload.item))
                 match item.type:
@@ -167,12 +236,14 @@ class CodexSession(AgentSession):
                             fallback = item.text
                             if getattr(item.phase, "value", None) == "final_answer":
                                 final = item.text
-                    case "commandExecution":
-                        await self._output(f"▸ {item.command}")
-                    case "fileChange":
-                        await self._output(f"▸ changed {len(item.changes)} files")
-                    case "mcpToolCall":
-                        await self._output(f"▸ {item.server}.{item.tool}")
+                    case kind if kind in _TOOL_ITEMS:
+                        running.pop(item.id, None)
+                        cut_off = (
+                            self._interruption is not None and item.status.value != "completed"
+                        )
+                        await self._output(
+                            self._line(item), self._action(item, completed=not cut_off)
+                        )
             elif isinstance(payload, TurnCompletedNotification) and payload.turn.id == turn.id:
                 done = payload.turn
                 interrupted = done.status.value == "interrupted"

@@ -203,6 +203,8 @@ next line. End of input also ends a chat.
 
 Start `fugue work N` in an interactive terminal. Press `m` from the Ticket or a log page to open Talk with the conversation agent. To talk to a work agent, press `a` for the AI page, highlight the agent with Up or Down, then press `m`. Each connected work agent has its own conversation thread.
 
+Talk shows your messages and each agent's replies in titled boxes, with replies drawn as Markdown. A tool action is a closed box naming the tool, added when the tool returns or when the turn ends without a result. Click it, or focus it with Tab and press Enter, to see its input and result, and again to close it. Very long input and results are cut, with a note saying how much was left out.
+
 ### Write, interrupt and hand back
 
 | Key or command | What it does |
@@ -241,7 +243,7 @@ Tell the conversation agent what to change. Fugue checks the proposed list, show
 
 Line-by-line mode, including `--headless`, has no Talk page, work agent connections or step editing. A conversation opened by the flow uses prompts one turn at a time. Type `/end` to finish it. End of input or no terminal is treated as an unanswered question.
 
-Press Esc to leave the writing box, then `q` to close the screen. Closing while a work agent is held stops the run and leaves any commits and uncommitted files in the worktree. Live threads and step changes end with the screen and are unavailable in the next invocation. When run recording is enabled, messages, replies, interrupts, tool actions and step changes stay in the local run record. Fugue never posts the conversation itself to the ticket.
+Press Esc to leave the writing box, then `q` to close the screen. Closing while a work agent is held stops the run and leaves any commits and uncommitted files in the worktree. Live threads and step changes end with the screen and are unavailable in the next invocation. When run recording is enabled, messages, replies, interrupts, tool actions with their input and results (cut when very long) and step changes stay in the local run record. Fugue never posts the conversation itself to the ticket.
 
 ## Select a solution
 

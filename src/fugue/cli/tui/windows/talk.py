@@ -1,13 +1,20 @@
 """The conversation threads and their shared writing box."""
 
+import re
 from collections import deque
 from collections.abc import Awaitable, Callable
+from typing import ClassVar
 
 from rich.text import Text
 from textual.app import ComposeResult
+from textual.binding import Binding, BindingType
 from textual.containers import Vertical, VerticalScroll
+from textual.content import Content
+from textual.events import Click
 from textual.geometry import Region, Size
+from textual.markup import escape
 from textual.strip import Strip
+from textual.widget import Widget
 from textual.widgets import ContentSwitcher, Label, Static
 from textual.widgets.text_area import Edit, EditResult
 
@@ -29,6 +36,7 @@ from fugue.core.reporting import (
     ConversationReply,
     Form,
     Select,
+    ToolAction,
 )
 
 
@@ -129,6 +137,90 @@ class ThreadQuestion(Vertical):
             )
 
 
+class DeveloperMessage(Static):
+    """A developer message in a box, with a mark until it has been delivered."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(Text(text))
+        self.mark("waiting")
+
+    def mark(self, mark: str = "") -> None:
+        self.border_title = f"You ({mark})" if mark else "You"
+
+
+class AgentReply(Static):
+    """What an agent wrote, as Markdown in a box titled with its name."""
+
+    def __init__(self, agent: str, text: str) -> None:
+        super().__init__(MarkdownBody(text))
+        self.border_title = escape(agent)
+
+
+class ToolBox(Vertical, can_focus=True):
+    """A tool action: one line until a click or Enter opens its input and result."""
+
+    # A click leaves the focus where it is, so the developer can go on writing.
+    FOCUS_ON_CLICK = False
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("enter", "open_or_close", "Open or close", show=False)
+    ]
+    CONTROL: ClassVar[re.Pattern[str]] = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+    NO_RESULT: ClassVar[str] = "There is no result: the turn ended before the tool returned."
+
+    def __init__(self, action: ToolAction) -> None:
+        super().__init__()
+        self._action = action
+        self._title = Static(self._heading(opened=False), classes="tool-title")
+        self._reveal = False
+
+    def compose(self) -> ComposeResult:
+        yield self._title
+        yield self._part("Input", self._action.input)
+        result = self._action.result
+        if result is None:
+            yield self._part("Result", self.NO_RESULT)
+        else:
+            yield self._part("Result", result or "(no output)")
+
+    def on_click(self, event: Click) -> None:
+        event.stop()
+        self.action_open_or_close()
+
+    def action_open_or_close(self) -> None:
+        log = self.parent
+        assert isinstance(log, VerticalScroll)
+        following = log.scroll_y >= log.max_scroll_y - 1
+        self.toggle_class("-open")
+        opened = self.has_class("-open")
+        self._title.update(self._heading(opened=opened))
+        # A developer reading older lines keeps the scroll position.
+        self._reveal = opened and following
+
+    def on_resize(self) -> None:
+        # The new height is known only once the box has been laid out.
+        log = self.parent
+        if self._reveal and isinstance(log, VerticalScroll):
+            self._reveal = False
+            tall = self.outer_size.height > log.size.height
+            log.scroll_to_widget(self, animate=False, top=tall)
+
+    def _heading(self, *, opened: bool) -> Content:
+        mark = "▼" if opened else "▶"
+        return Content(f"{mark} {self._plain(self._action.title)}")
+
+    @classmethod
+    def _part(cls, title: str, text: str) -> Static:
+        part = Static(Content(cls._plain(text)), classes="tool-part")
+        part.border_title = title
+        return part
+
+    @classmethod
+    def _plain(cls, text: str) -> str:
+        """Command output without the terminal's colour and control codes."""
+        plain = Text.from_ansi(text.replace("\r\n", "\n")).plain
+        return cls.CONTROL.sub("", plain)  # such as a code the cut broke in two
+
+
 class ThreadLog(VerticalScroll):
     """A transcript with in-place marks for messages waiting to be delivered."""
 
@@ -137,7 +229,7 @@ class ThreadLog(VerticalScroll):
     ) -> None:
         super().__init__(id=id)
         self._submit_answer = submit_answer
-        self._waiting: deque[tuple[Static, str]] = deque()
+        self._waiting: deque[DeveloperMessage] = deque()
         self._questions: dict[str, ThreadQuestion] = {}
         self._output: list[str] = []
 
@@ -151,18 +243,22 @@ class ThreadLog(VerticalScroll):
     def show_event(self, event: ConversationEvent, composer: Composer) -> None:
         match event:
             case ConversationOpened(purpose=purpose):
-                self._add(Text(purpose, style="bold"))
+                self._note(Text(purpose, style="bold"))
             case ConversationMessage(text=text):
-                line = self._add(self._message(text, "waiting"))
-                self._waiting.append((line, text))
+                message = DeveloperMessage(text)
+                self._add(message)
+                self._waiting.append(message)
             case ConversationMessagesDelivered(count=count):
                 for _ in range(min(count, len(self._waiting))):
-                    line, text = self._waiting.popleft()
-                    line.update(self._message(text))
+                    self._waiting.popleft().mark()
+            case ConversationOutput(tool=ToolAction() as action):
+                self._add(ToolBox(action))
+            case ConversationOutput(text=text, notice=True):
+                self._note(Text(text))
             case ConversationOutput(text=text):
                 if text.strip():
                     self._output.append(text.strip())
-                    self._add(Text(text))
+                    self._add(AgentReply(event.thread, text))
             case ConversationQuestion(question_id=question_id):
                 question = ThreadQuestion(event, self._submit_answer)
                 self._questions[question_id] = question
@@ -188,28 +284,24 @@ class ThreadLog(VerticalScroll):
                             remaining = remaining[len(block) :].lstrip()
                 self._output.clear()
                 if remaining:
-                    self._add(Text(remaining))
+                    self._add(AgentReply(event.thread, remaining))
                 if interrupted:
-                    self._add(Text("Reply interrupted", style="bold yellow"))
+                    self._note(Text("Reply interrupted"), "talk-warning")
             case ConversationEnded(error=error):
                 while self._waiting:
-                    line, text = self._waiting.popleft()
-                    line.update(self._message(text, "not delivered"))
+                    self._waiting.popleft().mark("not delivered")
                 self._output.clear()
-                self._add(Text(error or "Conversation ended.", style="red" if error else "dim"))
+                self._note(Text(error or "Conversation ended.", style="red" if error else "dim"))
 
-    @staticmethod
-    def _message(text: str, mark: str = "") -> Text:
-        label = f"You ({mark})" if mark else "You"
-        return Text.assemble((label, "bold cyan"), "\n", text)
+    def _note(self, text: Text, style: str = "") -> None:
+        """A line about the thread itself, outside any box."""
+        self._add(Static(text, classes=f"talk-note {style}"))
 
-    def _add(self, text: Text) -> Static:
+    def _add(self, widget: Widget) -> None:
         following = self.scroll_y >= self.max_scroll_y - 1
-        line = Static(text)
-        self.mount(line)
+        self.mount(widget)
         if following:
             self.call_after_refresh(self.scroll_end, animate=False)
-        return line
 
 
 class TalkWindow(Window):

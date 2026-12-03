@@ -27,6 +27,7 @@ from fugue.core.reporting import (
     Form,
     Question,
     Select,
+    ToolAction,
 )
 from fugue.errors import AgentError, FlowError
 
@@ -76,10 +77,18 @@ class ConversationThread:
         """Open a session and route its text and tool output to the thread."""
         turn_output: list[str] = []
 
-        async def show(text: str) -> None:
+        async def show(
+            text: str,
+            tool: ToolAction | None = None,
+            *,
+            on_page: bool = True,
+            in_thread: bool = True,
+        ) -> None:
+            if not in_thread:
+                return
             if recover:
                 turn_output.append(text)
-            await reporter.report(ConversationOutput(thread=job.name, text=text))
+            await reporter.report(ConversationOutput(thread=job.name, text=text, tool=tool))
 
         async def open_session() -> AgentSession:
             return await adapter.open(job, show)

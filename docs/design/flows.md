@@ -159,6 +159,6 @@ Implementation, write-access custom agent steps, custom commands and commits fro
 
 ## Run records
 
-**Built.** Every event of a run is stamped with the run id and the flow, and appended to `.fugue/runs/<run id>.jsonl` in the repository when recording is enabled. The record includes questions and answers, Talk messages and replies, interruptions, tool actions, worktree changes and revised step lists. Automatic run answers are marked. The folder can be moved with `work.runs_dir` and recording turned off with `work.record_runs`. Conversations stay local and a new invocation starts with fresh threads and the default schedule.
+**Built.** Every event of a run is stamped with the run id and the flow, and appended to `.fugue/runs/<run id>.jsonl` in the repository when recording is enabled. The record includes questions and answers, Talk messages and replies, interruptions, tool actions with their input and results, worktree changes and revised step lists. Automatic run answers are marked. The folder can be moved with `work.runs_dir` and recording turned off with `work.record_runs`. Conversations stay local and a new invocation starts with fresh threads and the default schedule.
 
 **Open.** The `fugue work` record does not restore a stopped run from its last step.
