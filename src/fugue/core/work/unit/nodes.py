@@ -419,11 +419,13 @@ class CheckCommitsNode(PipelineStep):
                     "really are leftovers of your work and delete them, or commit what belongs."
                 )
                 part.detail = f"{len(leftover)} files"
+        position = state.next_position
         if not problems:
-            state.format_tries = 0
+            state.format_tries.pop(position, None)
             return f"{len(state.commits)} commits"
-        state.format_tries += 1
-        if state.format_tries >= self.TRIES:
+        tries = state.format_tries.get(position, 0) + 1
+        state.format_tries[position] = tries
+        if tries >= self.TRIES:
             raise FlowError(
                 f"the commits are still wrong after {self.TRIES} tries: " + "; ".join(problems)
             )

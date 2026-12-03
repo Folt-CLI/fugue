@@ -145,7 +145,7 @@ class UnitStepList(BaseModel):
             if step == "gate" and due is Verification.COMMITS:
                 insertions[index] = ("check_commits",)
                 due = Verification.GATE
-            elif step == "push" or (index > last_push and step in ("review", "checks", "done")):
+            elif step in ("push", "review", "checks") or (step == "done" and index > last_push):
                 required = due.required(
                     gate_enabled=gate_enabled, push_enabled=push_enabled and step != "push"
                 )
@@ -188,6 +188,9 @@ class UnitStepList(BaseModel):
         # A repair can be replaying steps that ran before. Keep their positions in the new list.
         state.started = shifted(state.started - 1) + 1
         state.implementation_position = shifted(state.implementation_position)
+        state.format_tries = {
+            shifted(position): tries for position, tries in state.format_tries.items()
+        }
         state.custom_agent_attempts = {
             shifted(position): attempts
             for position, attempts in state.custom_agent_attempts.items()

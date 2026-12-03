@@ -75,7 +75,7 @@ The prompts were improved from a comparison with published ones: OpenAI's Codex 
 
 ## Conversation threads and sessions
 
-**Built.** The run keeps at most one open conversation agent and one conversation thread for each connected work agent. `ConversationThread` manages the conversation agent and `WorkAgentThread` manages a work agent's turns. Core ignores empty messages and batches messages sent during a reply in order for the next turn, including after an interrupt. A message queued before a question appeared stays queued. Each conversation agent question accepts free text as well as its provided controls.
+**Built.** The run keeps at most one open conversation agent and one conversation thread for each connected work agent. `ConversationThread` manages the conversation agent and `WorkAgentThread` manages a work agent's turns. Core ignores empty messages and batches messages sent during a reply in order for the next turn, including after an interrupt. Each conversation agent question accepts free text as well as its provided controls. In Talk the composer captures a question id at the start of a draft if its thread is selected, the question is in view and all of its rows have been displayed. Core binds the text to the pending question only if its id matches. Other messages stay queued.
 
 The session interrupt retains the visible reply so far, marks it as interrupted and tells the agent on its next turn. It withdraws an open question as unanswered. With no active reply, or with an interrupt already in flight, the request has no effect. If the session fails to stop in time, core closes it. The work agent's step fails with the reason, while the conversation agent can continue in a replacement session with the thread history.
 

@@ -6,6 +6,8 @@ from collections.abc import Awaitable, Callable
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
+from textual.geometry import Region, Size
+from textual.strip import Strip
 from textual.widgets import ContentSwitcher, Label, Static
 from textual.widgets.text_area import Edit, EditResult
 
@@ -67,6 +69,8 @@ class ThreadQuestion(Vertical):
         super().__init__()
         self._event = event
         self._submit = submit
+        self._shown_size = Size(0, 0)
+        self._shown_rows: set[int] = set()
         self._status = Static("Choose an answer or write a reply below.", classes="hint")
         self._action: AskAction | SelectAction | FormAction | None = None
         match event.question:
@@ -87,6 +91,25 @@ class ThreadQuestion(Vertical):
         if self._action is not None:
             yield self._action
         yield self._status
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        lines = super().render_lines(crop)
+        size = self.region.size
+        if self.screen.is_current and crop.width == size.width:
+            if size != self._shown_size:
+                self._shown_size = size
+                self._shown_rows.clear()
+            # Tall questions can be read in sections. Count only the rows drawn in view.
+            self._shown_rows.update(range(crop.y, crop.bottom))
+        return lines
+
+    @property
+    def was_shown(self) -> bool:
+        return (
+            self._shown_size == self.region.size
+            and len(self._shown_rows) == self._shown_size.height
+            and self._shown_size.height > 0
+        )
 
     async def on_action_answered(self, event: Action.Answered) -> None:
         event.stop()
@@ -120,7 +143,10 @@ class ThreadLog(VerticalScroll):
 
     @property
     def question_id(self) -> str | None:
-        return next(iter(self._questions), None)
+        for question_id, question in self._questions.items():
+            if self.screen.can_view_partial(question) and question.was_shown:
+                return question_id
+        return None
 
     def show_event(self, event: ConversationEvent, composer: Composer) -> None:
         match event:
@@ -237,7 +263,13 @@ class TalkWindow(Window):
         self._log(event.thread).show_event(event, self.composer)
 
     def _shown_question_id(self) -> str | None:
-        return self._threads[self._selected].question_id if self._selected is not None else None
+        if (
+            self._selected is not None
+            and self.screen.is_current
+            and all(widget.display for widget in self.ancestors_with_self)
+        ):
+            return self._threads[self._selected].question_id
+        return None
 
     def _log(self, name: str) -> ThreadLog:
         if name not in self._threads:

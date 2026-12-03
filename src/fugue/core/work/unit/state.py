@@ -42,7 +42,7 @@ class UnitState(WorktreeState):
     verification: Verification = Verification.COMPLETE
     agents: UnitAgents = field(default_factory=UnsetAgents)
     commits: list[CommitInfo] = field(default_factory=list)
-    format_tries: int = 0
+    format_tries: dict[int, int] = field(default_factory=dict)
     base_head: str = ""
     feedback: str = ""
     reason: str = ""

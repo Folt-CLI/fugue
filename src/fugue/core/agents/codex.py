@@ -72,14 +72,26 @@ class CodexSession(AgentSession):
             )
             thread_id = self._thread.id
             await self._codex.close()
-            self._codex = AsyncCodex(CodexConfig(cwd=cwd, config_overrides=overrides))
-            self._thread = await self._codex.thread_resume(
-                thread_id,
-                approval_mode=ApprovalMode.deny_all,
-                cwd=cwd,
-                model=self._job.model,
-                sandbox=Sandbox.read_only,
-            )
+            replacement = AsyncCodex(CodexConfig(cwd=cwd, config_overrides=overrides))
+            # Like opening a session, startup can spawn a process after cancellation.
+            startup = asyncio.create_task(replacement.__aenter__())
+            try:
+                await asyncio.shield(startup)
+                self._thread = await replacement.thread_resume(
+                    thread_id,
+                    approval_mode=ApprovalMode.deny_all,
+                    cwd=cwd,
+                    model=self._job.model,
+                    sandbox=Sandbox.read_only,
+                )
+            except asyncio.CancelledError:
+                await asyncio.gather(startup, return_exceptions=True)
+                await replacement.close()
+                raise
+            except (CodexError, OSError, RuntimeError):
+                await replacement.close()
+                raise
+            self._codex = replacement
         except (CodexError, OSError, RuntimeError) as error:
             raise AgentError(
                 f"the {self._job.name} agent could not resume read-only: {error}"
