@@ -312,7 +312,7 @@ class WorkApp(App[None]):
         finally:
             self._talk_opening = False
 
-    async def _send_talk(self, text: str) -> bool:
+    async def _send_talk(self, text: str, question_id: str | None) -> bool:
         """Submit the current draft, keeping it in the editor while the thread is unavailable."""
         if self._work_agent is not None:
             if text.strip() == "/end":
@@ -331,7 +331,7 @@ class WorkApp(App[None]):
         if text.strip() == "/end":
             self.run_worker(thread.send(text), exit_on_error=False)
         else:
-            await thread.send(text)
+            await thread.send(text, question_id=question_id)
         return True
 
     async def _answer_talk_question(self, event: ConversationQuestion, answer: Answer) -> bool:

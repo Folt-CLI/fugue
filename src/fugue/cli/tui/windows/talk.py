@@ -7,6 +7,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
 from textual.widgets import ContentSwitcher, Label, Static
+from textual.widgets.text_area import Edit, EditResult
 
 from fugue.cli.tui.action import Action, AskAction, FormAction, SelectAction
 from fugue.cli.tui.action.chat import Composer
@@ -27,6 +28,32 @@ from fugue.core.reporting import (
     Form,
     Select,
 )
+
+
+class TalkComposer(Composer):
+    """Keep the question shown when the current draft began."""
+
+    def __init__(
+        self,
+        submit: Callable[[str, str | None], Awaitable[bool]],
+        shown_question_id: Callable[[], str | None],
+    ) -> None:
+        self.draft_question_id: str | None = None
+        self._shown_question_id = shown_question_id
+
+        async def send(text: str) -> bool:
+            return await submit(text, self.draft_question_id)
+
+        super().__init__(placeholder="Write a message", id="talk-composer", submit=send)
+
+    def edit(self, edit: Edit) -> EditResult:
+        if not self.text and edit.text:
+            question_id = self._shown_question_id()
+            if question_id != self.draft_question_id:
+                # Undo must not restore an older draft with the new question's ID.
+                self.history.clear()
+            self.draft_question_id = question_id
+        return super().edit(edit)
 
 
 class ThreadQuestion(Vertical):
@@ -90,6 +117,10 @@ class ThreadLog(VerticalScroll):
         self._waiting: deque[tuple[Static, str]] = deque()
         self._questions: dict[str, ThreadQuestion] = {}
         self._output: list[str] = []
+
+    @property
+    def question_id(self) -> str | None:
+        return next(iter(self._questions), None)
 
     def show_event(self, event: ConversationEvent, composer: Composer) -> None:
         match event:
@@ -165,7 +196,7 @@ class TalkWindow(Window):
 
     def __init__(
         self,
-        submit: Callable[[str], Awaitable[bool]],
+        submit: Callable[[str, str | None], Awaitable[bool]],
         submit_answer: Callable[[ConversationQuestion, Answer], Awaitable[bool]],
     ) -> None:
         super().__init__()
@@ -173,9 +204,9 @@ class TalkWindow(Window):
         self._logs = ContentSwitcher(id="talk-threads")
         self._threads: dict[str, ThreadLog] = {}
         self._selected: str | None = None
-        self._drafts: dict[str, str] = {}
+        self._drafts: dict[str, tuple[str, str | None]] = {}
         self._submit_answer = submit_answer
-        self.composer = Composer(placeholder="Write a message", id="talk-composer", submit=submit)
+        self.composer = TalkComposer(submit, self._shown_question_id)
 
     def compose(self) -> ComposeResult:
         yield Label("Conversation agent", id="talk-status", markup=False)
@@ -191,10 +222,12 @@ class TalkWindow(Window):
         if self._selected == name:
             return
         if self._selected is not None:
-            self._drafts[self._selected] = self.composer.text
+            self._drafts[self._selected] = self.composer.text, self.composer.draft_question_id
         self._selected = name
         self._logs.current = self._log(name).id
-        self.composer.load_text(self._drafts.pop(name, ""))
+        text, question_id = self._drafts.pop(name, ("", None))
+        self.composer.load_text(text)
+        self.composer.draft_question_id = question_id
 
     def status(self, text: str, hint: str = conversation_hint) -> None:
         self.query_one("#talk-status", Label).update(text)
@@ -202,6 +235,9 @@ class TalkWindow(Window):
 
     def show_event(self, event: ConversationEvent) -> None:
         self._log(event.thread).show_event(event, self.composer)
+
+    def _shown_question_id(self) -> str | None:
+        return self._threads[self._selected].question_id if self._selected is not None else None
 
     def _log(self, name: str) -> ThreadLog:
         if name not in self._threads:

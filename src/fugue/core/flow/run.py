@@ -36,7 +36,7 @@ from fugue.core.reporting import (
     TicketRead,
     WorktreeReady,
 )
-from fugue.errors import FlowStopped, FugueError
+from fugue.errors import FlowError, FlowStopped, FugueError
 from fugue.models import PullRequest, Ticket
 
 if TYPE_CHECKING:
@@ -193,13 +193,8 @@ class Run:
                     if isinstance(result, BaseException):
                         raise result
 
-    async def open_conversation(
-        self, agent: ConversationAgent | None = None, *, flow_opened: bool = False
-    ) -> ConversationThread:
-        """Open the run's conversation thread, or return the one already open.
-
-        A new thread opened by a flow also gets the ready tool.
-        """
+    async def open_conversation(self, agent: ConversationAgent | None = None) -> ConversationThread:
+        """Open the run's conversation thread, or return the one already open."""
         async with self._conversation_lock:
             if self._conversations_closed:
                 raise FlowStopped("The screen has closed.")
@@ -208,7 +203,7 @@ class Run:
                     self._worktree or self._github.repository.root,
                     self._tools(),
                     self.reporter,
-                    flow_opened=flow_opened,
+                    flow_owns_conversation=lambda: self._flow_conversation,
                     run_is_read_only=lambda: self.read_only,
                     github=self._github,
                     current_pull=lambda: self._pull,
@@ -220,9 +215,11 @@ class Run:
         """Open the run's conversation agent for a flow and wait for the developer to end it."""
         if not self.reporter.can_converse or self.read_only:
             raise FlowStopped("Stopped: no answer was given.")
-        thread = await self.open_conversation(agent, flow_opened=True)
+        if self._flow_conversation:
+            raise FlowError("The run already has a flow conversation.")
         self._flow_conversation = True
         try:
+            thread = await self.open_conversation(agent)
             read = (
                 None
                 if self.reporter.conversation_input_is_direct

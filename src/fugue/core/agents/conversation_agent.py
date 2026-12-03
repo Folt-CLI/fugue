@@ -28,7 +28,7 @@ class ConversationAgent:
         tools: tuple[Tool, ...],
         reporter: ConversationReporter,
         *,
-        flow_opened: bool = False,
+        flow_owns_conversation: Callable[[], bool] = lambda: False,
         run_is_read_only: Callable[[], bool] = lambda: False,
         github: Github | None = None,
         current_pull: Callable[[], PullRequest | None] = lambda: None,
@@ -41,7 +41,9 @@ class ConversationAgent:
 
         port = ThreadQuestions()
         extra_tools = flow_tools(port) if flow_tools is not None else ()
-        questions = UserTools.for_role(Role.CONVERSATION, port, self.name, flow_opened=flow_opened)
+        questions = UserTools.for_role(
+            Role.CONVERSATION, port, self.name, flow_owns_conversation=flow_owns_conversation
+        )
         pull_tools = (
             ConversationPullTools(
                 github, current_pull, port.ask, reporter, self.name, run_is_read_only

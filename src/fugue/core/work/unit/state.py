@@ -47,6 +47,7 @@ class UnitState(WorktreeState):
     feedback: str = ""
     reason: str = ""
     plan: str = ""
+    plans: int = 0
     implementations: int = 0
     reviews: int = 0
     custom_agent_attempts: dict[int, int] = field(default_factory=dict)

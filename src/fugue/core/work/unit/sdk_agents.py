@@ -66,9 +66,10 @@ class SdkUnitAgents(UnitAgents):
         if worktree is None:
             raise FlowError("there is no worktree for the plan agent to read")
         template = self._prompts.artifact("plan")
+        state.plans += 1
         job = Job(
             role=Role.PLAN,
-            name="plan",
+            name="plan" if state.plans == 1 else f"plan {state.plans}",
             instructions=(
                 f"{self._prompts.agent(Role.PLAN)}\n\n## The plan template\n\n{template.text}"
             ),

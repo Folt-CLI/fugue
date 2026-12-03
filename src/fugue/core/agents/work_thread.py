@@ -245,8 +245,12 @@ class WorkAgentThread:
         while not self._closing:
             if self._waiting:
                 messages = await self._take_waiting(delivered=delivered)
-                delivered = 0
-                await self._reply(session, self._message_prompt(messages))
+                reply = await self._reply(session, self._message_prompt(messages))
+                if reply.interrupted:
+                    self._waiting[:0] = messages
+                    delivered = len(messages)
+                else:
+                    delivered = 0
             elif self._resuming:
                 self._resuming = False
                 await self._set_held(False)

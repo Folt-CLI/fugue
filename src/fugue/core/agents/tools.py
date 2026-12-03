@@ -176,13 +176,16 @@ class UserTools:
         *,
         limit: int | None = None,
         record: Record | None = None,
-        flow_opened: bool = False,
+        flow_owns_conversation: Callable[[], bool] = lambda: False,
     ) -> list[Tool]:
         """The tools this role may use, or none."""
         bound = cls(reporter, agent, limit=limit, record=record)
         if role is Role.CONVERSATION:
             return [
-                tool for tool in bound.tools() if flow_opened or tool.name != "ready_to_analyse"
+                replace(tool, available=flow_owns_conversation)
+                if tool.name == "ready_to_analyse"
+                else tool
+                for tool in bound.tools()
             ]
         names = cls.ALLOWED.get(role, ())
         return [tool for tool in bound.tools() if tool.name in names]

@@ -139,20 +139,25 @@ class ConversationThread:
                 text = await read(event)
                 while not text.strip():
                     text = await read(event)
-                await self.send(text)
+                question_id = event.question_id if isinstance(event, ConversationQuestion) else None
+                await self.send(text, question_id=question_id)
         finally:
             self._flow_inputs = None
             await self.end()
 
-    async def send(self, text: str) -> None:
-        """Accept a message without waiting for an answer."""
+    async def send(self, text: str, *, question_id: str | None = None) -> None:
+        """Answer the question shown when writing began, or queue an ordinary message."""
         if self._ending or not text.strip():
             return
         if text.strip() == "/end":
             await self.end()
             return
-        if self._question is not None and self._interruption is None:
-            pending = self._question
+        pending = self._question
+        if (
+            pending is not None
+            and pending.event.question_id == question_id
+            and self._interruption is None
+        ):
             question = pending.event.question
             if isinstance(question, Ask | Select) and text.strip() in question.options:
                 answer = Answer(values=(text.strip(),))
