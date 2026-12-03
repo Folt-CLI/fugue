@@ -162,11 +162,48 @@ class ConversationMessagesDelivered(ConversationEvent):
     count: int
 
 
+class ToolAction(BaseModel):
+    """One use of a tool by an agent: what it was asked and what it returned."""
+
+    model_config = ConfigDict(frozen=True)
+
+    TITLE_LIMIT: ClassVar[int] = 100
+    TEXT_LIMIT: ClassVar[int] = 4000
+    """The most characters kept of what a tool was asked, and of what it returned."""
+
+    title: str
+    input: str
+    result: str | None = None  # None: the turn ended without a result
+
+    @classmethod
+    def of(cls, title: str, input: str, result: str | None = None) -> "ToolAction":
+        """A tool action with a one-line title and long texts cut."""
+        line = " ".join(title.split())
+        if len(line) > cls.TITLE_LIMIT:
+            line = line[: cls.TITLE_LIMIT - 3] + "..."
+        return cls(
+            title=line,
+            input=cls._cut(input),
+            result=None if result is None else cls._cut(result),
+        )
+
+    @classmethod
+    def _cut(cls, text: str) -> str:
+        left_out = len(text) - cls.TEXT_LIMIT
+        if left_out <= 0:
+            return text
+        return f"{text[: cls.TEXT_LIMIT]}\n[Cut: {left_out} more characters left out]"
+
+
 class ConversationOutput(ConversationEvent):
     """Output as the session reports it, including descriptions of tool actions."""
 
     kind: Literal["conversation_output"] = "conversation_output"
     text: str
+    tool: ToolAction | None = None
+    """Set for a tool action; `text` is then its one-line description."""
+    notice: bool = False
+    """Fugue's own account of something done in the thread, not words of the agent."""
 
 
 class ConversationQuestion(ConversationEvent):

@@ -24,7 +24,9 @@ from claude_agent_sdk import (
     ResultMessage,
     StreamEvent,
     TextBlock,
+    ToolResultBlock,
     ToolUseBlock,
+    UserMessage,
     create_sdk_mcp_server,
     tool,
 )
@@ -33,6 +35,7 @@ from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, Pendin
 from fugue.core.agents.job import Access, Job
 from fugue.core.agents.prompts import Role
 from fugue.core.agents.tools import Tool
+from fugue.core.reporting import ToolAction
 from fugue.errors import AgentError
 
 SERVER = "fugue"
@@ -95,6 +98,23 @@ class ClaudeSession(AgentSession):
         await self._client.disconnect()
 
     async def _answer(self, pending: PendingReply) -> Reply:
+        running: dict[str, ToolUseBlock] = {}
+        try:
+            return await self._read_answer(pending, running)
+        finally:
+            for use in list(running.values()):
+                await self._show_tool(use, None)
+
+    async def _show_tool(self, use: ToolUseBlock, result: str | None) -> None:
+        """Report a tool to the thread; the AI page had its line when it started."""
+        action = ToolAction.of(
+            f"{use.name} {self._brief(use.input)}",
+            "\n".join(f"{name}: {self._plain(value)}" for name, value in use.input.items()),
+            result,
+        )
+        await self._output(self._line(use), action, on_page=False)
+
+    async def _read_answer(self, pending: PendingReply, running: dict[str, ToolUseBlock]) -> Reply:
         spoken: list[str] = []
         partial: dict[tuple[str | None, int], list[str]] = {}
         pending.partial = lambda: "\n\n".join([*spoken, *map("".join, partial.values())])
@@ -131,7 +151,17 @@ class ClaudeSession(AgentSession):
                         spoken.append(block.text)
                         await self._output(block.text)
                     elif isinstance(block, ToolUseBlock):
-                        await self._output(f"▸ {block.name} {self._brief(block.input)}")
+                        running[block.id] = block
+                        await self._output(self._line(block), in_thread=False)
+            elif isinstance(message, UserMessage) and isinstance(message.content, list):
+                for block in message.content:
+                    if isinstance(block, ToolResultBlock) and block.tool_use_id in running:
+                        # A tool cut off by an interrupt is answered with a stand-in error.
+                        cut_off = block.is_error and self._interruption is not None
+                        await self._show_tool(
+                            running.pop(block.tool_use_id),
+                            None if cut_off else self._returned(block.content),
+                        )
             elif isinstance(message, ResultMessage):
                 self._session_id = message.session_id
                 if message.terminal_reason in ("aborted_streaming", "aborted_tools"):
@@ -151,6 +181,23 @@ class ClaudeSession(AgentSession):
         if result.api_error_status in (401, 403) or "login" in reason.casefold():
             hint = ". Sign in with `claude` and try again"
         return f"the {self._job.name} agent failed: {reason}{hint}"
+
+    def _line(self, use: ToolUseBlock) -> str:
+        return f"▸ {use.name} {self._brief(use.input)}"
+
+    @staticmethod
+    def _plain(value: Any) -> str:
+        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+    @staticmethod
+    def _returned(content: str | list[dict[str, Any]] | None) -> str:
+        """A tool's result as text. A part that is not text is named by its type."""
+        if isinstance(content, str):
+            return content
+        return "\n".join(
+            str(part.get("text", "")) if part.get("type") == "text" else f"[{part.get('type')}]"
+            for part in content or []
+        )
 
     @staticmethod
     def _brief(arguments: dict[str, Any]) -> str:

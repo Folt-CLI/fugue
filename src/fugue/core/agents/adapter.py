@@ -3,15 +3,31 @@
 import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
-from typing import ClassVar
+from typing import ClassVar, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
 from fugue.core.agents.job import Job
+from fugue.core.reporting import ToolAction
 from fugue.errors import AgentError
 
-type Output = Callable[[str], Awaitable[None]]
-"""Called with the text an agent writes as it works, so it can be shown while it runs."""
+
+class Output(Protocol):
+    """Called with what an agent writes and does as it works, so it can be shown while it runs.
+
+    Text alone is something the agent wrote. A tool is described in one line of text: on the AI
+    page (`on_page`) as soon as the adapter has a line to show, and in the thread (`in_thread`)
+    with its `tool` action, once it has returned or the turn has ended without a result.
+    """
+
+    async def __call__(
+        self,
+        text: str,
+        tool: ToolAction | None = None,
+        *,
+        on_page: bool = True,
+        in_thread: bool = True,
+    ) -> None: ...
 
 
 class Reply(BaseModel):

@@ -18,6 +18,7 @@ from fugue.core.reporting import (
     Output,
     Question,
     Reporter,
+    ToolAction,
 )
 from fugue.errors import AgentError, FlowError, FlowStopped
 
@@ -215,11 +216,21 @@ class WorkAgentThread:
             else:
                 self._clock.resume()
 
-    async def show(self, text: str) -> None:
+    async def show(
+        self,
+        text: str,
+        tool: ToolAction | None = None,
+        *,
+        on_page: bool = True,
+        in_thread: bool = True,
+    ) -> None:
         """Report the adapter's visible output to the AI page and the connected thread."""
-        await self._reporter.report(Output(stream="ai", text=text, agent=self._job.name))
-        if self._connected:
-            await self._reporter.report(ConversationOutput(thread=self._job.name, text=text))
+        if on_page:
+            await self._reporter.report(Output(stream="ai", text=text, agent=self._job.name))
+        if in_thread and self._connected:
+            await self._reporter.report(
+                ConversationOutput(thread=self._job.name, text=text, tool=tool)
+            )
 
     async def answer(self, session: AgentSession, prompt: str) -> str:
         """Get a full answer after every queued message has received a reply."""
