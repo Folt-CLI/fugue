@@ -51,10 +51,12 @@ class ActionWindow(Vertical):
     def is_open(self) -> bool:
         return bool(self.display)
 
-    async def ask(self, question: Question, *, returning_to: Widget | None = None) -> Answer:
+    async def ask(
+        self, question: Question, *, returning_to: Widget | None = None, open_held: bool = False
+    ) -> Answer:
         """Show the question and wait for an answer. Focus goes back to `returning_to` after.
 
-        A question tagged as a hold is not shown: it waits until `show` is called."""
+        A hold question waits for `show` unless the developer already requested it."""
         self.border_title = f"{question.asked_by} asks" if question.asked_by else "Action needed"
         action = self.ACTIONS[type(question)](question)
         try:
@@ -66,7 +68,8 @@ class ActionWindow(Vertical):
                 await asyncio.gather(presentation, return_exceptions=True)
                 raise
             self._action = action
-            if not question.is_hold:
+            self.app.refresh_bindings()
+            if open_held or not question.is_hold:
                 self.show()
             return await action.answer()
         finally:

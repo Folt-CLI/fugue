@@ -5,31 +5,93 @@ from collections.abc import Awaitable, Callable
 
 from rich.text import Text
 from textual.app import ComposeResult
-from textual.containers import VerticalScroll
+from textual.containers import Vertical, VerticalScroll
 from textual.widgets import ContentSwitcher, Label, Static
 
+from fugue.cli.tui.action import Action, AskAction, FormAction, SelectAction
 from fugue.cli.tui.action.chat import Composer
 from fugue.cli.tui.windows.window import Window
+from fugue.cli.views.markdown import MarkdownBody
 from fugue.core.reporting import (
+    Answer,
+    Ask,
+    ConversationAnswer,
     ConversationEnded,
     ConversationEvent,
     ConversationMessage,
     ConversationMessagesDelivered,
     ConversationOpened,
     ConversationOutput,
+    ConversationQuestion,
     ConversationReply,
+    Form,
+    Select,
 )
+
+
+class ThreadQuestion(Vertical):
+    """A question and its controls stay in the transcript after it is resolved."""
+
+    def __init__(
+        self,
+        event: ConversationQuestion,
+        submit: Callable[[ConversationQuestion, Answer], Awaitable[bool]],
+    ) -> None:
+        super().__init__()
+        self._event = event
+        self._submit = submit
+        self._status = Static("Choose an answer or write a reply below.", classes="hint")
+        self._action: AskAction | SelectAction | FormAction | None = None
+        match event.question:
+            case Ask() as question:
+                self._action = AskAction(question)
+            case Select() as question:
+                self._action = SelectAction(question)
+            case Form() as question:
+                self._action = FormAction(question)
+            case _:
+                self._status.update("Write a reply below.")
+
+    def compose(self) -> ComposeResult:
+        question = self._event.question
+        yield Static(Text(question.text, style="bold"))
+        if question.body:
+            yield Static(MarkdownBody(question.body))
+        if self._action is not None:
+            yield self._action
+        yield self._status
+
+    async def on_action_answered(self, event: Action.Answered) -> None:
+        event.stop()
+        if self.disabled or await self._submit(self._event, event.answer):
+            return
+        if not self.disabled and self._action is not None:
+            self._action.allow_retry()
+            self._status.update("Answer not accepted. Edit your answer or write a reply below.")
+
+    def resolve(self, answer: Answer | None) -> None:
+        self.disabled = True
+        if answer is None:
+            self._status.update(Text("Unanswered", style="bold yellow"))
+        else:
+            self._status.update(
+                Text.assemble(("You", "bold cyan"), "\n", answer.text or "(nothing selected)")
+            )
 
 
 class ThreadLog(VerticalScroll):
     """A transcript with in-place marks for messages waiting to be delivered."""
 
-    def __init__(self, id: str) -> None:
+    def __init__(
+        self, id: str, submit_answer: Callable[[ConversationQuestion, Answer], Awaitable[bool]]
+    ) -> None:
         super().__init__(id=id)
+        self._submit_answer = submit_answer
         self._waiting: deque[tuple[Static, str]] = deque()
+        self._questions: dict[str, ThreadQuestion] = {}
         self._output: list[str] = []
 
-    def show_event(self, event: ConversationEvent) -> None:
+    def show_event(self, event: ConversationEvent, composer: Composer) -> None:
         match event:
             case ConversationOpened(purpose=purpose):
                 self._add(Text(purpose, style="bold"))
@@ -44,6 +106,20 @@ class ThreadLog(VerticalScroll):
                 if text.strip():
                     self._output.append(text.strip())
                     self._add(Text(text))
+            case ConversationQuestion(question_id=question_id):
+                question = ThreadQuestion(event, self._submit_answer)
+                self._questions[question_id] = question
+                following = self.scroll_y >= self.max_scroll_y - 1
+                self.mount(question)
+                if following:
+                    self.call_after_refresh(
+                        self.scroll_to_widget, question, top=True, animate=False
+                    )
+            case ConversationAnswer(question_id=question_id, answer=answer):
+                if (resolved := self._questions.pop(question_id, None)) is not None:
+                    if resolved.has_focus_within:
+                        composer.focus()
+                    resolved.resolve(answer)
             case ConversationReply(text=text, interrupted=interrupted):
                 # The final reply can include blocks already shown as they arrived.
                 remaining = text.strip()
@@ -85,11 +161,16 @@ class TalkWindow(Window):
     title = "Talk"
     key = "m"
 
-    def __init__(self, submit: Callable[[str], Awaitable[bool]]) -> None:
+    def __init__(
+        self,
+        submit: Callable[[str], Awaitable[bool]],
+        submit_answer: Callable[[ConversationQuestion, Answer], Awaitable[bool]],
+    ) -> None:
         super().__init__()
         self.can_focus = False
         self._logs = ContentSwitcher(id="talk-threads")
         self._threads: dict[str, ThreadLog] = {}
+        self._submit_answer = submit_answer
         self.composer = Composer(placeholder="Write a message", id="talk-composer", submit=submit)
 
     def compose(self) -> ComposeResult:
@@ -111,11 +192,11 @@ class TalkWindow(Window):
         self.query_one("#talk-status", Label).update(text)
 
     def show_event(self, event: ConversationEvent) -> None:
-        self._log(event.thread).show_event(event)
+        self._log(event.thread).show_event(event, self.composer)
 
     def _log(self, name: str) -> ThreadLog:
         if name not in self._threads:
-            log = ThreadLog(f"talk-thread-{len(self._threads)}")
+            log = ThreadLog(f"talk-thread-{len(self._threads)}", self._submit_answer)
             log.display = False
             self._threads[name] = log
             self._logs.mount(log)

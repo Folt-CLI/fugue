@@ -196,7 +196,12 @@ class Run:
         thread = await self.open_conversation(agent, flow_opened=True)
         self._flow_conversation = True
         try:
-            await thread.converse(purpose, self.reporter.read_conversation)
+            read = (
+                None
+                if self.reporter.conversation_input_is_direct
+                else self.reporter.read_conversation
+            )
+            await thread.converse(purpose, read)
         finally:
             self._flow_conversation = False
 

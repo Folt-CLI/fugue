@@ -48,6 +48,12 @@ StatusBar {
     background: $primary-background;
 }
 
+#run-question {
+    height: 1;
+    padding: 0 1;
+    color: $warning;
+}
+
 ActionWindow {
     height: auto;
     max-height: 60%;
@@ -315,6 +321,13 @@ ThreadLog {
 }
 
 ThreadLog > Static {
+    margin-bottom: 1;
+}
+
+ThreadQuestion {
+    height: auto;
+    border: round $panel-lighten-2;
+    padding: 0 1;
     margin-bottom: 1;
 }
 

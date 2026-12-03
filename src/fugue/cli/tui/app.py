@@ -1,5 +1,6 @@
 """The screen `fugue work` runs in."""
 
+import asyncio
 from pathlib import Path
 from typing import ClassVar
 
@@ -8,7 +9,7 @@ from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal
-from textual.widgets import Footer, Header, TabbedContent, TabPane
+from textual.widgets import Footer, Header, Static, TabbedContent, TabPane
 
 from fugue.cli.tui.action import ActionWindow
 from fugue.cli.tui.error_screen import ErrorScreen
@@ -35,6 +36,8 @@ from fugue.core.reporting import (
     Answer,
     ConversationEnded,
     ConversationEvent,
+    ConversationOpened,
+    ConversationQuestion,
     Event,
     Form,
     Message,
@@ -68,7 +71,7 @@ class WorkApp(App[None]):
     ticket, logs and Talk, with a status bar under them that
     names the current step.
     A window is shown or hidden with its key; Tab moves between them. A question from the flow
-    floats over whatever is showing.
+    opens where the developer is working, unless Talk is active.
 
     The screen stays open when the run ends, so the result can be read; `q` closes it. After
     `run()` returns, `result` or `error` says how it went."""
@@ -99,6 +102,9 @@ class WorkApp(App[None]):
         self.stop_message: str | None = None  # why the run is stopped, while it is
         self._talk_thread: ConversationThread | None = None
         self._talk_opening = False
+        self._run_question_ready: asyncio.Event | None = None
+        self._run_question_notice = Static("Run question waiting · Esc, then r", id="run-question")
+        self._run_question_notice.display = False
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -107,8 +113,12 @@ class WorkApp(App[None]):
             with TabbedContent(id="pages", initial=self._pane(TicketWindow)):
                 for page in PAGES:
                     with TabPane(self._label(page), id=self._pane(page)):
-                        yield TalkWindow(self._send_talk) if page is TalkWindow else page()
+                        if page is TalkWindow:
+                            yield TalkWindow(self._send_talk, self._answer_talk_question)
+                        else:
+                            yield page()
         yield ActionWindow()
+        yield self._run_question_notice
         yield StatusBar()
         yield Footer()
 
@@ -122,28 +132,35 @@ class WorkApp(App[None]):
 
     async def action_answer(self) -> None:
         """Call up the question the run is waiting on, and focus it."""
-        actions = self.query_one(ActionWindow)
-        if actions.waiting:
+        if self._run_question_ready is not None:
+            self._run_question_ready.set()
+        elif (actions := self.query_one(ActionWindow)).waiting:
+            self._run_question_notice.display = False
             actions.show()
 
     async def action_toggle_question(self) -> None:
-        """Escape puts a pending question away, so the other windows can be read; it brings
-        the question back when it is already away."""
+        """Put a run question away or leave the writing box to use page shortcuts."""
         actions = self.query_one(ActionWindow)
-        if not actions.waiting:
-            return
-        if actions.is_open:
+        talk = self.query_one(TalkWindow)
+        if talk.has_focus_within:
+            self.set_focus(None)
+        elif actions.is_open:
             actions.hide()
             self.set_focus(None)
-        else:
-            actions.show()
+            self._run_question_notice.display = self._talk_active
+        elif actions.waiting and not self._talk_active:
+            await self.action_answer()
+
+    @property
+    def _talk_active(self) -> bool:
+        return self.query_one(TabbedContent).active == self._pane(TalkWindow)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Offer keys for the active page and pending questions."""
         if action == "answer":
-            return self.query_one(ActionWindow).waiting
+            return self._run_question_ready is not None or self.query_one(ActionWindow).waiting
         if action in ("interrupt_reply", "end_conversation"):
-            return self.query_one(TabbedContent).active == self._pane(TalkWindow)
+            return self._talk_active
         return True
 
     async def action_toggle_checklist(self) -> None:
@@ -239,6 +256,11 @@ class WorkApp(App[None]):
             await thread.send(text)
         return True
 
+    async def _answer_talk_question(self, event: ConversationQuestion, answer: Answer) -> bool:
+        if event.thread == ConversationAgent.name and self._talk_thread is not None:
+            return await self._talk_thread.answer_question(event.question_id, answer)
+        return False
+
     def action_interrupt_reply(self) -> None:
         if (thread := self._talk_thread) is not None:
             self.run_worker(thread.interrupt(), exit_on_error=False)
@@ -286,6 +308,8 @@ class WorkApp(App[None]):
                 talk = self.query_one(TalkWindow)
                 talk.show_event(event)
                 self._mark(TalkWindow)
+                if isinstance(event, ConversationOpened):
+                    await self.action_show_page(TalkWindow.key)
                 if isinstance(event, ConversationEnded) and event.thread == ConversationAgent.name:
                     self._talk_thread = None
                     talk.status("Conversation ended · Enter to reopen")
@@ -347,14 +371,29 @@ class WorkApp(App[None]):
     async def ask(self, question: Question) -> Answer:
         """Stop the flow until the person has answered. A form opens its own window; every other
         kind of question is asked in the window at the bottom."""
-        if isinstance(question, Form):
-            answer = await self.push_screen_wait(FormScreen(question))
-        else:
-            self.refresh_bindings()
-            try:
-                answer = await self.query_one(ActionWindow).ask(question, returning_to=self.focused)
-            finally:
+        returning_to = self.focused
+        deferred = self._talk_active
+        try:
+            if deferred:
+                ready = self._run_question_ready = asyncio.Event()
+                self._run_question_notice.display = True
                 self.refresh_bindings()
+                await ready.wait()
+                self._run_question_ready = None
+                self._run_question_notice.display = False
+                returning_to = self.focused or returning_to
+            if isinstance(question, Form):
+                answer = await self.push_screen_wait(FormScreen(question))
+                if returning_to is not None and returning_to.is_attached:
+                    returning_to.focus()
+            else:
+                answer = await self.query_one(ActionWindow).ask(
+                    question, returning_to=returning_to, open_held=deferred
+                )
+        finally:
+            self._run_question_ready = None
+            self._run_question_notice.display = False
+            self.refresh_bindings()
         shown = Text.assemble((f"{question.text} ", "dim"), (answer.text or "(nothing)", "bold"))
         await self._write(StdoutWindow, shown)
         return answer

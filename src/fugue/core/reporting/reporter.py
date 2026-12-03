@@ -43,6 +43,9 @@ class Reporter(ABC):
     keep_work_sessions: bool = False
     """Whether the interface can keep finished work sessions and close them on exit."""
 
+    conversation_input_is_direct: bool = False
+    """Whether the interface sends input through the thread's own controls."""
+
     @property
     def can_converse(self) -> bool:
         """Whether a developer is available to talk to a flow."""

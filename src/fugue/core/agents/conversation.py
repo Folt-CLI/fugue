@@ -101,9 +101,12 @@ class ConversationThread:
     async def converse(
         self,
         purpose: str,
-        read: Callable[[ConversationQuestion | ConversationReply], Awaitable[str]],
+        read: Callable[[ConversationQuestion | ConversationReply], Awaitable[str]] | None,
     ) -> None:
-        """Start with the flow's purpose and take turns until the developer ends the thread."""
+        """Start with the flow's purpose and wait for the developer to end the thread.
+
+        With no reader, the interface sends replies and answers to the thread directly.
+        """
         if self._flow_inputs is not None or self._ending:
             raise FlowError("The conversation thread cannot start another flow conversation.")
         inputs: asyncio.Queue[ConversationQuestion | ConversationReply | ConversationEnded] = (
@@ -127,6 +130,8 @@ class ConversationThread:
                     if event.error:
                         raise AgentError(event.error)
                     return
+                if read is None:
+                    continue
                 if isinstance(event, ConversationQuestion) and (
                     self._question is None or self._question.event is not event
                 ):
