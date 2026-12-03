@@ -12,7 +12,7 @@
 | Reporter, events, questions, answers | Built | `core/reporting/` |
 | Flow base, steps, actions, checkpoint, run records | Built | `core/flow/` |
 | Settings layers and `fugue config` | Built | `config.py`, `configfiles.py`, `core/settings.py` |
-| Terminal screen: checklist, ticket, STDOUT, STDERR, AI windows, status bar | Built | `cli/tui/` |
+| Terminal screen with checklist, ticket, STDOUT, STDERR, AI, Talk and run activity | Built | `cli/tui/` |
 | Questions: Ask, Select, Chat, Form, Other, hold and resume | Built | `cli/tui/action/` |
 | Run states: Running, Stopped, Finished | Built | `core/reporting/events.py` |
 | `--headless`, `--auto`, `--quiet`, `--project` | Built | `cli/commands/work.py` |
@@ -23,7 +23,9 @@
 | The project's fields under the ticket | Built | `core/flow/actions/read_details.py` |
 | Mermaid diagrams drawn as text in the terminal | Built | `cli/views/markdown.py`, with `termaid` |
 | Agent prompts, templates, the loader and `Template.missing` | Built | `src/fugue/prompts/`, `core/agents/prompts.py` |
-| Question tools for agents | Built in core, no adapter | `core/agents/tools.py` |
+| Question tools for agents | Built | `core/agents/tools.py` |
+| Conversation threads, interrupts, work agent holds and kept read-only sessions | Built | [Conversation threads and sessions](agents.md#conversation-threads-and-sessions) |
+| Flow-opened conversations, confirmed unit step changes and added verification | Built | [Flows](flows.md#opening-a-conversation-from-a-flow) |
 | Agent jobs, the adapter interface, the runner with the template retry, a fake adapter | Built | `core/agents/` |
 | The Claude adapter and the plan job, which saves `plan.md` on the unit's ticket | Built, tried for real | `core/agents/claude.py`, `core/work/unit/sdk_agents.py` |
 | The Codex adapter and the implementation job, which commits in the worktree | Built, tried for real | `core/agents/codex.py`, `core/work/unit/sdk_agents.py` |
@@ -31,7 +33,7 @@
 | `fugue work` routes by type; the unit flow reads, checks the parent, locks, prepares the branch and moves the status; L says not built | Built | `core/work/` |
 | The M flow: reads the M and what it builds on, the analysis agent writes versions as files, the developer picks or steers, the Solution is written, the Delegator proposes units, and they are created | Built, not yet tried for real | `core/work/logic/` |
 
-The work flow runs: read the ticket, read its project fields, move the status, prepare the branch, then the stages for the Size, with the gate running and the agent stages saying "no agent set".
+The unit flow starts with the ticket, parent, branch lock and worktree. See [Flows](flows.md) for the default stages and the rules that govern changes during a run.
 
 ## What is agreed and not built
 

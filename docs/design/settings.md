@@ -68,6 +68,7 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `agents.plan` | `FUGUE_AGENTS_PLAN` | none | The same for the plan agent. |
 | `agents.implementation` | `FUGUE_AGENTS_IMPLEMENTATION` | none | The same for the implementation agent. |
 | `agents.reviewer` | `FUGUE_AGENTS_REVIEWER` | none | The same for the reviewer. |
+| `agents.conversation` | `FUGUE_AGENTS_CONVERSATION` | none | The same for the conversation agent. |
 
 Other options are flags only: `fugue work --headless` (also `FUGUE_HEADLESS`), `--quiet`.
 
