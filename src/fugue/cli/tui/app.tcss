@@ -110,6 +110,8 @@ ActionWindow {
 
 #action-picker {
     height: auto;
+    /* Lifts the list's own limit: in Talk every option takes its row. */
+    max-height: 100000;
     margin-top: 1;
     border: round $panel-lighten-2;
     background: transparent;
