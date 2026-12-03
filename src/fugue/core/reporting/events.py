@@ -154,6 +154,13 @@ class ConversationMessage(ConversationEvent):
     text: str
 
 
+class ConversationMessagesDelivered(ConversationEvent):
+    """The oldest waiting developer messages are going into the next turn."""
+
+    kind: Literal["conversation_messages_delivered"] = "conversation_messages_delivered"
+    count: int
+
+
 class ConversationOutput(ConversationEvent):
     """Output as the session reports it, including descriptions of tool actions."""
 

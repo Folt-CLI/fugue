@@ -18,6 +18,7 @@ from fugue.core.reporting import (
     ConversationEnded,
     ConversationInterrupt,
     ConversationMessage,
+    ConversationMessagesDelivered,
     ConversationOpened,
     ConversationOutput,
     ConversationQuestion,
@@ -47,7 +48,7 @@ class ConversationThread:
         self._name = name
         self._session = session
         self._reporter = reporter
-        self._waiting: list[str] = []
+        self._waiting: list[ConversationMessage | str] = []
         self._ready = asyncio.Event()
         self._replying = False
         self._ending = False
@@ -92,6 +93,10 @@ class ConversationThread:
     @property
     def ended(self) -> bool:
         return self._worker.done()
+
+    @property
+    def accepting_messages(self) -> bool:
+        return not self._ending
 
     async def converse(
         self,
@@ -150,9 +155,10 @@ class ConversationThread:
                 answer = Answer(values=(text,), other=not isinstance(question, Chat))
             await self._resolve_question(pending, answer)
             return
-        self._waiting.append(text)
+        message = ConversationMessage(thread=self._name, text=text)
+        self._waiting.append(message)
         self._ready.set()
-        await self._reporter.report(ConversationMessage(thread=self._name, text=text))
+        await self._reporter.report(message)
 
     async def ask(self, question: Question) -> Answer:
         """Publish a tool question and wait for input sent after it appears."""
@@ -248,7 +254,7 @@ class ConversationThread:
 
     async def _run(self) -> None:
         error = ""
-        messages: list[str] = []
+        messages: list[ConversationMessage | str] = []
         try:
             while not self._ending:
                 if not messages:
@@ -277,7 +283,13 @@ class ConversationThread:
                 if self._flow_inputs is not None:
                     self._flow_inputs.put_nowait(ended)
 
-    async def _turn(self, messages: list[str]) -> ConversationReply:
+    async def _turn(self, queued: list[ConversationMessage | str]) -> ConversationReply:
+        count = sum(isinstance(item, ConversationMessage) for item in queued)
+        if count:
+            await self._reporter.report(
+                ConversationMessagesDelivered(thread=self._name, count=count)
+            )
+        messages = [item.text if isinstance(item, ConversationMessage) else item for item in queued]
         message = "\n\n".join(messages)
         if self._restore_history:
             history = json.dumps(self._history, ensure_ascii=False)

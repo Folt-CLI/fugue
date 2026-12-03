@@ -1,5 +1,6 @@
 """Write a free reply."""
 
+from collections.abc import Awaitable, Callable
 from typing import ClassVar
 
 from textual import events
@@ -22,11 +23,29 @@ class Composer(TextArea):
     class Send(Message):
         pass
 
+    def __init__(
+        self,
+        text: str = "",
+        *,
+        placeholder: str = "",
+        id: str | None = None,
+        submit: Callable[[str], Awaitable[bool]] | None = None,
+    ) -> None:
+        super().__init__(text, placeholder=placeholder, id=id)
+        self._submit = submit
+
     async def _on_key(self, event: events.Key) -> None:
         if event.key == "enter":
             event.stop()
             event.prevent_default()
-            self.post_message(self.Send())
+            if self._submit is None:
+                self.post_message(self.Send())
+            elif self.text.strip() and await self._submit(self.text):
+                self.clear()
+        elif event.key == "ctrl+j":
+            event.stop()
+            event.prevent_default()
+            self.action_newline()
         else:
             await super()._on_key(event)
 

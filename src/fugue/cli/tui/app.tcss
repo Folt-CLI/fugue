@@ -302,6 +302,31 @@ AiWindow > Horizontal {
     height: auto;
 }
 
+TalkWindow {
+    overflow: hidden;
+}
+
+#talk-threads, ThreadLog {
+    height: 1fr;
+}
+
+ThreadLog {
+    scrollbar-size-vertical: 1;
+}
+
+ThreadLog > Static {
+    margin-bottom: 1;
+}
+
+#talk-composer {
+    height: 5;
+    border: round $panel-lighten-2;
+}
+
+#talk-composer:focus {
+    border: round $accent;
+}
+
 ErrorScreen {
     align: center middle;
     background: $background 70%;
