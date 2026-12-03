@@ -40,6 +40,7 @@ from fugue.core.work.size import UNIT_SIZES, Size
 from fugue.core.work.unit.commit import CommitMessage
 from fugue.core.work.unit.custom_steps import CustomAgentStep, CustomCommandStep
 from fugue.core.work.unit.state import UnitState
+from fugue.core.work.unit.verification import Verification
 from fugue.errors import FlowError
 
 Deps = FlowDeps[WorkConfig]
@@ -59,7 +60,6 @@ class UnitStep(Step[UnitState, Deps, WorkResult]):
     def next_at(state: UnitState, position: int) -> Next:
         state.next_position = position
         if position == len(state.pipeline):
-            state.schedule_closed = True
             return Finish()
         node, _ = PipelineStep.at(state, position)
         return cast(Next, node)
@@ -79,6 +79,8 @@ class PipelineStep(UnitStep):
         return node, node.display_name(state.stage_occurrence(step))
 
     async def run(self, ctx: Context) -> Next:
+        from fugue.core.work.unit.step_list import UnitStepList
+
         state = ctx.state
         deps = ctx.deps
         position = state.next_position
@@ -87,7 +89,14 @@ class PipelineStep(UnitStep):
             while True:
                 if deps.run is not None:
                     await deps.run.wait_for_conversation_writes()
+                await UnitStepList.schedule_verification(state, deps.config, deps.reporter)
                 changed.clear()
+                if position < len(state.pipeline) and Verification.skips(
+                    state.pipeline[position],
+                    gate_enabled=state.gate_enabled,
+                    push_enabled=state.push_enabled,
+                ):
+                    return self.next_at(state, position + 1)
                 node, name = (
                     self.at(state, position)
                     if position < len(state.pipeline)
@@ -106,6 +115,9 @@ class PipelineStep(UnitStep):
         state.started = max(state.started, position + 1)
         if node.stage == ImplementNode.stage:
             state.implementation_position = position
+        state.verification = state.verification.after(
+            state.pipeline[position], gate_enabled=state.gate_enabled
+        )
         await node.perform(ctx, name)
         return node.after(state)
 
@@ -239,8 +251,18 @@ class PrepareBranchNode(UnitStep):
         token = deps.github.config.token.get_secret_value()
         state.base_head = await Commits(state.worktree.path, token).head()
         if deps.run is not None:
+
+            async def committed() -> None:
+                from fugue.core.work.unit.step_list import UnitStepList
+
+                state.verification = Verification.COMMITS
+                if state.pause_changed is not None:
+                    await UnitStepList.schedule_verification(state, deps.config, deps.reporter)
+
             deps.run.prepare_conversation_writes(
-                state.worktree.path, CommitMessage(state.read_ticket, state.parent)
+                state.worktree.path,
+                CommitMessage(state.read_ticket, state.parent),
+                on_commit=committed,
             )
         return state.worktree.branch
 
@@ -648,8 +670,19 @@ class WaitForChecksNode(PipelineStep):
 class Finish(BaseNode[UnitState, Deps, WorkResult]):
     """The end of the flow: gather what the run left behind."""
 
-    async def run(self, ctx: Context) -> End[WorkResult]:
+    async def run(self, ctx: Context) -> End[WorkResult] | Next:
+        from fugue.core.work.unit.step_list import UnitStepList
+
         state = ctx.state
+        deps = ctx.deps
+        if deps.run is not None:
+            await deps.run.wait_for_conversation_writes()
+        await UnitStepList.schedule_verification(state, deps.config, deps.reporter)
+        if state.next_position < len(state.pipeline):
+            return UnitStep.next_at(state, state.next_position)
+        state.schedule_closed = True
+        if deps.run is not None:
+            await deps.run.stop_conversation_writes()
         return End(
             WorkResult(
                 repository=ctx.deps.github.slug,

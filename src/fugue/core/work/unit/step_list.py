@@ -4,10 +4,12 @@ from collections import Counter
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from fugue.core.reporting import PlannedStep
+from fugue.core.reporting import OutlineChanged, PlannedStep, Reporter
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.unit.custom_steps import CustomAgentStep, CustomCommandStep, ScheduledStep
 from fugue.core.work.unit.nodes import PREFIX, STAGES, FixNode, UnitStep
+from fugue.core.work.unit.state import UnitState
+from fugue.core.work.unit.verification import Verification
 from fugue.errors import FlowError
 
 _PREFIX = tuple(node.stage for node in PREFIX)
@@ -48,6 +50,11 @@ class UnitStepList(BaseModel):
         """Refuse a proposal with a reason. `started` counts scheduled positions that have
         started, including the active step. `has_plan` says whether the ticket has a plan.
         """
+        self.check_structure(proposal, started=started)
+        proposal._check_order(has_plan=has_plan)
+
+    def check_structure(self, proposal: "UnitStepList", *, started: int) -> None:
+        """Protect started positions and required steps before adding verification."""
         if not 0 <= started < len(self.steps):
             raise FlowError("The started step count is outside the current schedule.")
 
@@ -65,8 +72,9 @@ class UnitStepList(BaseModel):
             if required not in steps:
                 raise FlowError(f"'{_NODES[required].name}' cannot be removed.")
 
+    def _check_order(self, *, has_plan: bool) -> None:
         seen = {"plan"} if has_plan else set()
-        for position, stage in enumerate(proposal.pipeline, 1):
+        for position, stage in enumerate(self.pipeline, 1):
             if not isinstance(stage, str):
                 needs_implementation = isinstance(stage, CustomCommandStep) or (
                     isinstance(stage, CustomAgentStep) and stage.access == "write"
@@ -110,6 +118,97 @@ class UnitStepList(BaseModel):
             for stage, name in zip(self.steps, self._names(), strict=True)
         )
 
+    def with_verification(
+        self, position: int, due: Verification, *, gate_enabled: bool, push_enabled: bool
+    ) -> "UnitStepList":
+        return self._with_insertions(
+            self._verification_insertions(
+                position, due, gate_enabled=gate_enabled, push_enabled=push_enabled
+            )
+        )
+
+    def _verification_insertions(
+        self, position: int, due: Verification, *, gate_enabled: bool, push_enabled: bool
+    ) -> dict[int, tuple[str, ...]]:
+        """Reuse scheduled checks on the same changes and fill gaps before delivery."""
+        pipeline = self.pipeline
+        insertions: dict[int, tuple[str, ...]] = {}
+        last_push = (
+            max((index for index, stage in enumerate(pipeline) if stage == "push"), default=-1)
+            if push_enabled
+            else -1
+        )
+        for index in range(position, len(pipeline)):
+            step = pipeline[index]
+            if Verification.skips(step, gate_enabled=gate_enabled, push_enabled=push_enabled):
+                continue
+            if step == "gate" and due is Verification.COMMITS:
+                insertions[index] = ("check_commits",)
+                due = Verification.GATE
+            elif step == "push" or (index > last_push and step in ("review", "checks", "done")):
+                required = due.required(
+                    gate_enabled=gate_enabled, push_enabled=push_enabled and step != "push"
+                )
+                if required:
+                    insertions[index] = required
+                due = Verification.COMPLETE
+            due = due.after(step, gate_enabled=gate_enabled)
+        required = due.required(gate_enabled=gate_enabled, push_enabled=push_enabled)
+        if required:
+            insertions[len(pipeline)] = required
+        return insertions
+
+    def _with_insertions(self, insertions: dict[int, tuple[str, ...]]) -> "UnitStepList":
+        if not insertions:
+            return self
+        steps: list[ScheduledStep] = []
+        for index, step in enumerate(self.pipeline):
+            steps.extend(insertions.get(index, ()))
+            steps.append(step)
+        steps.extend(insertions.get(len(self.pipeline), ()))
+        return self.from_pipeline(tuple(steps))
+
+    @classmethod
+    async def schedule_verification(
+        cls, state: UnitState, config: WorkConfig, reporter: Reporter
+    ) -> None:
+        before = cls.from_pipeline(state.pipeline)
+        insertions = before._verification_insertions(
+            state.next_position,
+            state.verification,
+            gate_enabled=state.gate_enabled,
+            push_enabled=state.push_enabled,
+        )
+        if not insertions:
+            return
+
+        def shifted(position: int) -> int:
+            return position + sum(len(steps) for i, steps in insertions.items() if i <= position)
+
+        # A repair can be replaying steps that ran before. Keep their positions in the new list.
+        state.started = shifted(state.started - 1) + 1
+        state.implementation_position = shifted(state.implementation_position)
+        state.custom_agent_attempts = {
+            shifted(position): attempts
+            for position, attempts in state.custom_agent_attempts.items()
+        }
+        await before._with_insertions(insertions).apply(state, config, reporter)
+
+    async def apply(self, state: UnitState, config: WorkConfig, reporter: Reporter) -> None:
+        position = state.next_position
+        if state.pause_changed is not None:
+            previous = state.pipeline[position : position + 1]
+            following = self.pipeline[position : position + 1]
+            if previous != following or (
+                following
+                and Verification.skips(
+                    following[0], gate_enabled=state.gate_enabled, push_enabled=state.push_enabled
+                )
+            ):
+                state.pause_changed.set()
+        state.pipeline = self.pipeline
+        await reporter.report(UnitStepsChanged(steps=self.outline(config), schedule=self))
+
     @property
     def pipeline(self) -> tuple[ScheduledStep, ...]:
         return self.steps[len(_PREFIX) : -1]
@@ -128,3 +227,9 @@ class UnitStepList(BaseModel):
             else:
                 names.append(stage.display_name(position))
         return tuple(names)
+
+
+class UnitStepsChanged(OutlineChanged):
+    """The updated step list, including the definitions of its custom steps."""
+
+    schedule: UnitStepList

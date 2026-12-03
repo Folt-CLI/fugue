@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -200,9 +200,15 @@ class Run:
         finally:
             self._flow_conversation = False
 
-    def prepare_conversation_writes(self, path: Path, message: "CommitMessage") -> None:
+    def prepare_conversation_writes(
+        self,
+        path: Path,
+        message: "CommitMessage",
+        *,
+        on_commit: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         """Give the conversation access to the prepared unit's worktree and commit rules."""
-        self._conversation_worktree.prepare(path, message)
+        self._conversation_worktree.prepare(path, message, on_commit)
 
     async def wait_for_conversation_writes(self) -> None:
         await self._conversation_worktree.wait()

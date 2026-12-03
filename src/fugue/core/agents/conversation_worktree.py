@@ -45,6 +45,7 @@ class ConversationWorktree:
         self._thread = thread
         self._root: Path | None = None
         self._message: CommitMessage | None = None
+        self._on_commit: Callable[[], Awaitable[None]] | None = None
         self._idle = asyncio.Event()
         self._idle.set()
         self._released = asyncio.Event()
@@ -55,9 +56,12 @@ class ConversationWorktree:
         self._operation: asyncio.Task[str] | None = None
         self.files: tuple[str, ...] = ()
 
-    def prepare(self, path: Path, message: "CommitMessage") -> None:
+    def prepare(
+        self, path: Path, message: "CommitMessage", on_commit: Callable[[], Awaitable[None]] | None
+    ) -> None:
         self._root = path.resolve()
         self._message = message
+        self._on_commit = on_commit
 
     @property
     def commit_prefix(self) -> str | None:
@@ -213,7 +217,11 @@ class ConversationWorktree:
 
         committed = self.files
         sha = await Commits(root).commit(f"{data.subject}\n\n{data.body}")
-        await self._record(root, "committed", committed, commit=sha)
+        try:
+            await self._record(root, "committed", committed, commit=sha)
+        finally:
+            if self._on_commit is not None:
+                await self._on_commit()
         return json.dumps({"commit": sha, "uncommitted": self.files})
 
     async def _record(

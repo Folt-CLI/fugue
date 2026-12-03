@@ -8,6 +8,7 @@ from fugue.core.gitops import BranchLock, CommitInfo
 from fugue.core.work.size import Size
 from fugue.core.work.unit.agents import UnitAgents, UnsetAgents
 from fugue.core.work.unit.custom_steps import ScheduledStep
+from fugue.core.work.unit.verification import Verification
 from fugue.models import ChecksResult, GateResult, PullRequest, Ticket
 
 
@@ -36,6 +37,9 @@ class UnitState(WorktreeState):
     implementation_position: int = 0
     pause_changed: asyncio.Event | None = None
     schedule_closed: bool = False
+    gate_enabled: bool = True
+    push_enabled: bool = True
+    verification: Verification = Verification.COMPLETE
     agents: UnitAgents = field(default_factory=UnsetAgents)
     commits: list[CommitInfo] = field(default_factory=list)
     format_tries: int = 0
