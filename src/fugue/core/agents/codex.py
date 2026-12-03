@@ -20,6 +20,7 @@ from openai_codex import (
     CodexError,
     Sandbox,
 )
+from openai_codex._initialize_metadata import validate_initialize_metadata
 from openai_codex.generated.v2_all import ConfigReadResponse
 from openai_codex.models import (
     AgentMessageDeltaNotification,
@@ -33,6 +34,25 @@ from fugue.core.agents.prompts import Role
 from fugue.errors import AgentError
 
 _EXTERNAL_FEATURES = ("apps", "goals", "hooks", "plugins", "skill_mcp_dependency_install")
+
+
+async def _start(codex: AsyncCodex) -> None:
+    # The SDK's context entry couples process startup and the handshake. Wait for
+    # the worker that can spawn the process before letting the caller close it.
+    startup = asyncio.create_task(codex._client.start())
+    try:
+        await asyncio.shield(startup)
+    except asyncio.CancelledError:
+        await asyncio.gather(startup, return_exceptions=True)
+        raise
+
+    try:
+        payload = await codex._client.initialize()
+        codex._init = validate_initialize_metadata(payload)
+        codex._initialized = True
+    except Exception:
+        await codex.close()
+        raise
 
 
 class CodexSession(AgentSession):
@@ -73,10 +93,8 @@ class CodexSession(AgentSession):
             thread_id = self._thread.id
             await self._codex.close()
             replacement = AsyncCodex(CodexConfig(cwd=cwd, config_overrides=overrides))
-            # Like opening a session, startup can spawn a process after cancellation.
-            startup = asyncio.create_task(replacement.__aenter__())
             try:
-                await asyncio.shield(startup)
+                await _start(replacement)
                 self._thread = await replacement.thread_resume(
                     thread_id,
                     approval_mode=ApprovalMode.deny_all,
@@ -84,11 +102,7 @@ class CodexSession(AgentSession):
                     model=self._job.model,
                     sandbox=Sandbox.read_only,
                 )
-            except asyncio.CancelledError:
-                await asyncio.gather(startup, return_exceptions=True)
-                await replacement.close()
-                raise
-            except (CodexError, OSError, RuntimeError):
+            except (asyncio.CancelledError, CodexError, OSError, RuntimeError):
                 await replacement.close()
                 raise
             self._codex = replacement
@@ -204,11 +218,8 @@ class CodexAdapter(AgentAdapter):
             raise AgentError(f"the {job.name} agent requires tools without command access")
         sandbox = Sandbox.workspace_write if job.access is Access.WORKTREE else Sandbox.read_only
         codex = AsyncCodex(CodexConfig(cwd=str(job.cwd)))
-        # The SDK starts its subprocess in a thread. Wait for startup to settle before
-        # closing after cancellation, otherwise the subprocess can start after close.
-        startup = asyncio.create_task(codex.__aenter__())
         try:
-            await asyncio.shield(startup)
+            await _start(codex)
             account = await codex.account()
             if getattr(account, "account", None) is None and getattr(
                 account, "requires_openai_auth", False
@@ -228,11 +239,7 @@ class CodexAdapter(AgentAdapter):
                 model=job.model,
                 sandbox=sandbox,
             )
-        except asyncio.CancelledError:
-            await asyncio.gather(startup, return_exceptions=True)
-            await codex.close()
-            raise
-        except AgentError:
+        except (asyncio.CancelledError, AgentError):
             await codex.close()
             raise
         except (CodexError, OSError, RuntimeError) as error:

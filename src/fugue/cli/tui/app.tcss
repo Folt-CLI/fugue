@@ -110,10 +110,13 @@ ActionWindow {
 
 #action-picker {
     height: auto;
-    max-height: 8;
     margin-top: 1;
     border: round $panel-lighten-2;
     background: transparent;
+}
+
+ActionWindow #action-picker, FormScreen #action-picker {
+    max-height: 8;
 }
 
 #action-picker:focus {
@@ -123,10 +126,13 @@ ActionWindow {
 #action-chat {
     height: auto;
     min-height: 3;
-    max-height: 8;
     margin-top: 1;
     border: round $panel-lighten-2;
     background: transparent;
+}
+
+ActionWindow #action-chat, FormScreen #action-chat {
+    max-height: 8;
 }
 
 #action-chat:focus {
@@ -177,7 +183,6 @@ Action {
 
 #form-fields {
     height: auto;
-    max-height: 12;
     margin-top: 1;
     border: round $panel-lighten-2;
     padding: 0 1;
