@@ -160,6 +160,8 @@ class TalkWindow(Window):
 
     title = "Talk"
     key = "m"
+    writing_hint = "Enter sends · Ctrl+J adds a line · Ctrl+T interrupts"
+    conversation_hint = f"{writing_hint} · Ctrl+G ends"
 
     def __init__(
         self,
@@ -170,6 +172,8 @@ class TalkWindow(Window):
         self.can_focus = False
         self._logs = ContentSwitcher(id="talk-threads")
         self._threads: dict[str, ThreadLog] = {}
+        self._selected: str | None = None
+        self._drafts: dict[str, str] = {}
         self._submit_answer = submit_answer
         self.composer = Composer(placeholder="Write a message", id="talk-composer", submit=submit)
 
@@ -177,19 +181,24 @@ class TalkWindow(Window):
         yield Label("Conversation agent", id="talk-status", markup=False)
         yield self._logs
         yield self.composer
-        yield Static(
-            "Enter sends · Ctrl+J adds a line · Ctrl+T interrupts · Ctrl+G ends", classes="hint"
-        )
+        yield Static(self.conversation_hint, id="talk-hint", classes="hint")
 
     def focus(self, scroll_visible: bool = True) -> "TalkWindow":
         self.composer.focus(scroll_visible)
         return self
 
     def select(self, name: str) -> None:
+        if self._selected == name:
+            return
+        if self._selected is not None:
+            self._drafts[self._selected] = self.composer.text
+        self._selected = name
         self._logs.current = self._log(name).id
+        self.composer.load_text(self._drafts.pop(name, ""))
 
-    def status(self, text: str) -> None:
+    def status(self, text: str, hint: str = conversation_hint) -> None:
         self.query_one("#talk-status", Label).update(text)
+        self.query_one("#talk-hint", Static).update(hint)
 
     def show_event(self, event: ConversationEvent) -> None:
         self._log(event.thread).show_event(event, self.composer)

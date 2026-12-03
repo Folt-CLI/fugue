@@ -12,6 +12,7 @@ from fugue.core.reporting import (
     ConversationEnded,
     ConversationInterrupt,
     ConversationMessage,
+    ConversationMessagesDelivered,
     ConversationOutput,
     ConversationReply,
     Output,
@@ -85,6 +86,10 @@ class WorkAgentThread:
     def read_only(self) -> bool:
         return self._state is WorkAgentState.FINISHED
 
+    @property
+    def accepting_messages(self) -> bool:
+        return self._connected and not self._closing
+
     def connect(self) -> bool:
         """Open the thread for input while its session is available."""
         if self._closing or (self.ended and not self.read_only):
@@ -94,7 +99,7 @@ class WorkAgentThread:
 
     async def send(self, text: str) -> None:
         """Accept a message for delivery after the current turn."""
-        if not self._connected or self._closing or not text.strip():
+        if not self.accepting_messages or not text.strip():
             return
         if text.strip() == "/resume":
             await self.resume()
@@ -162,7 +167,7 @@ class WorkAgentThread:
                     self._ready.clear()
                     await self._ready.wait()
                     continue
-                messages, self._waiting = self._waiting, []
+                messages = await self._take_waiting()
                 await self._reply(session, "\n\n".join(messages))
         except Exception as failure:
             error = str(failure)
@@ -222,21 +227,22 @@ class WorkAgentThread:
             reply = await self._reply(session, prompt, clock)
             if reply.interrupted:
                 self._waiting[:0] = messages
-                await self._talk_while_held(session)
+                await self._talk_while_held(session, delivered=len(messages))
                 messages = []
                 prompt = self._CONTINUE
                 remaining = clock.remaining
                 continue
             if not messages and not self._waiting:
                 return reply.text
-            messages, self._waiting = self._waiting, []
+            messages = await self._take_waiting()
             prompt = self._message_prompt(messages) if messages else self._CONTINUE
             remaining = self._job.timeout
 
-    async def _talk_while_held(self, session: AgentSession) -> None:
+    async def _talk_while_held(self, session: AgentSession, *, delivered: int) -> None:
         while not self._closing:
             if self._waiting:
-                messages, self._waiting = self._waiting, []
+                messages = await self._take_waiting(delivered=delivered)
+                delivered = 0
                 await self._reply(session, self._message_prompt(messages))
             elif self._resuming:
                 self._resuming = False
@@ -246,6 +252,15 @@ class WorkAgentThread:
                 self._ready.clear()
                 await self._ready.wait()
         raise FlowStopped(f"Stopped while the {self._job.name} agent was held.")
+
+    async def _take_waiting(self, *, delivered: int = 0) -> list[str]:
+        messages, self._waiting = self._waiting, []
+        # A batch retried after an interrupt was already marked as delivered.
+        if (count := len(messages) - delivered) > 0:
+            await self._reporter.report(
+                ConversationMessagesDelivered(thread=self._job.name, count=count)
+            )
+        return messages
 
     def _message_prompt(self, messages: list[str]) -> str:
         timing = "the step was held" if self.held else "you were working"

@@ -29,9 +29,11 @@ from fugue.cli.tui.windows import (
 from fugue.cli.views import WorkView
 from fugue.core.agents import ConversationThread
 from fugue.core.agents.conversation_agent import ConversationAgent
+from fugue.core.agents.work_thread import WorkAgentThread
 from fugue.core.flow import StepOutline
 from fugue.core.reporting import (
     AgentFinished,
+    AgentHoldChanged,
     AgentStarted,
     Answer,
     ConversationEnded,
@@ -88,7 +90,8 @@ class WorkApp(App[None]):
         Binding("r", "answer", "Answer"),
         Binding("escape", "toggle_question", "Hide the question", show=False),
         Binding("ctrl+t", "interrupt_reply", "Interrupt reply", show=False),
-        Binding("ctrl+g", "end_conversation", "End conversation", show=False),
+        Binding("ctrl+g", "end_conversation", "End or leave conversation", show=False),
+        Binding("ctrl+r", "resume_work_agent", "Hand back", show=False),
         Binding("q", "quit", "Quit"),
     ]
 
@@ -102,6 +105,9 @@ class WorkApp(App[None]):
         self.stop_message: str | None = None  # why the run is stopped, while it is
         self._talk_thread: ConversationThread | None = None
         self._talk_opening = False
+        self._conversation_status = "Conversation agent"
+        self._work_agent: str | None = None
+        self._work_thread: WorkAgentThread | None = None
         self._run_question_ready: asyncio.Event | None = None
         self._run_question_notice = Static("Run question waiting · Esc, then r", id="run-question")
         self._run_question_notice.display = False
@@ -161,6 +167,8 @@ class WorkApp(App[None]):
             return self._run_question_ready is not None or self.query_one(ActionWindow).waiting
         if action in ("interrupt_reply", "end_conversation"):
             return self._talk_active
+        if action == "resume_work_agent":
+            return self._talk_active and self._work_thread is not None and self._work_thread.held
         return True
 
     async def action_toggle_checklist(self) -> None:
@@ -175,9 +183,14 @@ class WorkApp(App[None]):
         tabs = self.query_one(TabbedContent)
         pane = f"page-{key}"
         if key == TalkWindow.key:
-            if tabs.active == pane:
-                self._show_talk()
-            tabs.active = pane
+            agent = self.query_one(AiWindow).selected_agent
+            if tabs.active == self._pane(AiWindow) and agent is not None:
+                run = self._work.current_run
+                self._work_agent = agent.name
+                self._work_thread = run.connect_work_agent(agent.name) if run is not None else None
+                self._activate_talk()
+            else:
+                self._show_conversation()
             return
         tabs.active = pane
         for page in PAGES:
@@ -218,11 +231,52 @@ class WorkApp(App[None]):
         if event.pane.id == self._pane(TalkWindow) and event.tabbed_content.active == event.pane.id:
             self._show_talk()
 
+    def _show_conversation(self) -> None:
+        self._work_agent = None
+        self._work_thread = None
+        self._activate_talk()
+
+    def _activate_talk(self) -> None:
+        if self._talk_active:
+            self._show_talk()
+        else:
+            self.query_one(TabbedContent).active = self._pane(TalkWindow)
+
     def _show_talk(self) -> None:
         talk = self.query_one(TalkWindow)
-        talk.select(ConversationAgent.name)
+        talk.select(self._work_agent or ConversationAgent.name)
+        self._update_talk_status()
         talk.focus()
-        self._connect_talk()
+        if self._work_agent is None:
+            self._connect_talk()
+
+    def _update_talk_status(self) -> None:
+        talk = self.query_one(TalkWindow)
+        if (name := self._work_agent) is None:
+            talk.status(self._conversation_status)
+        elif (thread := self._work_thread) is None:
+            agent = self.query_one(AiWindow).selected_agent
+            state = (
+                "Failed"
+                if agent and agent.name == name and agent.state == "failed"
+                else "Unavailable"
+            )
+            talk.status(f"{name} · {state}", "Ctrl+G leaves")
+        else:
+            state = thread.state.value.capitalize()
+            if thread.read_only:
+                state += " (read-only)"
+            hint = "Ctrl+G leaves"
+            if thread.accepting_messages:
+                hint = f"{talk.writing_hint} · {hint}"
+            if thread.held:
+                hint += " · Ctrl+R or /resume hands back"
+            talk.status(f"{name} · {state}", hint)
+
+    def _set_conversation_status(self, text: str) -> None:
+        self._conversation_status = text
+        if self._work_agent is None:
+            self._update_talk_status()
 
     def _connect_talk(self) -> None:
         if self._talk_thread is None and not self._talk_opening:
@@ -230,21 +284,29 @@ class WorkApp(App[None]):
             self.run_worker(self._open_talk(), exit_on_error=False)
 
     async def _open_talk(self) -> None:
-        talk = self.query_one(TalkWindow)
         try:
             if (run := self._work.current_run) is None:
-                talk.status("The run has not started.")
+                self._set_conversation_status("The run has not started.")
                 return
-            talk.status("Opening conversation…")
+            self._set_conversation_status("Opening conversation…")
             self._talk_thread = await run.open_conversation()
-            talk.status("Conversation agent")
+            self._set_conversation_status("Conversation agent")
         except FugueError as error:
-            talk.status(str(error))
+            self._set_conversation_status(str(error))
         finally:
             self._talk_opening = False
 
     async def _send_talk(self, text: str) -> bool:
         """Submit the current draft, keeping it in the editor while the thread is unavailable."""
+        if self._work_agent is not None:
+            if text.strip() == "/end":
+                await self.action_show_page(AiWindow.key)
+                return True
+            work_thread = self._work_thread
+            if work_thread is None or not work_thread.accepting_messages:
+                return False
+            await work_thread.send(text)
+            return True
         if (thread := self._talk_thread) is None:
             self._connect_talk()
             return False
@@ -262,12 +324,19 @@ class WorkApp(App[None]):
         return False
 
     def action_interrupt_reply(self) -> None:
-        if (thread := self._talk_thread) is not None:
+        thread = self._work_thread if self._work_agent is not None else self._talk_thread
+        if thread is not None:
             self.run_worker(thread.interrupt(), exit_on_error=False)
 
-    def action_end_conversation(self) -> None:
-        if (thread := self._talk_thread) is not None:
+    async def action_end_conversation(self) -> None:
+        if self._work_agent is not None:
+            await self.action_show_page(AiWindow.key)
+        elif (thread := self._talk_thread) is not None:
             self.run_worker(thread.end(), exit_on_error=False)
+
+    async def action_resume_work_agent(self) -> None:
+        if self._work_thread is not None:
+            await self._work_thread.resume()
 
     async def _write(self, page: type[LogWindow], content: RenderableType) -> None:
         """Write to a page, and mark it if it is not the one in front."""
@@ -309,11 +378,16 @@ class WorkApp(App[None]):
                 talk.show_event(event)
                 self._mark(TalkWindow)
                 if isinstance(event, ConversationOpened):
-                    await self.action_show_page(TalkWindow.key)
+                    self._show_conversation()
                 if isinstance(event, ConversationEnded) and event.thread == ConversationAgent.name:
                     self._talk_thread = None
-                    talk.status("Conversation ended · Enter to reopen")
-            case RunStarted() if self.query_one(TabbedContent).active == self._pane(TalkWindow):
+                    self._set_conversation_status("Conversation ended · Enter to reopen")
+                elif isinstance(event, ConversationEnded):
+                    if event.error:
+                        self.query_one(AiWindow).finish(event.thread, failed=True)
+                    if event.thread == self._work_agent:
+                        self._update_talk_status()
+            case RunStarted() if self._talk_active and self._work_agent is None:
                 self._connect_talk()
             case StepStarted(step=step):
                 checklist.start(step)
@@ -356,6 +430,10 @@ class WorkApp(App[None]):
                 self._mark(AiWindow)
             case AgentFinished(agent=agent, failed=failed):
                 self.query_one(AiWindow).finish(agent, failed=failed)
+                if agent == self._work_agent:
+                    self._update_talk_status()
+            case AgentHoldChanged(agent=agent) if agent == self._work_agent:
+                self._update_talk_status()
             case Output(stream="ai", text=text, agent=agent):
                 await self.query_one(AiWindow).write(agent, text)
                 self._mark(AiWindow)
