@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fugue.core.agents.adapter import AgentAdapter
 from fugue.core.agents.claude import ClaudeAdapter
-from fugue.core.agents.conversation import ConversationSave, ConversationThread
+from fugue.core.agents.conversation import ConversationSave, ConversationThread, EndCheck
 from fugue.core.agents.job import Access, Job
 from fugue.core.agents.prompts import Prompts, Role
 from fugue.core.agents.tools import QuestionReporter, Record, Tool, UserTools
@@ -26,11 +26,13 @@ class ConversationAgent:
         *,
         record: Record | None = None,
         save: ConversationSave | None = None,
+        before_end: EndCheck | None = None,
     ) -> None:
         self._adapter = adapter or ClaudeAdapter()
         self._prompts = prompts or Prompts()
         self._record = record
         self._save = save
+        self._before_end = before_end
 
     async def open(
         self,
@@ -78,7 +80,7 @@ class ConversationAgent:
             ),
         )
         thread = await ConversationThread.open(
-            self._adapter, job, reporter, recover=True, save=self._save
+            self._adapter, job, reporter, recover=True, save=self._save, before_end=self._before_end
         )
         return thread
 

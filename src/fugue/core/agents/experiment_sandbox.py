@@ -85,15 +85,19 @@ for family, address in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:d
 
     @classmethod
     @asynccontextmanager
-    async def open(cls, repository: Path) -> AsyncIterator["ExperimentSandbox"]:
+    async def open(
+        cls, repository: Path, *, directory: Path | None = None
+    ) -> AsyncIterator["ExperimentSandbox"]:
         """Check isolation before yielding a sandbox. Remove it on exit."""
         if platform.system() != "Linux" or not os.access(cls._BWRAP, os.X_OK):
             raise AgentError("Experiment sandbox requires Linux with Bubblewrap at /usr/bin/bwrap.")
         policy = cls._socket_policy()
         async with AsyncExitStack() as cleanup:
             try:
-                directory = cleanup.enter_context(TemporaryDirectory(prefix="fugue-experiment-"))
-                root = Path(directory).resolve()
+                temporary = cleanup.enter_context(
+                    TemporaryDirectory(prefix="sandbox-", dir=directory)
+                )
+                root = Path(temporary).resolve()
                 sandbox = cls(root, policy)
                 sandbox._prepare(repository)
                 packages = cleanup.enter_context(ExperimentPackages(root / "packages.sock"))

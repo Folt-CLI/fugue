@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from asyncio import Lock
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from pydantic_graph import End, GraphRunContext
 
@@ -15,7 +16,7 @@ from fugue.core.reporting import Ask, OutlineChanged, PlannedStep, Reporter, Tic
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.question.affected_m_tools import AffectedMTicketTools
 from fugue.core.work.question.context import QuestionContext
-from fugue.core.work.question.experiments import QuestionExperiments
+from fugue.core.work.question.experiments import ExperimentFolders, QuestionExperiments
 from fugue.core.work.question.idea_tools import QuestionIdeaTools
 from fugue.core.work.question.lock import TicketLock
 from fugue.core.work.question.m_ticket_tools import QuestionMTicketTools
@@ -30,6 +31,7 @@ Deps = FlowDeps[WorkConfig]
 
 @dataclass
 class QuestionState(TicketState):
+    experiment_directory: Path = field(kw_only=True)
     experiments: QuestionExperiments = field(init=False, repr=False)
 
 
@@ -90,8 +92,13 @@ class QuestionFlow(Flow[WorkConfig, QuestionState, WorkResult]):
         # An error can arrive after a write took effect. Only the developer can retry it.
         write_github = Github(self.github.config, self.github.repository, auto_retry=False)
         state.experiments = QuestionExperiments(
-            write_github, state.number, run.reporter, run.queue_conversation_reference
+            write_github,
+            state.number,
+            run.reporter,
+            run.queue_conversation_reference,
+            state.experiment_directory,
         )
+        run.experiments = state.experiments
         status = QuestionStatus(write_github, self.config, run.reporter)
         m_tickets = QuestionMTicketTools(write_github, state, self.config, lock, status)
         affected = AffectedMTicketTools(write_github, state, self.config, lock, m_tickets)
@@ -101,7 +108,9 @@ class QuestionFlow(Flow[WorkConfig, QuestionState, WorkResult]):
         async def record(question: str, answer: str) -> None:
             await ideas.record_answer(run.reporter, question, answer)
 
-        run.flow_conversation_agent = QuestionConversationAgent(record=record, save=save)
+        run.flow_conversation_agent = QuestionConversationAgent(
+            record=record, save=save, before_end=state.experiments.confirm_end
+        )
         run.conversation_tools = lambda reporter: (
             *tickets.tools(reporter),
             *ideas.tools(reporter),
@@ -135,14 +144,14 @@ class QuestionFlow(Flow[WorkConfig, QuestionState, WorkResult]):
                     raise FlowStopped(f"Question #{number} remains closed.")
 
             run_id = self._new_run_id()
-            with lock.hold(run_id):
+            with lock.hold(run_id), ExperimentFolders(lock.directory).open() as directory:
                 await reporter.report(
                     OutlineChanged(
                         steps=tuple(PlannedStep(name=s.name, parts=s.parts) for s in self.steps())
                     )
                 )
                 return await self.execute(
-                    QuestionState(number=number, ticket=ticket),
+                    QuestionState(number=number, ticket=ticket, experiment_directory=directory),
                     reporter,
                     f"#{number}",
                     run_id=run_id,

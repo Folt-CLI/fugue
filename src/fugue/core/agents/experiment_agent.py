@@ -51,10 +51,12 @@ class ExperimentAgent:
         config: ExperimentConfig | None = None,
         *,
         provider: str = ClaudeAdapter.name,
+        directory: Path | None = None,
     ) -> None:
         self._repository = repository
         self._config = config
         self._provider = provider
+        self._directory = directory
 
     async def run(self, description: ExperimentDescription) -> ExperimentReport:
         experiment = _Experiment()
@@ -80,10 +82,12 @@ class ExperimentAgent:
     ) -> ExperimentReport:
         try:
             config = self._config or ExperimentConfig.load()
-            async with ExperimentSandbox.open(self._repository) as sandbox:
+            async with ExperimentSandbox.open(
+                self._repository, directory=self._directory
+            ) as sandbox:
                 # The provider process handles authentication. Every agent command goes
                 # through the sandbox tool, and the provider sees no project settings.
-                with TemporaryDirectory(prefix="fugue-experiment-agent-") as directory:
+                with TemporaryDirectory(prefix="agent-", dir=self._directory) as directory:
                     tools = experiment.tools(sandbox)
                     options = ClaudeAgentOptions(
                         cwd=directory,

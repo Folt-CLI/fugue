@@ -13,6 +13,7 @@ from textual.widgets import Footer, Header, Static, TabbedContent, TabPane
 
 from fugue.cli.tui.action import ActionWindow
 from fugue.cli.tui.error_screen import ErrorScreen
+from fugue.cli.tui.experiments_screen import ExperimentsScreen
 from fugue.cli.tui.form_screen import FormScreen
 from fugue.cli.tui.reporter import TuiReporter
 from fugue.cli.tui.status import StatusBar
@@ -89,6 +90,7 @@ class WorkApp(App[None]):
         Binding("escape", "toggle_question", "Hide the question", show=False),
         Binding("ctrl+t", "interrupt_reply", "Interrupt reply", show=False),
         Binding("ctrl+g", "end_conversation", "End or leave conversation", show=False),
+        Binding("ctrl+b", "experiments", "Experiments", show=False),
         Binding("ctrl+r", "resume_work_agent", "Hand back", show=False),
         Binding("q", "quit", "Quit"),
     ]
@@ -179,6 +181,9 @@ class WorkApp(App[None]):
             return self._run_question_ready is not None or self.query_one(ActionWindow).waiting
         if action in ("interrupt_reply", "end_conversation"):
             return self._talk_active
+        if action == "experiments":
+            run = self._work.current_run
+            return self._talk_active and run is not None and run.experiments is not None
         if action == "resume_work_agent":
             return self._talk_active and self._work_thread is not None and self._work_thread.held
         return True
@@ -269,7 +274,10 @@ class WorkApp(App[None]):
             run = self._work.current_run
             if self._talk_thread is not None and run is not None and run.read_only:
                 status += " (read-only)"
-            talk.status(status)
+            hint = talk.conversation_hint
+            if run is not None and run.experiments is not None:
+                hint += " · Ctrl+B experiments"
+            talk.status(status, hint)
         elif (thread := self._work_thread) is None:
             agent = self.query_one(AiWindow).selected_agent
             state = (
@@ -349,6 +357,17 @@ class WorkApp(App[None]):
             await self.action_show_page(AiWindow.key)
         elif (thread := self._talk_thread) is not None:
             self.run_worker(thread.request_end(), exit_on_error=False)
+
+    def action_experiments(self) -> None:
+        run = self._work.current_run
+        if run is None or (experiments := run.experiments) is None:
+            return
+
+        def cancel(number: int | None) -> None:
+            if number is not None and not experiments.cancel(number):
+                self.notify(f"Experiment #{number} can no longer be cancelled.")
+
+        self.push_screen(ExperimentsScreen(experiments.unfinished), callback=cancel)
 
     async def action_resume_work_agent(self) -> None:
         if self._work_thread is not None:

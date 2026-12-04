@@ -40,6 +40,7 @@ from fugue.errors import FlowError, FlowStopped, FugueError
 from fugue.models import PullRequest, Ticket
 
 if TYPE_CHECKING:
+    from fugue.core.work.question.experiments import QuestionExperiments
     from fugue.core.work.unit.commit import CommitMessage
 
 
@@ -107,6 +108,7 @@ class Run:
         self._flow_conversation = False
         self.flow_conversation_agent: ConversationAgent | None = None
         self.conversation_tools: Callable[[QuestionReporter], tuple[Tool, ...]] | None = None
+        self.experiments: QuestionExperiments | None = None
         self.reporter = RunReporter(
             reporter, run_id=run_id, flow=flow, record=record, auto=auto, observe=self._observe
         )

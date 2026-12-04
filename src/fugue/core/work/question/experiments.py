@@ -2,10 +2,18 @@
 
 import asyncio
 import json
+import os
+import shutil
+import stat
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import partial
-from typing import Any
+from hashlib import sha256
+from pathlib import Path
+from tempfile import gettempdir
+from typing import Any, Literal
 
 from githubkit.exception import RequestError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -23,7 +31,7 @@ from fugue.core.github import Github
 from fugue.core.reporting import Answer, Ask, ConversationOutput, Reporter
 from fugue.core.reporting.questions import WRITE_CONFIRMATION
 from fugue.core.work.question.context import QuestionContext
-from fugue.errors import ConfigError, GitHubError
+from fugue.errors import ConfigError, FlowError, GitHubError
 
 
 class ExperimentProposal(BaseModel):
@@ -31,6 +39,61 @@ class ExperimentProposal(BaseModel):
 
     what: str = Field(min_length=1, description="What the experiment should try.")
     why: str = Field(min_length=1, description="What the result would help the developer decide.")
+
+
+class UnfinishedExperiment(BaseModel):
+    number: int
+    what: str
+    status: Literal["Running", "Queued", "Cancelling"]
+
+
+class ExperimentFolders:
+    """Own the Question's temporary folders while its ticket lock is held."""
+
+    def __init__(self, ticket_lock: Path) -> None:
+        key = sha256(os.fsencode(ticket_lock.resolve())).hexdigest()[:20]
+        self._directory = Path(gettempdir()) / f"fugue-exp-{key}"
+
+    @contextmanager
+    def open(self) -> Iterator[Path]:
+        self._remove()
+        try:
+            self._directory.mkdir(mode=0o700)
+        except OSError as error:
+            raise FlowError(f"Cannot prepare experiment folders: {error}") from error
+        try:
+            yield self._directory
+        finally:
+            self._remove()
+
+    def _remove(self) -> None:
+        try:
+            try:
+                info = self._directory.lstat()
+            except FileNotFoundError:
+                return
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise FlowError(f"Experiment folder is not a private directory: {self._directory}")
+            try:
+                shutil.rmtree(self._directory)
+            except PermissionError:
+                # An interrupted experiment may have left directories without write access.
+                for root, directories, _ in os.walk(self._directory):
+                    for name in directories:
+                        path = Path(root) / name
+                        if not path.is_symlink():
+                            path.chmod(0o700)
+                shutil.rmtree(self._directory)
+        except OSError as error:
+            raise FlowError(f"Cannot remove experiment folders: {error}") from error
+
+
+@dataclass
+class _AcceptedExperiment:
+    number: int
+    description: ExperimentDescription
+    config: ExperimentConfig
+    cancelled: bool = False
 
 
 class QuestionExperiments:
@@ -42,17 +105,70 @@ class QuestionExperiments:
         number: int,
         reporter: Reporter,
         deliver: Callable[[str, str], None],
+        directory: Path,
     ) -> None:
         self._github = github
         self._question = number
         self._reporter = reporter
         self._deliver = deliver
+        self._directory = directory
         self._last_number = 0
-        self._pending: deque[tuple[int, ExperimentDescription, ExperimentConfig]] = deque()
+        self._pending: deque[_AcceptedExperiment] = deque()
         self._worker: asyncio.Task[None] | None = None
-        self._active: asyncio.Task[ExperimentReport] | None = None
+        self._active: tuple[_AcceptedExperiment, asyncio.Task[ExperimentReport]] | None = None
         self._closed = False
         self._discard_active_report = False
+
+    @property
+    def unfinished(self) -> tuple[UnfinishedExperiment, ...]:
+        experiments = []
+        if self._active is not None:
+            entry, task = self._active
+            if not task.done():
+                experiments.append(
+                    UnfinishedExperiment(
+                        number=entry.number,
+                        what=entry.description.what,
+                        status="Cancelling" if entry.cancelled else "Running",
+                    )
+                )
+        experiments.extend(
+            UnfinishedExperiment(number=entry.number, what=entry.description.what, status="Queued")
+            for entry in self._pending
+            if not entry.cancelled
+        )
+        return tuple(experiments)
+
+    def cancel(self, number: int) -> bool:
+        """Cancel a specific experiment, if it can still be stopped."""
+        if self._active is not None:
+            entry, task = self._active
+            if entry.number == number and not entry.cancelled:
+                entry.cancelled = task.cancel()
+                return entry.cancelled
+        for entry in self._pending:
+            if entry.number == number and not entry.cancelled:
+                entry.cancelled = True
+                return True
+        return False
+
+    async def confirm_end(self, ask: Callable[[Ask], Awaitable[Answer | None]]) -> bool:
+        """Check with the developer before cancelling work to end the conversation."""
+        if self.unfinished:
+            answer = await ask(
+                Ask(
+                    text="Cancel unfinished experiments and end the conversation?",
+                    options=("Cancel experiments and end", "Keep talking"),
+                    default="Keep talking",
+                )
+            )
+            if answer != Answer(values=("Cancel experiments and end",)):
+                return False
+            for experiment in self.unfinished:
+                self.cancel(experiment.number)
+        if self._worker is not None:
+            await asyncio.shield(self._worker)
+        return True
 
     def resume_from(self, context: QuestionContext) -> None:
         self._last_number = max(
@@ -117,7 +233,7 @@ class QuestionExperiments:
 
         self._last_number += 1
         description = ExperimentDescription(what=proposal.what, why=proposal.why, addition=addition)
-        self._pending.append((self._last_number, description, config))
+        self._pending.append(_AcceptedExperiment(self._last_number, description, config))
         queued = self._worker is not None and not self._worker.done()
         if not queued:
             self._worker = asyncio.create_task(self._run())
@@ -127,21 +243,26 @@ class QuestionExperiments:
 
     async def _run(self) -> None:
         while self._pending:
-            number, description, config = self._pending.popleft()
-            agent = ExperimentAgent(self._github.repository.root, config)
-            self._active = asyncio.create_task(agent.run(description))
-            try:
-                report = await self._active
-            except asyncio.CancelledError:
-                # A task cancelled before its first turn cannot return its own report.
-                report = ExperimentReport(
-                    status=ExperimentStatus.CANCELLED, learned="No findings were recorded."
+            entry = self._pending.popleft()
+            report = ExperimentReport(
+                status=ExperimentStatus.CANCELLED, learned="No findings were recorded."
+            )
+            if not entry.cancelled:
+                agent = ExperimentAgent(
+                    self._github.repository.root, entry.config, directory=self._directory
                 )
-            finally:
-                self._active = None
+                task = asyncio.create_task(agent.run(entry.description))
+                self._active = entry, task
+                try:
+                    report = await task
+                except asyncio.CancelledError:
+                    # A task cancelled before its first turn cannot return a report.
+                    pass
+                finally:
+                    self._active = None
             if self._discard_active_report:
                 return
-            await self._publish(number, description, report)
+            await self._publish(entry.number, entry.description, report)
 
     async def _publish(
         self, number: int, description: ExperimentDescription, report: ExperimentReport
@@ -180,6 +301,8 @@ class QuestionExperiments:
         self._closed = True
         self._pending.clear()
         if self._active is not None:
-            self._discard_active_report = self._active.cancel()
+            entry, task = self._active
+            self._discard_active_report = not task.done()
+            self.cancel(entry.number)
         if self._worker is not None:
             await asyncio.shield(self._worker)

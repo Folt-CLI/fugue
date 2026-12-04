@@ -32,6 +32,8 @@ from fugue.core.reporting import (
 from fugue.core.reporting.questions import WRITE_CONFIRMATION
 from fugue.errors import AgentError, FlowError
 
+type EndCheck = Callable[[Callable[[Ask], Awaitable[Answer | None]]], Awaitable[bool]]
+
 
 @dataclass
 class _PendingQuestion:
@@ -72,6 +74,7 @@ class ConversationThread:
         reporter: ConversationReporter,
         *,
         save: ConversationSave | None = None,
+        before_end: EndCheck | None = None,
     ) -> None:
         self._name = name
         self._session = session
@@ -81,6 +84,7 @@ class ConversationThread:
         self._replying = False
         self._ending = False
         self._save = save
+        self._before_end = before_end
         self._end_requested = False
         self._checking_end = False
         self._saving_to_end = False
@@ -105,6 +109,7 @@ class ConversationThread:
         *,
         recover: bool = False,
         save: ConversationSave | None = None,
+        before_end: EndCheck | None = None,
     ) -> Self:
         """Open a session and route its text and tool output to the thread."""
         turn_output: list[str] = []
@@ -125,7 +130,7 @@ class ConversationThread:
         async def open_session() -> AgentSession:
             return await adapter.open(job, show)
 
-        thread = cls(job.name, await open_session(), reporter, save=save)
+        thread = cls(job.name, await open_session(), reporter, save=save, before_end=before_end)
         if recover:
             thread._reopen = open_session
             thread._turn_output = turn_output
@@ -351,7 +356,7 @@ class ConversationThread:
 
     async def request_end(self) -> None:
         """Handle a developer request to end while the session is still open."""
-        if self._save is None:
+        if self._save is None and self._before_end is None:
             await self.end()
         elif not (self._ending or self._end_requested or self._checking_end):
             self._end_requested = True
@@ -376,7 +381,7 @@ class ConversationThread:
     async def _check_end(self) -> None:
         self._end_requested = False
         if not self._unsaved_talk:
-            self._ending = True
+            await self._confirm_end()
             return
         self._checking_end = True
         try:
@@ -392,7 +397,7 @@ class ConversationThread:
         if self._ending or answer is None or answer.other:
             return
         if answer.value == "End without saving":
-            self._ending = True
+            await self._confirm_end()
         elif answer.value == "Save first":
             assert self._save is not None
             self._save.error = ""
@@ -410,13 +415,21 @@ class ConversationThread:
         if self._ending or self._end_requested:
             return
         if not self._unsaved_talk:
-            self._ending = True
+            await self._confirm_end()
             return
         assert self._save is not None
         text = "The conversation is still open because there is unsaved talk."
         if self._save.error:
             text = f"The conversation is still open. The save failed. {self._save.error}"
         await self._reporter.report(ConversationOutput(thread=self._name, text=text, notice=True))
+
+    async def _confirm_end(self) -> None:
+        self._checking_end = True
+        try:
+            if self._before_end is None or await self._before_end(self._ask):
+                self._ending = True
+        finally:
+            self._checking_end = False
 
     async def _run(self) -> None:
         error = ""

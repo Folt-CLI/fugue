@@ -25,6 +25,10 @@ class TicketLock:
         self._directory = state / "fugue" / "ticket-locks" / key / str(number)
         self._holder = self._directory / "holder.json"
 
+    @property
+    def directory(self) -> Path:
+        return self._directory
+
     @contextmanager
     def reserve(self) -> Iterator[LockHolder | None]:
         """Exclude other runs while checking the holder, admitting the run and doing its work."""
