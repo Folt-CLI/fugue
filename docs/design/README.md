@@ -19,14 +19,14 @@ Where a statement quotes the developer, it is marked as theirs. Where it is a re
 ```mermaid
 flowchart TD
     XL["XL: Epic<br/>groups a release"] --> L
-    L["L: Question or Incident<br/>explore an idea (interview agent)"] -->|"decisions C1, C2, ..."| M
+    L["L: Question<br/>explore an ongoing idea in Talk"] -->|"decisions C1, C2, ..."| M
     M["M: Feature, Bug or Maintenance<br/>build the logic (analysis agent)"] -->|"Solution + units"| S
     S["S: Task, Test or Documentation<br/>plan, implement, gate, review"] --> PR["commits on the M's branch"]
     M --> XS["XS: Task, Test or Documentation<br/>plan, implement, gate"]
     XS --> PR
 ```
 
-- An **L** ticket explores an idea with the developer and decides. It creates **M** tickets and nothing else.
+- A **Question** explores an ongoing idea in one Talk conversation, saves decisions and creates **M** sub-issues. **Incident** also belongs to Size L and its flow is still unbuilt.
 - An **M** ticket builds the logic of one feature, one bug fix or one piece of maintenance. It offers a few versions, the developer picks, and it creates **S** and **XS** tickets.
 - An **S** or **XS** ticket is a unit of work. It always has an M above it. It is planned, implemented and gated automatically, and an S is also reviewed. Its work is commits on the M's branch.
 - `fugue work N` always works exactly one ticket. What it does depends on the ticket's type.

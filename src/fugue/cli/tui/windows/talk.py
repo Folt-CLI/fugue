@@ -38,6 +38,7 @@ from fugue.core.reporting import (
     Select,
     ToolAction,
 )
+from fugue.core.reporting.questions import WRITE_CONFIRMATION
 
 
 class TalkComposer(Composer):
@@ -130,7 +131,8 @@ class ThreadQuestion(Vertical):
     def resolve(self, answer: Answer | None) -> None:
         self.disabled = True
         if answer is None:
-            self._status.update(Text("Unanswered", style="bold yellow"))
+            status = "Declined" if WRITE_CONFIRMATION in self._event.question.tags else "Unanswered"
+            self._status.update(Text(status, style="bold yellow"))
         else:
             self._status.update(
                 Text.assemble(("You", "bold cyan"), "\n", answer.text or "(nothing selected)")

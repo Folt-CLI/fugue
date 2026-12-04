@@ -184,6 +184,7 @@ async def run_command(
     spool_dir: Path | None = None,
     on_stdout_line: Callable[[str], Awaitable[None]] | None = None,
     on_stderr_line: Callable[[str], Awaitable[None]] | None = None,
+    pass_fds: tuple[int, ...] = (),
 ) -> CommandResult:
     """Execute argv; callback lines retain newlines, including an unterminated tail. Lines of
     stdout go to `on_stdout_line` and lines of stderr to `on_stderr_line`, as they arrive.
@@ -213,6 +214,7 @@ async def run_command(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
+        pass_fds=pass_fds,
     )
     stdout_stream = process.stdout
     stderr_stream = process.stderr

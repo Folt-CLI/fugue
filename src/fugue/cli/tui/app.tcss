@@ -319,6 +319,20 @@ TalkWindow {
     overflow: hidden;
 }
 
+ExperimentsScreen {
+    align: center middle;
+}
+
+#experiments-window {
+    width: 80%;
+    max-width: 100;
+    height: auto;
+    max-height: 80%;
+    padding: 1 2;
+    border: round $accent;
+    background: $surface;
+}
+
 #talk-threads, ThreadLog {
     height: 1fr;
 }

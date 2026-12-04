@@ -49,8 +49,8 @@ class FlowDeps[ConfigT]:
     run_id: str = ""
     run: "Run | None" = None
 
-    async def converse(self, purpose: str) -> None:
+    async def converse(self, purpose: str, *, context: str = "") -> None:
         """Talk through a purpose with the run's conversation agent before continuing."""
         if self.run is None:
             raise FlowError("A conversation needs an active run.")
-        await self.run.converse(purpose)
+        await self.run.converse(purpose, context=context)
