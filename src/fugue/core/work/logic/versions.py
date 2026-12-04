@@ -42,6 +42,7 @@ class VersionAnswer:
     HEADING = re.compile(r"^##\s+Logic\s+(\d+):\s*(.*\S)\s*$")
     FENCE = re.compile(r"^\s*(```|~~~)")
     FILE = re.compile(r"^logic_(\d+)\.md$")
+    TITLE = re.compile(r"^#[ \t]+Logic[ \t]+\d+:[ \t]*(.*\S)\s*$", re.MULTILINE)
     MOST = 4
     """The most versions an answer may hold."""
 
@@ -89,6 +90,14 @@ class VersionAnswer:
             if f"logic_{version.number}.md" not in analysis.section:
                 found.append(f"the comparison does not name `{version.file}`")
         return found
+
+    @classmethod
+    def attached(cls, number: int, text: str) -> Version:
+        """The version in an attached file, named by its `# Logic <n>: <name>` line, or by the
+        file's name when it has none."""
+        title = cls.TITLE.search(text)
+        name = title.group(1) if title else f"logic_{number}.md"
+        return Version(number=number, name=name, text=text)
 
     @classmethod
     def next_number(cls, names: list[str]) -> int:

@@ -147,12 +147,57 @@ class StartAnalysisNode(LogicStep):
 class AnalyseNode(VersionStep):
     """The analysis agent writes versions of the logic. Each is attached to the M as
     `logic_<n>.md`, numbered after the ones already there, and the Analysis section compares them.
-    The Solution is not touched: it is written when the developer accepts a version."""
+    The Solution is not touched: it is written when the developer accepts a version.
+
+    When versions are already attached and none was accepted, the developer first decides whether
+    to choose among them, without running the agent, or to analyse again."""
 
     name = "Write the versions"
+    CHOOSE = "Choose among them"
+    AGAIN = "Analyse again"
 
     async def act(self, state: LogicState, deps: Deps) -> str:
+        solution = Sections.get(state.read_ticket.body, "Solution") or ""
+        if not solution.startswith("**Selected:**"):
+            versions = await self._attached(state, deps)
+            if versions:
+                analysis = Sections.get(state.read_ticket.body, "Analysis") or ""
+                recommended = VersionAnswer.recommended(analysis)
+                if await self._chooses(deps, versions, recommended):
+                    state.versions = versions
+                    state.recommended = recommended
+                    return ", ".join(version.file for version in versions)
         return await self.write_versions(state, deps)
+
+    @staticmethod
+    async def _attached(state: LogicState, deps: Deps) -> list[Version]:
+        """The versions in the `logic_<n>.md` files on the ticket, in the order of their numbers."""
+        files = sorted(
+            (int(match.group(1)), item.number)
+            for item in await deps.github.artifact.list(state.number)
+            if (match := VersionAnswer.FILE.match(item.name))
+        )
+        return [
+            VersionAnswer.attached(
+                number, (await deps.github.artifact.get(state.number, artifact)).body
+            )
+            for number, artifact in files
+        ]
+
+    async def _chooses(self, deps: Deps, versions: list[Version], recommended: int | None) -> bool:
+        lines = [
+            f"- `{v.file}`: {v.name}{' (recommended)' if v.number == recommended else ''}"
+            for v in versions
+        ]
+        answer = await deps.reporter.ask(
+            Ask(
+                text="Choose among the attached versions, or analyse again?",
+                body="\n".join(lines),
+                options=(self.CHOOSE, self.AGAIN),
+                default=self.CHOOSE,
+            )
+        )
+        return answer.value == self.CHOOSE
 
     async def run(self, ctx: Context) -> DecideNode:
         await self.execute(ctx)
