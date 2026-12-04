@@ -96,7 +96,11 @@ flowchart TD
     C --> D{All readable?}
     D -- no --> X2[Stop: name the ticket]
     D -- yes --> E[Status S1]
-    E --> F[Analysis agent writes versions, may ask]
+    E --> V{Versions attached, none accepted?}
+    V -- no --> F[Analysis agent writes versions, may ask]
+    V -- yes --> W{Choose among them?}
+    W -- analyse again --> F
+    W -- choose --> H
     F --> G[Attach logic_1..N, write the Analysis]
     G --> H{Developer decides}
     H -- picks --> I{Accept?}
@@ -113,7 +117,7 @@ flowchart TD
 
 1. Read the ticket and its project fields. Refuse a ticket that is not a Feature, Bug or Maintenance, is not at S0, is blocked, or already has units. Read the tickets it names under `Builds on`: one that cannot be read stops the run and is named. These bodies, with the M's, are all the analysis agent is given.
 2. Move the M to S1.
-3. **Write the versions.** The analysis agent reads the M, the tickets it builds on and the code, and writes two to four complete versions of the logic. Each is attached to the M as `logic_<n>.md`, numbered after the files already there and never reusing a number. The Analysis section holds the decision and a comparison table that links each file. The Solution is untouched. The agent has no tool to search tickets.
+3. **Write the versions.** When `logic_<n>.md` files are already attached and no version was accepted (the Solution does not start with `**Selected:**`), the run first asks whether to choose among them or to analyse again. Choosing is the default and goes straight to step 4 with the attached files and the recommendation in the Analysis, without running the analysis agent. The question is a decision, so `--auto` does not answer it. Otherwise the analysis agent reads the M, the tickets it builds on and the code, and writes two to four complete versions of the logic. Each is attached to the M as `logic_<n>.md`, numbered after the files already there and never reusing a number. The Analysis section holds the decision and a comparison table that links each file. The Solution is untouched. The agent has no tool to search tickets.
 4. **Choose a version.** The developer picks a file (the recommended one is preselected), gives another idea, gives a note on a version, or stops. An idea or a note is written by the agent as a new numbered file and the Analysis is written again; an earlier file is never overwritten. A picked version is shown and accepted or not. There is no limit on the rounds, and `--auto` never answers these questions. Stopping keeps the files and puts the M back to S0.
 5. **Write the Solution.** The accepted version's flow, rules, edge and failure cases and constraints are copied into the Solution, with the constraints as one numbered list. The files stay attached as the record of what was offered. The unit flow reads the logic from the Solution and never from a file.
 6. **Propose the units.** The Delegator splits the Solution into units: a type, a size (XS or S), one aspect, the constraints each carries by number, what it depends on and a Component, and a ticket body in the unit template. The answer is checked before it is shown: its template, the constraints it cites and the order of its dependencies.
@@ -122,7 +126,7 @@ flowchart TD
 
 **The feedback loop.** The analysis agent has the question tools. It asks one question at a time, only about a point that changes the logic and that the ticket cannot settle, with its reason and its own suggestion. There is no limit on the questions, and they are asked also with `--auto`. Each question and answer is added to the Questions and answers table in the M's Details. The Delegator has no question tool and asks nothing.
 
-**Open.** What happens to an M left in S1 when the process is killed and not stopped by a question. Files from an earlier run stay attached and a later run continues their numbering.
+**Open.** What happens to an M left in S1 when the process is killed and not stopped by a question. Files from an earlier run stay attached: a later run offers them, and continues their numbering when it analyses again.
 
 ## Changing a unit's steps
 
