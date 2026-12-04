@@ -1,6 +1,7 @@
 """Identify committed files that should stay out of an experiment."""
 
 import re
+from collections.abc import Callable
 from pathlib import PurePosixPath
 
 _ENVIRONMENT = re.compile(r"\.env(rc)?([._-].*)?")
@@ -27,8 +28,11 @@ _CREDENTIAL_PATTERN = re.compile(
 _CREDENTIAL_PATHS = {(".docker", "config.json"), (".kube", "config")}
 
 
-def holds_secrets(path: PurePosixPath, data: bytes) -> bool:
-    """Match conventional secret file names, allowing empty example environment files."""
+def holds_secrets(path: PurePosixPath, read: Callable[[], bytes]) -> bool:
+    """Match conventional secret file names, allowing empty example environment files.
+
+    `read` returns the file's contents and is called only for an example environment file.
+    """
     name = path.name.casefold()
     if (
         name in _KEY_NAMES
@@ -43,10 +47,13 @@ def holds_secrets(path: PurePosixPath, data: bytes) -> bool:
     if _EXAMPLE_PARTS.isdisjoint(re.split(r"[._-]", name)):
         return True
     try:
-        lines = data.decode("utf-8-sig").splitlines()
+        # Only a line feed ends a line for a shell: splitlines() would also split on others.
+        lines = [line.removesuffix("\r") for line in read().decode("utf-8-sig").split("\n")]
     except UnicodeDecodeError:
         return True
     return any(
-        line.strip() and not line.lstrip().startswith("#") and not _EMPTY_ASSIGNMENT.fullmatch(line)
+        line.strip(" \t")
+        and not line.lstrip(" \t").startswith("#")
+        and not _EMPTY_ASSIGNMENT.fullmatch(line)
         for line in lines
     )

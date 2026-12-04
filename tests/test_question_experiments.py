@@ -2,7 +2,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest.mock import AsyncMock, MagicMock
 
 import pygit2
@@ -12,6 +12,7 @@ from fugue.config import ExperimentConfig
 from fugue.core.agents.adapter import AgentSession
 from fugue.core.agents.conversation import ConversationSave, ConversationThread
 from fugue.core.agents.experiment_sandbox import ExperimentSandbox
+from fugue.core.agents.experiment_secrets import holds_secrets
 from fugue.core.agents.tools import WriteConfirmation
 from fugue.core.github import Github
 from fugue.core.reporting import (
@@ -85,11 +86,15 @@ def test_secret_files_left_out(tmp_path: Path) -> None:
     author = pygit2.Signature("Developer", "developer@example.com")
     included = {
         ".env.example": b"KEY=\n",
+        "crlf/.env.example": b"# note\r\nKEY=\r\nEMPTY=''\r\n",
+        "comment/.env.example": b"# note\rKEY=value\n",
         "app/.env-dist": b"\xef\xbb\xbf# Environment\nexport KEY = \"\" # optional\nEMPTY=''\n",
         "app/secrets.py": b"KEY = 'value'\n",
         "id_ed25519.pub": b"public key\n",
     }
     excluded = {
+        "unicode/.env.example": "KEY=\u2028value\n".encode(),
+        "carriage-return/.env.example": b"KEY=\rvalue\n",
         ".env": b"KEY=abc\n",
         "app/.ENV": b"KEY=abc\n",
         ".env.sample": b"KEY=abc\n",
@@ -141,6 +146,18 @@ def test_secret_files_left_out(tmp_path: Path) -> None:
     ExperimentSandbox(directory, b"")._prepare(root)
     assert (directory / "workspace" / "repo" / ".env.example").is_file()
     assert not (directory / "workspace" / "repo" / "new.pem").exists()
+
+
+def test_contents_read_only_for_examples() -> None:
+    read = MagicMock(return_value=b"KEY=\n")
+
+    assert not holds_secrets(PurePosixPath("README.md"), read)
+    assert holds_secrets(PurePosixPath(".env"), read)
+    assert holds_secrets(PurePosixPath("id_rsa"), read)
+    read.assert_not_called()
+
+    assert not holds_secrets(PurePosixPath(".env.example"), read)
+    read.assert_called_once_with()
 
 
 @pytest.mark.parametrize(

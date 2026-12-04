@@ -152,8 +152,9 @@ for family, address in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:d
     @staticmethod
     def _blob_holds_secrets(path: PurePosixPath, entry: pygit2.Blob) -> bool:
         # A symlink target can look like an empty assignment, but it is not an example file.
-        data = b"\0" if entry.filemode == pygit2.GIT_FILEMODE_LINK else entry.data
-        return holds_secrets(path, data)
+        return holds_secrets(
+            path, lambda: b"\0" if entry.filemode == pygit2.GIT_FILEMODE_LINK else entry.data
+        )
 
     @classmethod
     def _copy_tree(cls, tree: pygit2.Tree, directory: Path, prefix: PurePosixPath) -> None:
