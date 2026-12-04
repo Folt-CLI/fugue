@@ -29,6 +29,7 @@ from fugue.core.reporting import (
     Select,
     ToolAction,
 )
+from fugue.core.reporting.questions import WRITE_CONFIRMATION
 from fugue.errors import AgentError, FlowError
 
 
@@ -169,7 +170,11 @@ class ConversationThread:
             and self._interruption is None
         ):
             question = pending.event.question
-            if isinstance(question, Ask | Select) and text.strip() in question.options:
+            if (
+                isinstance(question, Ask | Select)
+                and WRITE_CONFIRMATION not in question.tags
+                and text.strip() in question.options
+            ):
                 answer = Answer(values=(text.strip(),))
             else:
                 answer = Answer(values=(text,), other=not isinstance(question, Chat))
@@ -185,7 +190,7 @@ class ConversationThread:
         if not isinstance(question, Ask | Select | Chat | Form):
             raise FlowError("This kind of question is not supported in a conversation.")
         if not self._replying or self._ending or self._interruption is not None:
-            raise FlowError("The question was withdrawn unanswered.")
+            return self._withdrawn_answer(question)
         if self._question is not None:
             raise FlowError("This thread already has a question. Ask again after it is answered.")
         event = ConversationQuestion(thread=self._name, question_id=uuid4().hex, question=question)
@@ -201,8 +206,14 @@ class ConversationThread:
             if self._question is pending:
                 await self._resolve_question(pending, None)
         if answer is None:
-            raise FlowError("The question was withdrawn unanswered.")
+            return self._withdrawn_answer(question)
         return answer
+
+    @staticmethod
+    def _withdrawn_answer(question: Question) -> Answer:
+        if WRITE_CONFIRMATION in question.tags:
+            return Answer()
+        raise FlowError("The question was withdrawn unanswered.")
 
     async def answer_question(self, question_id: str, answer: Answer) -> bool:
         """Submit a choice or form answer for the displayed question."""

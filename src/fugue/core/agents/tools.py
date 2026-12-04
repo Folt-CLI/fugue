@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from fugue.core.agents.prompts import Role
 from fugue.core.reporting import Answer, Ask, Chat, Form, Question, Select
+from fugue.core.reporting.questions import WRITE_CONFIRMATION
 from fugue.errors import FlowError
 
 type Handler = Callable[[dict[str, Any]], Awaitable[str]]
@@ -128,6 +129,35 @@ class ReadyInput(_Input):
 
 class QuestionReporter(Protocol):
     async def ask(self, question: Question) -> Answer: ...
+
+
+class WriteConfirmation:
+    """Let a Question conversation tool preview and confirm one proposed write."""
+
+    def __init__(self, reporter: QuestionReporter, agent: str) -> None:
+        self._reporter = reporter
+        self._agent = agent
+
+    async def run(self, text: str, preview: str, perform: Callable[[], Awaitable[str]]) -> str:
+        """Run the write shown in the preview only after the developer chooses Confirm."""
+        if not preview.strip():
+            raise FlowError("A proposed write needs a preview.")
+        answer = await self._reporter.ask(
+            Ask(
+                text=text,
+                body=preview,
+                tags=(WRITE_CONFIRMATION,),
+                asked_by=self._agent,
+                options=("confirm", "decline"),
+                default="decline",
+                other="Write a note",
+            )
+        )
+        if answer.other:
+            return json.dumps({"status": "note", "note": answer.value}, ensure_ascii=False)
+        if answer.values == ("confirm",) and not answer.answers:
+            return await perform()
+        return json.dumps({"status": "declined"})
 
 
 class UserTools:
