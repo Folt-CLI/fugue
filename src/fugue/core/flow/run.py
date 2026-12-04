@@ -239,6 +239,11 @@ class Run:
         finally:
             self._flow_conversation = False
 
+    def queue_conversation_reference(self, label: str, content: str) -> None:
+        """Supply reference material to the ongoing flow conversation."""
+        if self._flow_conversation and self._conversation is not None:
+            self._conversation.queue_reference(label, content)
+
     def prepare_conversation_writes(
         self,
         path: Path,

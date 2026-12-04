@@ -1,12 +1,13 @@
-"""Preview and queue experiments during a Question conversation."""
+"""Run accepted experiments and deliver their reports during a Question conversation."""
 
 import asyncio
 import json
 from collections import deque
+from collections.abc import Callable
 from functools import partial
-from pathlib import Path
 from typing import Any
 
+from githubkit.exception import RequestError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from fugue.config import ExperimentConfig
@@ -14,13 +15,15 @@ from fugue.core.agents.conversation_agent import QuestionConversationAgent
 from fugue.core.agents.experiment_agent import (
     ExperimentAgent,
     ExperimentDescription,
+    ExperimentReport,
     ExperimentStatus,
 )
 from fugue.core.agents.tools import QuestionReporter, Tool
+from fugue.core.github import Github
 from fugue.core.reporting import Answer, Ask, ConversationOutput, Reporter
 from fugue.core.reporting.questions import WRITE_CONFIRMATION
 from fugue.core.work.question.context import QuestionContext
-from fugue.errors import ConfigError
+from fugue.errors import ConfigError, GitHubError
 
 
 class ExperimentProposal(BaseModel):
@@ -33,13 +36,23 @@ class ExperimentProposal(BaseModel):
 class QuestionExperiments:
     """Run accepted experiments in order without blocking the conversation."""
 
-    def __init__(self, repository: Path, reporter: Reporter) -> None:
-        self._repository = repository
+    def __init__(
+        self,
+        github: Github,
+        number: int,
+        reporter: Reporter,
+        deliver: Callable[[str, str], None],
+    ) -> None:
+        self._github = github
+        self._question = number
         self._reporter = reporter
+        self._deliver = deliver
         self._last_number = 0
         self._pending: deque[tuple[int, ExperimentDescription, ExperimentConfig]] = deque()
         self._worker: asyncio.Task[None] | None = None
+        self._active: asyncio.Task[ExperimentReport] | None = None
         self._closed = False
+        self._discard_active_report = False
 
     def resume_from(self, context: QuestionContext) -> None:
         self._last_number = max(
@@ -115,21 +128,58 @@ class QuestionExperiments:
     async def _run(self) -> None:
         while self._pending:
             number, description, config = self._pending.popleft()
-            report = await ExperimentAgent(self._repository, config).run(description)
-            if report.status is ExperimentStatus.FAILED and not self._closed:
-                reason = f" {report.reason}" if report.reason else ""
-                await self._reporter.report(
-                    ConversationOutput(
-                        thread=QuestionConversationAgent.name,
-                        text=f"Experiment {number} failed.{reason}",
-                        notice=True,
-                    )
+            agent = ExperimentAgent(self._github.repository.root, config)
+            self._active = asyncio.create_task(agent.run(description))
+            try:
+                report = await self._active
+            except asyncio.CancelledError:
+                # A task cancelled before its first turn cannot return its own report.
+                report = ExperimentReport(
+                    status=ExperimentStatus.CANCELLED, learned="No findings were recorded."
                 )
+            finally:
+                self._active = None
+            if self._discard_active_report:
+                return
+            await self._publish(number, description, report)
+
+    async def _publish(
+        self, number: int, description: ExperimentDescription, report: ExperimentReport
+    ) -> None:
+        name = f"experiment_{number}.md"
+        sections = [
+            f"# Experiment {number}",
+            f"Status: {report.status.value}",
+            f"## What\n\n{description.what}",
+            f"## Why\n\n{description.why}",
+        ]
+        if description.addition:
+            sections.append(f"## Developer addition\n\n{description.addition}")
+        if report.reason:
+            sections.append(f"## Reason\n\n{report.reason}")
+        sections.append(f"## What was learned\n\n{report.learned}")
+        body = "\n\n".join(sections) + "\n"
+        label = name
+        try:
+            attached = await self._github.artifact.create(self._question, name, body)
+            if attached.url:
+                label = f"{name} ({attached.url})"
+        except (GitHubError, RequestError) as error:
+            label = f"{name} (attachment failed)"
+            await self._reporter.report(
+                ConversationOutput(
+                    thread=QuestionConversationAgent.name,
+                    text=f"Could not attach {name} to Question #{self._question}. {error}",
+                    notice=True,
+                )
+            )
+        self._deliver(label, body)
 
     async def close(self) -> None:
-        """Discard queued work and wait for the active experiment's cleanup."""
+        """Discard unfinished work and let any report already being published finish."""
         self._closed = True
         self._pending.clear()
+        if self._active is not None:
+            self._discard_active_report = self._active.cancel()
         if self._worker is not None:
-            self._worker.cancel()
-            await asyncio.gather(self._worker, return_exceptions=True)
+            await asyncio.shield(self._worker)

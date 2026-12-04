@@ -84,12 +84,14 @@ class QuestionFlow(Flow[WorkConfig, QuestionState, WorkResult]):
     start = OpenQuestionNode
 
     def configure_run(self, run: Run, state: QuestionState) -> None:
-        state.experiments = QuestionExperiments(self.github.repository.root, run.reporter)
         tickets = QuestionTicketTools(self.github, state)
         save = ConversationSave()
         lock = Lock()
         # An error can arrive after a write took effect. Only the developer can retry it.
         write_github = Github(self.github.config, self.github.repository, auto_retry=False)
+        state.experiments = QuestionExperiments(
+            write_github, state.number, run.reporter, run.queue_conversation_reference
+        )
         status = QuestionStatus(write_github, self.config, run.reporter)
         m_tickets = QuestionMTicketTools(write_github, state, self.config, lock, status)
         affected = AffectedMTicketTools(write_github, state, self.config, lock, m_tickets)
