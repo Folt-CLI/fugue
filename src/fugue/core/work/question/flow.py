@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from asyncio import Lock
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pydantic_graph import End, GraphRunContext
 
@@ -15,6 +15,7 @@ from fugue.core.reporting import Ask, OutlineChanged, PlannedStep, Reporter, Tic
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.question.affected_m_tools import AffectedMTicketTools
 from fugue.core.work.question.context import QuestionContext
+from fugue.core.work.question.experiments import QuestionExperiments
 from fugue.core.work.question.idea_tools import QuestionIdeaTools
 from fugue.core.work.question.lock import TicketLock
 from fugue.core.work.question.m_ticket_tools import QuestionMTicketTools
@@ -28,52 +29,62 @@ Deps = FlowDeps[WorkConfig]
 
 
 @dataclass
-class OpenQuestionNode(Step[TicketState, Deps, WorkResult]):
+class QuestionState(TicketState):
+    experiments: QuestionExperiments = field(init=False, repr=False)
+
+
+@dataclass
+class OpenQuestionNode(Step[QuestionState, Deps, WorkResult]):
     """Reopen a closed Question after confirmation and show the ticket."""
 
     name = "Open the Question"
     checkpoint = False
 
-    async def act(self, state: TicketState, deps: Deps) -> str:
+    async def act(self, state: QuestionState, deps: Deps) -> str:
         if state.read_ticket.state == "closed":
             state.ticket = await deps.github.issue.reopen(state.number)
         ticket = state.read_ticket
         await deps.reporter.report(TicketRead(repository=deps.github.slug, ticket=ticket))
         return f"#{ticket.number} {ticket.title}"
 
-    async def run(self, ctx: GraphRunContext[TicketState, Deps]) -> DiscussQuestionNode:
+    async def run(self, ctx: GraphRunContext[QuestionState, Deps]) -> DiscussQuestionNode:
         await self.execute(ctx)
         return DiscussQuestionNode()
 
 
 @dataclass
-class DiscussQuestionNode(Step[TicketState, Deps, WorkResult]):
+class DiscussQuestionNode(Step[QuestionState, Deps, WorkResult]):
     name = "Discuss the Question"
     checkpoint = False
 
-    async def act(self, state: TicketState, deps: Deps) -> str:
+    async def act(self, state: QuestionState, deps: Deps) -> str:
         context = await QuestionContext.read(deps.github, deps.config, state.read_ticket)
+        state.experiments.resume_from(context)
         status = QuestionStatus(deps.github, deps.config, deps.reporter)
         async with status.during_conversation(context):
-            await deps.converse(
-                f"Talk through Question #{state.number} with the developer.",
-                context=context.model_dump_json(),
-            )
+            try:
+                await deps.converse(
+                    f"Talk through Question #{state.number} with the developer.",
+                    context=context.model_dump_json(),
+                )
+            finally:
+                await state.experiments.close()
         return "The developer ended the conversation."
 
-    async def run(self, ctx: GraphRunContext[TicketState, Deps]) -> End[WorkResult]:
+    async def run(self, ctx: GraphRunContext[QuestionState, Deps]) -> End[WorkResult]:
         await self.execute(ctx)
         return End(WorkResult(repository=ctx.deps.github.slug, ticket=ctx.state.read_ticket))
 
 
-class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
+class QuestionFlow(Flow[WorkConfig, QuestionState, WorkResult]):
     name = "question"
     config_type = WorkConfig
-    state_type = TicketState
+    state_type = QuestionState
     result_type = WorkResult
     start = OpenQuestionNode
 
-    def configure_run(self, run: Run, state: TicketState) -> None:
+    def configure_run(self, run: Run, state: QuestionState) -> None:
+        state.experiments = QuestionExperiments(self.github.repository.root, run.reporter)
         tickets = QuestionTicketTools(self.github, state)
         save = ConversationSave()
         lock = Lock()
@@ -95,6 +106,7 @@ class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
             *m_tickets.tools(reporter),
             *affected.tools(reporter),
             *notes.tools(reporter),
+            *state.experiments.tools(reporter),
         )
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
@@ -128,7 +140,10 @@ class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
                     )
                 )
                 return await self.execute(
-                    TicketState(number=number, ticket=ticket), reporter, f"#{number}", run_id=run_id
+                    QuestionState(number=number, ticket=ticket),
+                    reporter,
+                    f"#{number}",
+                    run_id=run_id,
                 )
 
     def _require_screen(self, number: int, reporter: Reporter) -> None:
