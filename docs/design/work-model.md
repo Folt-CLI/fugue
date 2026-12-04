@@ -134,7 +134,7 @@ The agreed status values are `S0: To Do`, `S1: In Analysis`, `S2: Ready for Impl
 
 - **Agreed.** Analysis is the work before implementation, and its kind depends on the tier: the interview for an L, the logic for an M, the plan for a unit. So S1 In Analysis means "the interview, the logic or the plan is being done", and S2 Ready for Implementation means it is done.
 - **Built.** A unit moves S1 while it is planned, S2 once its plan is written, S3 while it is implemented, S4 while it is reviewed (S only), and S5 when it is merged (the project's workflows set that). The checkpoint before each step makes S2 a real stop: the run waits there for a yes, so the plan can be read first. The values are settings (`work.analysis_status`, `work.ready_status`, `work.started_status`, `work.review_status`), and so is the field's name (`work.status_field`).
-- **Built.** `fugue work` starts only on a ticket that is `S0: To Do` (`work.todo_status`). Anything else is refused.
+- **Built.** `fugue work` starts only on a ticket that is `S0: To Do` (`work.todo_status`). A unit that is `S3: In Implementation` or `S4: In Review` can be continued when the developer says yes. Anything else is refused.
 - **Open.** A better flow based on the status, such as continuing a ticket that is S2, is for later.
 - **Agreed.** An L and an M are S1 while the interview or the logic runs and S2 once the M list or the units exist. An M is S3 on its first unit, S4 when its pull request is ready, S5 when merged. Not built.
 

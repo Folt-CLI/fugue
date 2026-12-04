@@ -42,6 +42,10 @@ class UnitAgents(ABC):
     async def review(self, state: "UnitState", reporter: Reporter) -> Review:
         """Read the unit's commits and report what blocks them."""
 
+    async def open_findings(self, state: "UnitState") -> tuple[str, ...]:
+        """The review findings still open on the unit's pull request, for a continued run."""
+        return ()
+
     async def custom(
         self, state: "UnitState", step: CustomAgentStep, name: str, reporter: Reporter
     ) -> str:

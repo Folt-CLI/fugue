@@ -21,9 +21,11 @@ class UnitState(WorktreeState):
     `size` (XS or S) chooses the `pipeline`, the stages the run goes
     through once the worktree is ready. `agents` do the plan, the implementation and the review.
     `base_head` is the commit the branch was on before this run, and `commits` are the ones
-    the agent made on top of it. `feedback` is what the next implementation has to fix, and
-    `reason` says in a line why the run goes back (it is empty when nothing failed). `lock` is
-    held while the run works in the worktree."""
+    the agent made on top of it. When `continuing` a stopped run, `base_head` is the commit
+    before the unit's first commit, `commits` include those of earlier runs, and `others` are the
+    commits after `base_head` that are not this unit's. `feedback` is what the next
+    implementation has to fix, and `reason` says in a line why the run goes back (it is empty when
+    nothing failed). `lock` is held while the run works in the worktree."""
 
     parent: Ticket | None = None
     lock: BranchLock | None = None
@@ -44,6 +46,8 @@ class UnitState(WorktreeState):
     commits: list[CommitInfo] = field(default_factory=list)
     format_tries: dict[int, int] = field(default_factory=dict)
     base_head: str = ""
+    continuing: bool = False
+    others: frozenset[str] = frozenset()
     feedback: str = ""
     reason: str = ""
     plan: str = ""

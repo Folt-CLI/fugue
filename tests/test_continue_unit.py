@@ -1,0 +1,438 @@
+import asyncio
+import os
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pygit2
+import pytest
+
+from fugue.core.agents import AgentRunner, Job, Prompts, Role
+from fugue.core.github import Github
+from fugue.core.gitops import Repository
+from fugue.core.reporting import Answer, Ask, Question, SilentReporter
+from fugue.core.work.config import WorkConfig
+from fugue.core.work.result import WorkResult
+from fugue.core.work.unit.flow import UnitFlow
+from fugue.core.work.unit.sdk_agents import SdkUnitAgents
+from fugue.errors import FlowError, FlowStopped, RepositoryError
+from fugue.models import (
+    Artifact,
+    FieldChange,
+    ProjectItem,
+    PullRequest,
+    ReviewThread,
+    ThreadComment,
+    Ticket,
+)
+
+NOW = datetime(2026, 12, 1, tzinfo=UTC)
+UNIT = 5
+FINDING = "**Blocking** the table is never closed"
+
+
+def ticket(number: int, issue_type: str) -> Ticket:
+    return Ticket(
+        number=number,
+        title=f"Ticket {number}",
+        issue_type=issue_type,
+        state="open",
+        updated_at=NOW,
+        url=f"https://github.com/Folt-CLI/fugue/issues/{number}",
+    )
+
+
+def commit_file(path: Path, name: str, unit: int = UNIT, tag: str = "Task") -> str:
+    """Commit a new file in the checkout at `path`, as a unit's agent would."""
+    repo = pygit2.Repository(str(path))
+    (path / name).write_text(f"{name}\n", encoding="utf-8")
+    repo.index.read()
+    repo.index.add(name)
+    repo.index.write()
+    author = pygit2.Signature("Developer", "developer@example.com")
+    message = f"{tag}[#{unit}]: add {name}\n\nSummary: add a file."
+    tree = repo.index.write_tree()
+    return str(repo.create_commit("HEAD", author, author, message, tree, [repo.head.target]))
+
+
+def push(path: Path, branch: str) -> None:
+    repo = pygit2.Repository(str(path))
+    repo.remotes["origin"].push([f"refs/heads/{branch}:refs/heads/{branch}"])
+
+
+class Developer(SilentReporter):
+    """Answers the questions of a run: whether to continue it, and whether to fix."""
+
+    def __init__(self, *, resume: str = "yes", fix: str = "no") -> None:
+        self.resume = resume
+        self.fix = fix
+        self.asked: list[Ask] = []
+
+    async def ask(self, question: Question) -> Answer:
+        assert isinstance(question, Ask)
+        self.asked.append(question)
+        if question.text.endswith("Continue it?"):
+            return Answer(values=(self.resume,))
+        if question.text.endswith("Continue with fixing?"):
+            return Answer(values=(self.fix,))
+        return Answer(values=("yes",))
+
+
+class Project:
+    """A repository with an origin, and the GitHub around one unit of Size S."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        origin = tmp_path / "origin.git"
+        pygit2.init_repository(str(origin), bare=True, initial_head="develop")
+        self.root = tmp_path / "clone"
+        repo = pygit2.init_repository(str(self.root), initial_head="develop")
+        repo.config["user.name"] = "Developer"
+        repo.config["user.email"] = "developer@example.com"
+        author = pygit2.Signature("Developer", "developer@example.com")
+        tree = repo.index.write_tree()
+        repo.create_commit("HEAD", author, author, "Initial[#1]: start", tree, [])
+        repo.remotes.create("origin", str(origin))
+        push(self.root, "develop")
+        self.origin = pygit2.Repository(str(origin))
+
+        self.config = WorkConfig(base_branch="develop", record_runs=False, ci_grace=0)
+        self.status = self.config.todo_status
+        self.parent: Ticket | None = None
+        self.plan: str | None = None
+        self.threads: list[ReviewThread] = []
+        self.pull: PullRequest | None = None
+        self.jobs: list[Job] = []
+        self.steps: list[Callable[[Path], object]] = []
+        self.verdicts: list[bool] = []
+
+        github = MagicMock(spec=Github)
+        github.slug = "Folt-CLI/fugue"
+        github.repository = Repository(root=self.root, owner="Folt-CLI", name="fugue")
+        github.config = MagicMock(project=1)
+        github.config.token.get_secret_value.return_value = "token"
+        github.issue = SimpleNamespace(
+            get=AsyncMock(return_value=ticket(UNIT, "Task")),
+            blocked_by=AsyncMock(return_value=[]),
+            parent=AsyncMock(side_effect=lambda number: self.parent),
+        )
+        github.project = SimpleNamespace(
+            details=AsyncMock(side_effect=self._item),
+            item=AsyncMock(side_effect=self._item),
+            set=AsyncMock(side_effect=self._set),
+        )
+        github.artifact = SimpleNamespace(
+            find=AsyncMock(side_effect=self._find), put=AsyncMock(side_effect=self._put)
+        )
+        github.pr = SimpleNamespace(
+            for_branch=AsyncMock(side_effect=lambda branch: self.pull),
+            create=AsyncMock(side_effect=self._create),
+            edit=AsyncMock(side_effect=lambda number, body: self.pull),
+            checks=AsyncMock(return_value=[]),
+        )
+        github.review = SimpleNamespace(threads=AsyncMock(side_effect=lambda number: self.threads))
+        self.github = github
+
+    def run(self, developer: Developer, **config: Any) -> WorkResult:
+        runner = MagicMock(spec=AgentRunner, run=AsyncMock(side_effect=self._agent))
+        flow = UnitFlow(
+            self.github,
+            self.config.model_copy(update=config),
+            SdkUnitAgents(runner, Prompts(), self.github),
+        )
+        return asyncio.run(flow.run(UNIT, developer))
+
+    def inputs(self, role: Role) -> list[str]:
+        return [job.input for job in self.jobs if job.role is role]
+
+    @property
+    def branch(self) -> str:
+        owner = self.parent.number if self.parent else UNIT
+        kind = "feature" if self.parent else "task"
+        return f"{kind}/{owner}-ticket-{owner}"
+
+    @property
+    def worktree(self) -> Path:
+        return self.root / ".worktrees" / self.branch
+
+    def local_head(self) -> str:
+        return str(pygit2.Repository(str(self.worktree)).head.target)
+
+    def remote_head(self) -> str:
+        return str(self.origin.lookup_reference(f"refs/heads/{self.branch}").target)
+
+    # ----- the fakes -----
+
+    def _item(self, number: int) -> ProjectItem:
+        return ProjectItem(
+            id=1, kind="issue", title="Ticket", fields={"Status": self.status, "Size": "S"}
+        )
+
+    def _set(self, number: int, field: str, to: str) -> FieldChange:
+        if number == UNIT:
+            self.status = to
+        return FieldChange(issue=number, field=field, value=to)
+
+    def _find(self, number: int, name: str) -> Artifact | None:
+        if self.plan is None:
+            return None
+        return Artifact(
+            number=1, id=1, type="plan", name=name, body=self.plan, url="https://example.com"
+        )
+
+    def _put(self, number: int, name: str, body: str, **_: object) -> Artifact:
+        self.plan = body
+        found = self._find(number, name)
+        assert found is not None
+        return found
+
+    def _create(self, title: str, body: str, *, head: str, base: str) -> PullRequest:
+        self.pull = PullRequest(
+            number=9,
+            title=title,
+            body=body,
+            state="open",
+            head=head,
+            base=base,
+            sha="",
+            updated_at=NOW,
+            url="https://github.com/Folt-CLI/fugue/pull/9",
+        )
+        return self.pull
+
+    async def _agent(self, job: Job, reporter: object) -> str:
+        self.jobs.append(job)
+        if job.role is Role.PLAN:
+            return "# Plan\n\nAdd the files."
+        if job.role is Role.IMPLEMENTATION:
+            if self.steps:
+                self.steps.pop(0)(job.cwd)
+            return "done"
+        blocked = self.verdicts.pop(0) if self.verdicts else False
+        thread = ReviewThread(
+            id="thread-1",
+            resolved=not blocked,
+            path="first.txt",
+            line=1,
+            comments=(ThreadComment(id=1, author="reviewer", body=FINDING),),
+        )
+        self.threads = [thread]
+        return "## Non-blocking\n"
+
+
+def add(name: str, **kwargs: Any) -> Callable[[Path], str]:
+    return lambda path: commit_file(path, name, **kwargs)
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Project:
+    # Settings of this repository or of the developer must not reach the run.
+    for name in [name for name in os.environ if name.startswith("FUGUE_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    return Project(tmp_path)
+
+
+def stop_at_review(project: Project) -> None:
+    """A first run that commits, pushes and stops at the fix question after the review."""
+    project.steps = [add("first.txt")]
+    project.verdicts = [True]
+    with pytest.raises(FlowStopped):
+        project.run(Developer())
+    project.jobs.clear()
+
+
+def test_stopped_at_fix(project: Project) -> None:
+    stop_at_review(project)
+    assert project.status == project.config.review_status
+    project.steps = [add("second.txt")]
+
+    project.run(Developer())
+
+    assert project.inputs(Role.PLAN) == []
+    (implementation,) = project.inputs(Role.IMPLEMENTATION)
+    assert "Add the files." in implementation
+    assert f"# Fix this\n\n[conversation thread-1] first.txt:1\n  reviewer: {FINDING}" in (
+        implementation
+    )
+    (review,) = project.inputs(Role.REVIEWER)
+    assert "+first.txt" in review
+    assert "+second.txt" in review
+    assert project.status == project.config.done_status
+    assert project.remote_head() == project.local_head()
+
+
+def test_answer_no(project: Project) -> None:
+    project.status = project.config.started_status
+    developer = Developer(resume="no")
+
+    with pytest.raises(FlowStopped):
+        project.run(developer)
+
+    assert [question.text for question in developer.asked][-1] == (
+        f"#{UNIT} is {project.config.started_status}. Continue it?"
+    )
+    assert not (project.root / ".git" / "fugue").exists()
+    assert not (project.root / ".worktrees").exists()
+    assert project.status == project.config.started_status
+    project.github.project.set.assert_not_awaited()
+    assert project.jobs == []
+
+
+def stop_at_gate(project: Project) -> None:
+    """A first run that commits and stops at a failed gate, before any push."""
+    project.config = project.config.model_copy(update={"gate": {"fixed": "test -f fixed.txt"}})
+    project.steps = [add("first.txt")]
+    with pytest.raises(FlowStopped):
+        project.run(Developer())
+    project.jobs.clear()
+
+
+def test_never_pushed(project: Project) -> None:
+    stop_at_gate(project)
+    project.steps = [add("fixed.txt")]
+
+    project.run(Developer())
+
+    (implementation,) = project.inputs(Role.IMPLEMENTATION)
+    assert "Add the files." in implementation
+    assert "# Fix this" not in implementation
+    assert project.status == project.config.done_status
+    assert project.remote_head() == project.local_head()
+
+
+def test_no_new_commit(project: Project) -> None:
+    stop_at_review(project)
+    project.threads = []
+    head = project.local_head()
+
+    project.run(Developer())
+
+    assert project.local_head() == head
+    assert project.status == project.config.done_status
+
+
+def test_changed_nothing(project: Project) -> None:
+    project.status = project.config.started_status
+    project.plan = "# Plan"
+
+    with pytest.raises(FlowError, match="changed nothing"):
+        project.run(Developer())
+
+
+def test_other_unit(project: Project) -> None:
+    project.parent = ticket(4, "Feature")
+    project.steps = [add("first.txt", tag="Feature")]
+    project.verdicts = [True]
+    with pytest.raises(FlowStopped):
+        project.run(Developer())
+    project.jobs.clear()
+    other = commit_file(project.worktree, "other.txt", unit=6, tag="Feature")
+    push(project.worktree, project.branch)
+    project.github.pr.checks.reset_mock()
+
+    project.run(Developer())
+
+    (review,) = project.inputs(Role.REVIEWER)
+    assert "+first.txt" in review
+    assert "other.txt" not in review
+    project.github.pr.checks.assert_awaited_once_with(9, sha=other)
+    assert project.status == project.config.done_status
+
+
+@pytest.mark.parametrize("worktree_kept", [True, False], ids=["worktree", "no-worktree"])
+def test_branch_ahead(worktree_kept: bool, project: Project) -> None:
+    stop_at_review(project)
+    local = commit_file(project.worktree, "unpushed.txt")
+    if not worktree_kept:
+        repo = pygit2.Repository(str(project.root))
+        name = project.branch.replace("/", "-")
+        project.worktree.rename(project.root.parent / "removed")
+        repo.lookup_worktree(name).prune(True)
+
+    project.run(Developer())
+
+    assert project.local_head() == local
+    assert project.remote_head() == local
+
+
+@pytest.mark.parametrize("problem", ["diverged", "uncommitted"])
+def test_refused_worktree(problem: str, project: Project) -> None:
+    stop_at_review(project)
+    if problem == "uncommitted":
+        (project.worktree / "leftover.txt").write_text("leftover", encoding="utf-8")
+        message = "uncommitted changes"
+    else:
+        remote = project.remote_head()
+        commit_file(project.worktree, "theirs.txt")
+        push(project.worktree, project.branch)
+        repo = pygit2.Repository(str(project.worktree))
+        repo.reset(pygit2.Oid(hex=remote), pygit2.enums.ResetMode.HARD)
+        commit_file(project.worktree, "ours.txt")
+        message = "diverged"
+    head = project.local_head()
+
+    with pytest.raises(RepositoryError, match=message):
+        project.run(Developer())
+
+    assert project.local_head() == head
+    assert project.jobs == []
+
+
+def test_todo_ahead(project: Project) -> None:
+    stop_at_review(project)
+    commit_file(project.worktree, "unpushed.txt")
+    project.status = project.config.todo_status
+
+    with pytest.raises(RepositoryError, match="commits that origin"):
+        project.run(Developer())
+
+
+def test_not_permission(project: Project) -> None:
+    project.status = project.config.review_status
+    developer = Developer(resume="no")
+
+    with pytest.raises(FlowStopped):
+        project.run(developer, auto=True)
+
+    (question,) = developer.asked
+    assert question.text.endswith("Continue it?")
+    assert question.options == ("yes", "no")
+    assert question.default == "no"
+    assert question.tags == ()
+
+
+def test_continued_twice(project: Project) -> None:
+    stop_at_review(project)
+    project.steps = [add("second.txt")]
+    project.verdicts = [True]
+    with pytest.raises(FlowStopped):
+        project.run(Developer())
+    project.jobs.clear()
+    project.steps = [add("third.txt")]
+
+    project.run(Developer())
+
+    (review,) = project.inputs(Role.REVIEWER)
+    for name in ("first.txt", "second.txt", "third.txt"):
+        assert f"+{name}" in review
+
+
+def test_missing_plan(project: Project) -> None:
+    project.status = project.config.started_status
+
+    with pytest.raises(FlowError, match=r"has no plan\.md"):
+        project.run(Developer())
+
+
+def test_other_status(project: Project) -> None:
+    project.status = project.config.done_status
+    developer = Developer()
+
+    with pytest.raises(FlowError, match=r"can be started, .* can be continued"):
+        project.run(developer)
+
+    assert developer.asked == []
