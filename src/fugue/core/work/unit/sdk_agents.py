@@ -132,7 +132,12 @@ class SdkUnitAgents(UnitAgents):
             raise FlowError("there is no pull request to review: the branch has not been pushed")
         plan = await self._github.artifact.find(unit.number, PLAN_NAME)
         token = self._github.config.token.get_secret_value()
-        diff = await Commits(worktree.path, token).diff_since(state.base_head)
+        commits = Commits(worktree.path, token)
+        diff = (
+            await commits.diff_of([commit.sha for commit in state.commits])
+            if state.others
+            else await commits.diff_since(state.base_head)
+        )
         state.reviews += 1
         template = self._prompts.review_response()
         job = Job(
@@ -151,6 +156,11 @@ class SdkUnitAgents(UnitAgents):
         answer = await self._runner.run(job, reporter)
         blocking = await self._open_blocking(pull.number)
         return Review(blocking=blocking, non_blocking=self._non_blocking(answer))
+
+    async def open_findings(self, state: "UnitState") -> tuple[str, ...]:
+        if state.pull is None:
+            return ()
+        return await self._open_blocking(state.pull.number)
 
     async def custom(
         self, state: "UnitState", step: CustomAgentStep, name: str, reporter: Reporter
