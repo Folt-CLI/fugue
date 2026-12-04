@@ -78,10 +78,10 @@ class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
         lock = Lock()
         # An error can arrive after a write took effect. Only the developer can retry it.
         creation_github = Github(self.github.config, self.github.repository, auto_retry=False)
-        affected = AffectedMTicketTools(creation_github, state, self.config, lock)
-        ideas = QuestionIdeaTools(self.github, state, save, lock, affected)
         status = QuestionStatus(creation_github, self.config, run.reporter)
         m_tickets = QuestionMTicketTools(creation_github, state, self.config, lock, status)
+        affected = AffectedMTicketTools(creation_github, state, self.config, lock, m_tickets)
+        ideas = QuestionIdeaTools(self.github, state, save, lock, affected)
 
         async def record(question: str, answer: str) -> None:
             await ideas.record_answer(run.reporter, question, answer)

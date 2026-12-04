@@ -37,13 +37,11 @@ class QuestionBody:
             + f"\n\n{self.M_HEADING}\n\n{self._m_table}"
         )
 
-    def with_m_row(self, solution: str, reference: str, row: str) -> str:
-        """Add a row to Solution, preserving any text outside the M tickets table."""
+    def with_m_row(self, solution: str, reference: str, row: str, *, replace: bool = False) -> str:
+        """Add or replace a row in Solution, preserving text outside the M tickets table."""
         heading = re.search(rf"^{re.escape(self.M_HEADING)}[ \t]*$", solution, re.M)
         if heading is None:
-            table = self._m_table
-            if not self._has_m_row(table, reference):
-                table += f"\n{row}"
+            table = self._with_row(self._m_table, reference, row, replace=replace)
             return "\n\n".join(filter(None, (solution, self.M_HEADING, table)))
 
         existing = re.match(
@@ -51,14 +49,20 @@ class QuestionBody:
         )
         if existing is None:
             raise ValueError("The Question's M tickets table has an unexpected format.")
-        if self._has_m_row(existing[0], reference):
-            return solution
+        table = self._with_row(existing[0], reference, row, replace=replace)
         end = heading.end() + existing.end()
-        return f"{solution[:end]}\n{row}{solution[end:]}"
+        return f"{solution[: heading.end()]}{table}{solution[end:]}"
 
     @staticmethod
-    def _has_m_row(table: str, reference: str) -> bool:
-        return any(line.startswith(f"| {reference} |") for line in table.splitlines())
+    def _with_row(table: str, reference: str, row: str, *, replace: bool) -> str:
+        prefix = f"| {reference} |"
+        lines = table.split("\n")
+        for index, line in enumerate(lines):
+            if line.startswith(prefix):
+                if replace:
+                    lines[index] = row
+                return "\n".join(lines)
+        return f"{table}\n{row}"
 
     @classmethod
     def replace(cls, body: str, preview: str) -> str:

@@ -3,7 +3,7 @@
 import json
 import re
 from asyncio import Lock
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Annotated, Any, Literal
@@ -35,19 +35,14 @@ class BuildsOn(BaseModel):
     reason: Paragraph = Field(description="What this M reuses from that ticket.")
 
 
-class MTicketDraft(BaseModel):
+class MTicketContent(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    based_on: str = Field(description="The current saved idea filename.")
     title: Paragraph
-    issue_type: Literal["Feature", "Bug", "Maintenance"]
     summary: str = Field(description="Summary content in Markdown, without its heading.")
     scope: str = Field(description="Scope content in Markdown, without its heading or links.")
     decisions: tuple[DecisionId, ...] = Field(min_length=1)
     builds_on: tuple[BuildsOn, ...] = ()
-    blocked_by: tuple[Annotated[int, Field(gt=0)], ...] = Field(
-        description="Blocking ticket numbers.", default=()
-    )
 
     @field_validator("summary", "scope")
     @classmethod
@@ -71,8 +66,34 @@ class MTicketDraft(BaseModel):
             f"## Summary\n\n{self.summary}\n\n## Scope\n\n{scope}"
             f"\n\n**Agreed in #{question}**\n\n{citations}"
             "\n\n## Analysis\n\n_Not analysed yet._\n\n## Solution\n\n_Not selected yet._"
-            "\n\n## Details\n\n_Pending._"
         )
+
+    def require_saved_decisions(self, idea: Artifact) -> None:
+        decisions = IdeaDecisions.read(idea.body, saved=True)
+        missing = set(self.decisions) - decisions.in_force.keys()
+        if missing:
+            ids = ", ".join(sorted(missing))
+            raise FlowError(
+                f"These decisions are absent from the current idea's decisions in force: {ids}."
+            )
+
+    def require_builds_on(self, question: int) -> None:
+        builds_on = GatherBuildsOn.numbers(self.body(question))
+        if question in builds_on:
+            raise FlowError("The Question cannot appear under Builds on for its M.")
+        if builds_on != list(dict.fromkeys(link.number for link in self.builds_on)):
+            raise FlowError("Give each Builds on ticket in its own draft field.")
+
+
+class MTicketDraft(MTicketContent):
+    based_on: str = Field(description="The current saved idea filename.")
+    issue_type: Literal["Feature", "Bug", "Maintenance"]
+    blocked_by: tuple[Annotated[int, Field(gt=0)], ...] = Field(
+        description="Blocking ticket numbers.", default=()
+    )
+
+    def body(self, question: int) -> str:
+        return super().body(question) + "\n\n## Details\n\n_Pending._"
 
     def row(self, reference: str) -> str:
         return QuestionBody.m_row(
@@ -85,6 +106,15 @@ class MTicketDraft(BaseModel):
 
 
 @dataclass
+class FollowUpReview:
+    source: Ticket
+    preview: str
+    recheck: Callable[[], Awaitable[None]]
+    leave_as_is: Callable[[], Awaitable[str]]
+    created: Callable[[], None]
+
+
+@dataclass
 class TicketCreation:
     draft: MTicketDraft
     parent: Ticket
@@ -92,6 +122,7 @@ class TicketCreation:
     ticket: Ticket | None = None
     child_finished: bool = False
     first_m: bool = False
+    follow_up: FollowUpReview | None = None
 
 
 class QuestionMTicketTools:
@@ -141,7 +172,7 @@ class QuestionMTicketTools:
         )
 
     async def _children(self) -> list[Ticket]:
-        children = await self._github.issue.sub_issues(self._state.number)
+        children = await self._github.issue.sub_issues(self._state.number, limit=None)
         return [child for child in children if Route.is_logic(child.issue_type)]
 
     @staticmethod
@@ -205,6 +236,24 @@ class QuestionMTicketTools:
         except (FlowError, ValueError) as error:
             return json.dumps({"error": str(error)})
 
+    async def propose_follow_up(
+        self, draft: MTicketDraft, review: FollowUpReview, confirmation: WriteConfirmation
+    ) -> str:
+        """Reuse M creation while the affected M review holds the Question's lock."""
+        if self._pending is not None:
+            return self._failure(
+                self._pending, "Ask the developer whether to retry the pending creation."
+            )
+        if review.source.number not in {link.number for link in draft.builds_on}:
+            raise FlowError(f"The follow-up must build on #{review.source.number}.")
+        parent = await self._parent()
+        idea = await self._saved_idea(draft)
+        children = await self._children()
+        self._require_uncovered(parent, draft, children)
+        return await self._preview(
+            TicketCreation(draft, parent, idea, follow_up=review), children, confirmation
+        )
+
     async def _parent(self) -> Ticket:
         parent = await self._github.issue.get(self._state.number)
         self._state.ticket = parent
@@ -218,13 +267,7 @@ class QuestionMTicketTools:
             raise FlowError(
                 "Read the current idea and save the draft's decisions before proposing it."
             )
-        decisions = IdeaDecisions.read(current.body, saved=True)
-        missing = set(draft.decisions) - decisions.in_force.keys()
-        if missing:
-            ids = ", ".join(sorted(missing))
-            raise FlowError(
-                f"These decisions are absent from the current idea's decisions in force: {ids}."
-            )
+        draft.require_saved_decisions(current)
         return current
 
     def _require_uncovered(
@@ -243,11 +286,7 @@ class QuestionMTicketTools:
                 or self._normal(existing) == scope
             ):
                 raise FlowError(f"Existing M ticket #{child.number} already matches this draft.")
-        builds_on = GatherBuildsOn.numbers(draft.body(parent.number))
-        if parent.number in builds_on:
-            raise FlowError("The Question cannot appear under Builds on for its M.")
-        if builds_on != list(dict.fromkeys(link.number for link in draft.builds_on)):
-            raise FlowError("Give each Builds on ticket in its own draft field.")
+        draft.require_builds_on(parent.number)
 
     async def _preview(
         self,
@@ -296,13 +335,28 @@ class QuestionMTicketTools:
         action = (
             f"Finish creating {reference}?" if retry else f"Create this M under #{parent.number}?"
         )
+        follow_up = creation.follow_up
+        if follow_up is not None:
+            number = follow_up.source.number
+            wait = f"This follow-up's units will wait until M #{number} is closed."
+            preview = (
+                f"{wait}\n\n{preview}" if retry else f"{follow_up.preview}\n\n{wait}\n\n{preview}"
+            )
+            if not retry:
+                action = f"Create this follow-up to M #{number}?"
+
+        async def create() -> str:
+            if follow_up is not None and creation.ticket is None:
+                await follow_up.recheck()
+            return await self._create(creation, parent, blockers, project, retry=retry)
+
         return await confirmation.run(
             action,
             preview,
-            partial(self._create, creation, parent, blockers, project, retry=retry),
+            create,
             confirm="retry" if retry else "create",
-            decline="cancel" if retry else "drop",
-            on_decline=on_drop,
+            decline="cancel" if retry else "leave as is" if follow_up else "drop",
+            on_decline=follow_up.leave_as_is if follow_up and not retry else on_drop,
         )
 
     async def _create(
@@ -364,6 +418,8 @@ class QuestionMTicketTools:
                     parent.number, body=Sections.put(parent.body, "Solution", updated)
                 )
             self._pending = None
+            if creation.follow_up is not None:
+                creation.follow_up.created()
             return json.dumps({"status": "created", "number": child.number, "url": child.url})
         except (FlowError, ValueError, GitHubError, RequestError) as error:
             if self._pending is creation:
