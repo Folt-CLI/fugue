@@ -156,10 +156,10 @@ are stripped and case-folded; blank entries are invalid.
 | Field under `[experiment]` | Environment variable | Default | Meaning |
 | --- | --- | --- | --- |
 | `max_turns` | `FUGUE_EXPERIMENT_MAX_TURNS` | `30` | Positive integer maximum number of agent turns per experiment |
-| `max_budget_usd` | `FUGUE_EXPERIMENT_MAX_BUDGET_USD` | `2.0` | Positive, finite spend limit in US dollars per experiment |
+| `max_budget_usd` | `FUGUE_EXPERIMENT_MAX_BUDGET_USD` | `2.0` | Positive, finite spend threshold in US dollars per experiment |
 | `model` | `FUGUE_EXPERIMENT_MODEL` | `"haiku"` | Lower-cost default for the experiment agent, set independently of the conversation agent |
 
-The turn and spend limits apply to each accepted experiment. Fugue runs experiments only when the sandbox and the provider’s per-experiment spend limit can be enforced. See [how experiments run](workflow.md#run-an-experiment).
+Fugue checks spend after each model call and stops the experiment once it reaches the threshold. The last call can cross the threshold. Fugue runs experiments only when it can isolate the sandbox and enforce the turn limit and spend checks. See [how experiments run](workflow.md#run-an-experiment).
 
 ## Repository policy
 

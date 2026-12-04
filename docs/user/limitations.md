@@ -98,7 +98,8 @@ GitHub Projects or repository process metadata. See
 
 - A crash, killed process or closed screen skips the end check. Talk since the last idea save cannot be recovered into the next conversation, and unfinished experiments are lost. Confirmed writes, answers already recorded in Details and reports already attached stay on the tickets. If the run was interrupted, a Status it already moved may also remain. Run `fugue work N` again to pick up from the saved material and clear abandoned experiment folders.
 - The ticket lock for `fugue work` covers local processes sharing the same user state directory, including runs from other checkouts of the same repository. It works on one machine and cannot prevent someone on another machine from working the same Question.
-- Experiments require Linux with Bubblewrap at `/usr/bin/bwrap`, a successful isolation check and a provider that can enforce the per-experiment spend limit. If Fugue cannot enforce the sandbox, turn limit or spend limit, the experiment does not run and Talk reports the reason.
+- Experiments require Linux with Bubblewrap at `/usr/bin/bwrap`, a successful isolation check and a provider that supports the per-experiment spend threshold. If Fugue cannot enforce isolation, the turn limit or the spend checks, the experiment does not run and Talk reports the reason.
+- Experiments cannot read committed environment files, private keys or credential files that Fugue recognises by their conventional names. Fugue copies example environment files only if they contain no values. A secret written inside ordinary code, a comment or an unconventionally named file is not detected.
 
 See [Work a Question](workflow.md#work-a-question) for the confirmation and recovery flow.
 

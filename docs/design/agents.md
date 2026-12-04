@@ -7,7 +7,7 @@ Work agents perform steps in a flow. The conversation agent talks with the devel
 | Role | Setting name | Tier | Reads | Writes | May ask the developer |
 | --- | --- | --- | --- | --- | --- |
 | Question conversation agent | | L, Question | the Question, current idea, answers, reports, M tickets, code, other tickets and public web results | confirmed idea saves, M ticket actions and ticket notes through core tools | yes, one point at a time |
-| Experiment agent | `experiment.model` | L, Question | the accepted proposal and a temporary copy of committed files | sandbox files and findings for a report | never |
+| Experiment agent | `experiment.model` | L, Question | the accepted proposal and a temporary copy of committed files with secret files omitted | sandbox files and findings for a report | never |
 | Logic (the analysis agent) | `logic` | M | the M, Builds on tickets, the parent Question's body and current idea when present, and code | versions as `logic_<n>.md` files and the Analysis | yes, one question at a time |
 | Delegator | `delegator` | M | the M ticket and its Solution | a list of unit tickets | never |
 | Plan | `plan` | S, XS | the ticket, the cited logic, code | the unit's plan | never |
@@ -110,9 +110,11 @@ The conversation agent has no shell access or tools to push, answer run question
 
 ### Experiment agent
 
-**Built.** The experiment agent gets `run_command` inside the sandbox and `record_finding` so observations survive an early stop. Each experiment starts from committed files in a throwaway directory without Git metadata or remotes. It can write inside that directory, run code and install Python packages through a public package relay. The sandbox blocks writes outside the directory, direct network access and developer credentials. The agent has no tools for starting other agents. Fugue never merges experiment code.
+**Built.** The experiment agent gets `run_command` inside the sandbox and `record_finding` so observations survive an early stop. Each experiment starts from committed files in a throwaway directory without Git metadata or remotes. Fugue leaves out conventionally named environment files, private keys and credential files. Example environment files are copied only if they contain no values. The preview names the files left out at proposal time, and the sandbox applies the same rule to HEAD at execution time.
 
-The experiment has its own lower-cost model setting and defaults to 30 turns and a USD 2 spend threshold. Fugue refuses to execute a trial if sandbox isolation or the limits cannot be enforced and reports the reason. See [Settings](settings.md) and [Run experiments](flows.md#run-experiments).
+The agent can write inside that directory, run code and install Python packages through a public package relay. The sandbox blocks writes outside the directory, direct network access and developer credentials. The agent has no tools for starting other agents. Fugue never merges experiment code.
+
+The experiment has its own lower-cost model setting and defaults to 30 turns and a USD 2 spend threshold. Fugue checks spend after each model call, and the last call can cross the threshold. Fugue refuses to execute a trial if it cannot enforce sandbox isolation, the turn limit or the spend checks and reports the reason. See [Settings](settings.md) and [Run experiments](flows.md#run-experiments).
 
 ## What the SDKs provide
 

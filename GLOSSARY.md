@@ -352,7 +352,7 @@ Status: decided.
 
 ### experiment
 
-A trial for a Question that runs commands in a throwaway copy of committed files. The experiment can install libraries through its sandbox, and its changes never enter the repository.
+A trial for a Question that runs commands in a throwaway copy of committed files with conventionally named environment files, private keys and credential files omitted. Example environment files are copied only if they contain no values. The experiment can install libraries through its sandbox, and its changes never enter the repository.
 
 Status: decided.
 
