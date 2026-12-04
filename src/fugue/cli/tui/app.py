@@ -348,7 +348,7 @@ class WorkApp(App[None]):
         if self._work_agent is not None:
             await self.action_show_page(AiWindow.key)
         elif (thread := self._talk_thread) is not None:
-            self.run_worker(thread.end(), exit_on_error=False)
+            self.run_worker(thread.request_end(), exit_on_error=False)
 
     async def action_resume_work_agent(self) -> None:
         if self._work_thread is not None:

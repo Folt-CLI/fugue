@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from pydantic_graph import End, GraphRunContext
 
+from fugue.core.agents.conversation import ConversationSave
 from fugue.core.agents.conversation_agent import QuestionConversationAgent
 from fugue.core.flow import Flow, FlowDeps, Run, Step, TicketState
 from fugue.core.reporting import Ask, OutlineChanged, PlannedStep, Reporter, TicketRead
@@ -61,12 +62,13 @@ class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
 
     def configure_run(self, run: Run, state: TicketState) -> None:
         tickets = QuestionTicketTools(self.github, state)
-        ideas = QuestionIdeaTools(self.github, state)
+        save = ConversationSave()
+        ideas = QuestionIdeaTools(self.github, state, save)
 
         async def record(question: str, answer: str) -> None:
             await ideas.record_answer(run.reporter, question, answer)
 
-        run.flow_conversation_agent = QuestionConversationAgent(record=record)
+        run.flow_conversation_agent = QuestionConversationAgent(record=record, save=save)
         run.conversation_tools = lambda reporter: (*tickets.tools(reporter), *ideas.tools(reporter))
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:

@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 from githubkit.exception import RequestError
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from fugue.core.agents.conversation import ConversationSave
 from fugue.core.agents.conversation_agent import QuestionConversationAgent
 from fugue.core.agents.tools import QuestionReporter, Tool, WriteConfirmation
 from fugue.core.flow import RecordAnswer, TicketState
@@ -28,9 +29,10 @@ class QuestionIdeaTools:
     FILE: ClassVar[re.Pattern[str]] = re.compile(r"idea_([1-9][0-9]*)\.md")
     BODY_CHANGED = json.dumps({"status": "body_changed"})
 
-    def __init__(self, github: Github, state: TicketState) -> None:
+    def __init__(self, github: Github, state: TicketState, save: ConversationSave) -> None:
         self._github = github
         self._state = state
+        self._conversation_save = save
         self._current: Artifact | None = None
         self._loaded = False
         self._lock = Lock()
@@ -39,7 +41,9 @@ class QuestionIdeaTools:
         confirmation = WriteConfirmation(reporter, QuestionConversationAgent.name)
 
         async def save(args: dict[str, Any]) -> str:
-            return await self._save(args, confirmation)
+            result = await self._save(args, confirmation)
+            self._conversation_save.error = json.loads(result).get("error", "")
+            return result
 
         return (
             Tool(
@@ -132,12 +136,15 @@ class QuestionIdeaTools:
     async def _save(self, args: dict[str, Any], confirmation: WriteConfirmation) -> str:
         try:
             draft = IdeaDraft.model_validate(args)
+            revision = self._conversation_save.revision
             async with self._lock:
-                return await self._preview(draft, confirmation)
+                return await self._preview(draft, confirmation, revision)
         except (ValueError, GitHubError, RequestError) as error:
             return json.dumps({"error": str(error)})
 
-    async def _preview(self, draft: IdeaDraft, confirmation: WriteConfirmation) -> str:
+    async def _preview(
+        self, draft: IdeaDraft, confirmation: WriteConfirmation, revision: int
+    ) -> str:
         if not self._loaded:
             return json.dumps({"error": "Use read_current_idea before drafting a save."})
         changed = await self._refresh()
@@ -167,6 +174,7 @@ class QuestionIdeaTools:
             self._state.ticket = await self._github.issue.edit(
                 ticket.number, body=sections.replace(ticket.body, published)
             )
+            self._conversation_save.saved(revision)
             return self._result("saved")
 
         while True:

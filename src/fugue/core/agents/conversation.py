@@ -39,6 +39,25 @@ class _PendingQuestion:
     answer: asyncio.Future[Answer | None]
 
 
+class ConversationSave:
+    """Track which talk was available to the agent when an idea file was drafted."""
+
+    def __init__(self) -> None:
+        self.revision = 0
+        self.error = ""
+        self._saved = 0
+
+    @property
+    def unsaved(self) -> bool:
+        return self.revision > self._saved
+
+    def heard(self) -> None:
+        self.revision += 1
+
+    def saved(self, revision: int) -> None:
+        self._saved = revision
+
+
 class ConversationThread:
     """Owns a session and delivers messages in turns on a separate task.
 
@@ -46,7 +65,14 @@ class ConversationThread:
     thread is no longer needed so the session is closed.
     """
 
-    def __init__(self, name: str, session: AgentSession, reporter: ConversationReporter) -> None:
+    def __init__(
+        self,
+        name: str,
+        session: AgentSession,
+        reporter: ConversationReporter,
+        *,
+        save: ConversationSave | None = None,
+    ) -> None:
         self._name = name
         self._session = session
         self._reporter = reporter
@@ -54,6 +80,10 @@ class ConversationThread:
         self._ready = asyncio.Event()
         self._replying = False
         self._ending = False
+        self._save = save
+        self._end_requested = False
+        self._checking_end = False
+        self._saving_to_end = False
         self._interruption: asyncio.Task[None] | None = None
         self._question: _PendingQuestion | None = None
         self._reopen: Callable[[], Awaitable[AgentSession]] | None = None
@@ -74,6 +104,7 @@ class ConversationThread:
         reporter: ConversationReporter,
         *,
         recover: bool = False,
+        save: ConversationSave | None = None,
     ) -> Self:
         """Open a session and route its text and tool output to the thread."""
         turn_output: list[str] = []
@@ -94,7 +125,7 @@ class ConversationThread:
         async def open_session() -> AgentSession:
             return await adapter.open(job, show)
 
-        thread = cls(job.name, await open_session(), reporter)
+        thread = cls(job.name, await open_session(), reporter, save=save)
         if recover:
             thread._reopen = open_session
             thread._turn_output = turn_output
@@ -161,12 +192,14 @@ class ConversationThread:
         if self._ending or not text.strip():
             return
         if text.strip() == "/end":
-            await self.end()
+            await self.request_end()
             return
         pending = self._question
         if (
             pending is not None
             and pending.event.question_id == question_id
+            and not self._end_requested
+            and not self._checking_end
             and self._interruption is None
         ):
             question = pending.event.question
@@ -184,20 +217,35 @@ class ConversationThread:
         self._waiting.append(message)
         self._ready.set()
         await self._reporter.report(message)
+        if self._checking_end and pending is not None and self._question is pending:
+            await self._resolve_question(pending, None)
 
     async def ask(self, question: Question) -> Answer:
         """Publish a tool question and wait for input sent after it appears."""
         if not isinstance(question, Ask | Select | Chat | Form):
             raise FlowError("This kind of question is not supported in a conversation.")
-        if not self._replying or self._ending or self._interruption is not None:
+        if (
+            not self._replying
+            or self._ending
+            or self._end_requested
+            or self._interruption is not None
+            or (self._saving_to_end and self._save is not None and not self._save.unsaved)
+        ):
             return self._withdrawn_answer(question)
+        answer = await self._ask(question)
+        if answer is None:
+            return self._withdrawn_answer(question)
+        return answer
+
+    async def _ask(self, question: Ask | Select | Chat | Form) -> Answer | None:
         if self._question is not None:
             raise FlowError("This thread already has a question. Ask again after it is answered.")
         event = ConversationQuestion(thread=self._name, question_id=uuid4().hex, question=question)
         pending = _PendingQuestion(event, asyncio.get_running_loop().create_future())
         self._question = pending
         try:
-            self._turn_questions.append(event)
+            if not self._checking_end:
+                self._turn_questions.append(event)
             await self._reporter.report(event)
             if self._flow_inputs is not None:
                 self._flow_inputs.put_nowait(event)
@@ -205,8 +253,6 @@ class ConversationThread:
         finally:
             if self._question is pending:
                 await self._resolve_question(pending, None)
-        if answer is None:
-            return self._withdrawn_answer(question)
         return answer
 
     @staticmethod
@@ -222,6 +268,7 @@ class ConversationThread:
             pending is None
             or pending.event.question_id != question_id
             or self._ending
+            or self._end_requested
             or self._interruption is not None
             or not self._valid_answer(pending.event.question, answer)
         ):
@@ -258,7 +305,14 @@ class ConversationThread:
         event = ConversationAnswer(
             thread=self._name, question_id=pending.event.question_id, answer=answer
         )
-        self._turn_questions.append(event)
+        if not self._checking_end:
+            self._turn_questions.append(event)
+            if (
+                self._save is not None
+                and answer is not None
+                and (WRITE_CONFIRMATION not in pending.event.question.tags or answer.other)
+            ):
+                self._save.heard()
         try:
             await self._reporter.report(event)
         finally:
@@ -271,9 +325,20 @@ class ConversationThread:
 
     async def interrupt(self) -> None:
         """Request an interrupt once for the current reply, if there is one."""
+        if self._checking_end:
+            await self._withdraw_question()
         if self._replying and self._interruption is None:
             self._interruption = asyncio.create_task(self._interrupt())
             await asyncio.shield(self._interruption)
+
+    async def request_end(self) -> None:
+        """Handle a developer request to end while the session is still open."""
+        if self._save is None:
+            await self.end()
+        elif not (self._ending or self._end_requested or self._checking_end):
+            self._end_requested = True
+            self._ready.set()
+            await self.interrupt()
 
     async def end(self) -> None:
         """End the thread, keeping any interrupted reply and discarding waiting messages."""
@@ -283,20 +348,75 @@ class ConversationThread:
         await self.interrupt()
         await asyncio.shield(self._worker)
 
+    @property
+    def _unsaved_talk(self) -> bool:
+        return self._save is not None and (
+            self._save.unsaved
+            or any(isinstance(item, ConversationMessage) for item in self._waiting)
+        )
+
+    async def _check_end(self) -> None:
+        self._end_requested = False
+        if not self._unsaved_talk:
+            self._ending = True
+            return
+        self._checking_end = True
+        try:
+            answer = await self._ask(
+                Ask(
+                    text="The conversation has unsaved talk. What would you like to do?",
+                    options=("Save first", "End without saving", "Keep talking"),
+                    default="Keep talking",
+                )
+            )
+        finally:
+            self._checking_end = False
+        if self._ending or answer is None or answer.other:
+            return
+        if answer.value == "End without saving":
+            self._ending = True
+        elif answer.value == "Save first":
+            assert self._save is not None
+            self._save.error = ""
+            self._saving_to_end = True
+            self._waiting.append(
+                "The developer chose Save first before ending the conversation. Use save_idea "
+                "now to show the normal confirmation preview, including any developer messages "
+                "in this turn. Handle notes or a stale draft as usual. When the save succeeds, "
+                "is declined, or fails, finish this reply without asking another question. "
+                "Tell the developer about any save error. Fugue handles ending the conversation."
+            )
+
+    async def _finish_save_before_end(self) -> None:
+        self._saving_to_end = False
+        if self._ending or self._end_requested:
+            return
+        if not self._unsaved_talk:
+            self._ending = True
+            return
+        assert self._save is not None
+        text = "The conversation is still open because there is unsaved talk."
+        if self._save.error:
+            text = f"The conversation is still open. The save failed. {self._save.error}"
+        await self._reporter.report(ConversationOutput(thread=self._name, text=text, notice=True))
+
     async def _run(self) -> None:
         error = ""
-        messages: list[ConversationMessage | str] = []
         try:
             while not self._ending:
-                if not messages:
-                    await self._ready.wait()
-                    if self._ending:
-                        break
-                    messages = [self._waiting.pop(0)]
-                reply = await self._turn(messages)
-                messages, self._waiting = self._waiting, []
+                await self._ready.wait()
                 self._ready.clear()
-                if not messages and not self._ending and self._flow_inputs is not None:
+                if self._ending:
+                    break
+                if self._end_requested:
+                    await self._check_end()
+                if self._ending or not self._waiting:
+                    continue
+                messages, self._waiting = self._waiting, []
+                reply = await self._turn(messages)
+                if self._saving_to_end:
+                    await self._finish_save_before_end()
+                if not self._waiting and not self._ending and self._flow_inputs is not None:
                     self._flow_inputs.put_nowait(reply)
         except Exception as failure:
             error = str(failure)
@@ -317,6 +437,8 @@ class ConversationThread:
     async def _turn(self, queued: list[ConversationMessage | str]) -> ConversationReply:
         count = sum(isinstance(item, ConversationMessage) for item in queued)
         if count:
+            if self._save is not None:
+                self._save.heard()
             await self._reporter.report(
                 ConversationMessagesDelivered(thread=self._name, count=count)
             )
@@ -359,6 +481,8 @@ class ConversationThread:
 
     async def _reply(self, message: str) -> Reply:
         self._replying = True
+        if self._end_requested and self._interruption is None:
+            self._interruption = asyncio.create_task(self._interrupt())
         try:
             return await self._session.send(message)
         finally:
