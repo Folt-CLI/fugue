@@ -222,7 +222,9 @@ class ConversationThread:
             ):
                 answer = Answer(values=(text.strip(),))
             else:
-                answer = Answer(values=(text,), other=not isinstance(question, Chat))
+                answer = Answer(
+                    values=(text,), other=not isinstance(question, Chat), typed_message=True
+                )
             await self._resolve_question(pending, answer)
             return
         message = ConversationMessage(thread=self._name, text=text)

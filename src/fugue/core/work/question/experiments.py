@@ -185,7 +185,9 @@ class QuestionExperiments:
             Tool(
                 "propose_experiment",
                 "Preview a trial that could inform the Question. Fugue asks the developer "
-                "whether to run it as proposed, run it with a typed addition, or decline. "
+                "whether to run it as proposed, run it with an addition from the preview, "
+                "or decline. A typed conversation message comes back as a note and starts "
+                "nothing. Discuss the note and propose again if the experiment is still wanted. "
                 "An accepted experiment runs in the background when its turn comes.",
                 ExperimentProposal.model_json_schema(),
                 partial(self._propose, reporter=reporter),
@@ -219,6 +221,8 @@ class QuestionExperiments:
         if self._closed:
             return json.dumps({"status": "declined"})
         match answer:
+            case Answer(typed_message=True):
+                return json.dumps({"status": "note", "note": answer.value}, ensure_ascii=False)
             case Answer(values=("run",), other=False, answers=()):
                 addition = ""
             case Answer(values=(text,), other=True, answers=()) if text.strip().casefold() not in {
