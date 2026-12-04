@@ -28,6 +28,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [custom step](#custom-step)
 - [Disposition](#disposition)
 - [Epic](#epic)
+- [experiment](#experiment)
 - [feature branch](#feature-branch)
 - [feature pull request](#feature-pull-request)
 - [gate](#gate)
@@ -346,6 +347,12 @@ Status: decided.
 ### integration merge
 
 the merge of a child's pull request into its parent's feature branch with a merge commit, at the exact head that passed the gate, CI and its required review. It does not close the child's issue.
+
+Status: decided.
+
+### experiment
+
+A trial for a Question that runs commands in a throwaway copy of committed files. The experiment can install libraries through its sandbox, and its changes never enter the repository.
 
 Status: decided.
 
