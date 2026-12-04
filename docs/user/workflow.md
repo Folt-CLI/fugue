@@ -292,7 +292,7 @@ You can also ask the agent to leave a note on another open ticket. Confirm the p
 
 ### Run an experiment
 
-The experiment preview shows what Fugue would try, why it matters and the turn and spend limits. Choose **Run** to accept it as shown or **No** to decline. Submitting text through **Add to the experiment and run** accepts it with your addition. Each proposal needs fresh acceptance, even if you ran the same experiment before.
+The experiment preview shows what Fugue would try, why it matters and the turn and spend limits. Choose **Run** to accept it as shown or **No** to decline. Submitting text through **Add to the experiment and run** accepts it with your addition. A message sent from the Talk composer goes to the agent as a note and starts nothing. The agent discusses the note and shows the preview again if you still want the experiment. Each proposal needs fresh acceptance, even if you ran the same experiment before.
 
 Accepted experiments run one at a time in the background while you keep talking. Each starts in its own throwaway folder under the system temporary directory, with a copy of the committed files and no Git remote. The sandbox can run commands, write inside the folder and install Python packages using a public PyPI relay. It blocks writes outside the folder, access to developer credentials and direct network access, including pushes and requests to GitHub. An experiment cannot start agents and its code is never merged. See [experiment settings](configuration.md#experiment-settings) and [Question run limitations](limitations.md#question-run-limitations).
 

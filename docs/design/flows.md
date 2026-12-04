@@ -114,7 +114,7 @@ The agent can also preview a dated entry under Notes in another ticket's Details
 
 ### Run experiments
 
-Each proposal shows what to try, why, the turn and spend limits, that it uses committed files only and that the report will be attached. The developer can run it, add text that becomes part of the accepted experiment, or decline. Each acceptance gets its own number. Experiments run one at a time in the background in separate temporary folders, and Talk stays open. The [experiment agent's sandbox](agents.md#experiment-agent) enforces the execution boundaries.
+Each proposal shows what to try, why, the turn and spend limits, that it uses committed files only and that the report will be attached. Only choosing **Run** or submitting the **Add to the experiment and run** field accepts the proposal. A message sent from the Talk composer returns to the agent as a note and starts nothing. The agent discusses the note and shows the preview again if the experiment is still wanted. Each acceptance gets its own number. Experiments run one at a time in the background in separate temporary folders, and Talk stays open. The [experiment agent's sandbox](agents.md#experiment-agent) enforces the execution boundaries.
 
 Ctrl+B in Talk shows running and queued experiments and lets the developer cancel one. On completion, failure, a limit or cancellation through the screen, Fugue attaches `experiment_<n>.md` with the outcome and findings, then supplies the report to the conversation agent. If attaching fails, Fugue reports the error and still supplies the report to the agent. The report waits for the reply to finish and stays queued while a tool question is pending.
 
