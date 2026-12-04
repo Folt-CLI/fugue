@@ -54,7 +54,9 @@ class SdkUnitAgents(UnitAgents):
     def default(cls, github: Github) -> "SdkUnitAgents":
         """The agents with the adapters that exist so far."""
         return cls(
-            AgentRunner({"claude": ClaudeAdapter(), "codex": CodexAdapter()}), Prompts(), github
+            AgentRunner.configured({"claude": ClaudeAdapter(), "codex": CodexAdapter()}),
+            Prompts(),
+            github,
         )
 
     async def plan(self, state: "UnitState", reporter: Reporter) -> str:
