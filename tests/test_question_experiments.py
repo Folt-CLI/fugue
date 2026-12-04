@@ -23,8 +23,8 @@ from fugue.core.reporting import (
     Event,
     SilentReporter,
 )
-from fugue.core.work.question.experiments import QuestionExperiments
-from fugue.errors import AgentError
+from fugue.core.work.question.experiments import ExperimentFolders, QuestionExperiments
+from fugue.errors import AgentError, FlowError
 
 PROPOSAL = {"what": "Compare two parsers", "why": "Choose a parser for the idea"}
 
@@ -416,3 +416,30 @@ def test_proposed_again(
 
     asyncio.run(scenario())
     run.assert_awaited_once()
+
+
+def test_only_marked_experiment_folders_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("fugue.core.work.question.experiments.gettempdir", lambda: str(tmp_path))
+    folders = ExperimentFolders(tmp_path / "lock")
+    with folders.open() as directory:
+        marker = (directory / ExperimentFolders.MARKER).read_text()
+    assert not directory.exists()
+
+    directory.mkdir(mode=0o700)
+    (directory / ExperimentFolders.MARKER).write_text(marker)
+    (directory / "leftover").write_text("old")
+    with folders.open():
+        assert not (directory / "leftover").exists()
+
+    elsewhere = tmp_path / "marker"
+    elsewhere.write_text(marker)
+    directory.mkdir(mode=0o700)
+    (directory / "kept").write_text("mine")
+    for linked in (False, True):
+        if linked:
+            (directory / ExperimentFolders.MARKER).symlink_to(elsewhere)
+        with pytest.raises(FlowError, match="ownership marker"), folders.open():
+            pass
+        assert (directory / "kept").read_text() == "mine"

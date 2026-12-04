@@ -50,10 +50,17 @@ class UnfinishedExperiment(BaseModel):
 
 
 class ExperimentFolders:
-    """Own the Question's temporary folders while its ticket lock is held."""
+    """Own the Question's temporary folders while its ticket lock is held.
+
+    The folder holds a marker naming its Question, and only a folder with that marker is deleted.
+    An experiment can write only in a workspace further down, so it cannot change the marker.
+    """
+
+    MARKER = ".fugue-owner"
 
     def __init__(self, ticket_lock: Path) -> None:
         key = sha256(os.fsencode(ticket_lock.resolve())).hexdigest()[:20]
+        self._key = key
         self._directory = Path(gettempdir()) / f"fugue-exp-{key}"
 
     @contextmanager
@@ -61,6 +68,7 @@ class ExperimentFolders:
         self._remove()
         try:
             self._directory.mkdir(mode=0o700)
+            (self._directory / self.MARKER).write_text(self._key, encoding="ascii")
         except OSError as error:
             raise FlowError(f"Cannot prepare experiment folders: {error}") from error
         try:
@@ -76,6 +84,11 @@ class ExperimentFolders:
                 return
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise FlowError(f"Experiment folder is not a private directory: {self._directory}")
+            if not self._marked():
+                raise FlowError(
+                    f"Experiment folder has no ownership marker, so it is left in place: "
+                    f"{self._directory}. Move or remove it to continue."
+                )
             try:
                 shutil.rmtree(self._directory)
             except PermissionError:
@@ -88,6 +101,16 @@ class ExperimentFolders:
                 shutil.rmtree(self._directory)
         except OSError as error:
             raise FlowError(f"Cannot remove experiment folders: {error}") from error
+
+    def _marked(self) -> bool:
+        try:
+            fd = os.open(self._directory / self.MARKER, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError:
+            return False
+        with os.fdopen(fd, "rb") as marker:
+            if not stat.S_ISREG(os.fstat(marker.fileno()).st_mode):
+                return False
+            return marker.read(len(self._key) + 1) == self._key.encode("ascii")
 
 
 @dataclass
