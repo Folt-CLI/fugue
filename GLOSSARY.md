@@ -32,6 +32,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [feature pull request](#feature-pull-request)
 - [gate](#gate)
 - [handoff](#handoff)
+- [idea file](#idea-file)
 - [incident](#incident)
 - [integration merge](#integration-merge)
 - [interaction request](#interaction-request)
@@ -345,6 +346,12 @@ Status: decided.
 ### integration merge
 
 the merge of a child's pull request into its parent's feature branch with a merge commit, at the exact head that passed the gate, CI and its required review. It does not close the child's issue.
+
+Status: decided.
+
+### idea file
+
+A numbered Markdown document attached to a Question that records the idea, what changed and why, decisions in force, decisions replaced or dropped, what was learned and what is open. The highest numbered file is current.
 
 Status: decided.
 

@@ -10,6 +10,7 @@ from fugue.core.agents.conversation_agent import QuestionConversationAgent
 from fugue.core.flow import Flow, FlowDeps, Run, Step, TicketState
 from fugue.core.reporting import Ask, OutlineChanged, PlannedStep, Reporter, TicketRead
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.question.idea_tools import QuestionIdeaTools
 from fugue.core.work.question.lock import TicketLock
 from fugue.core.work.question.tools import QuestionTicketTools
 from fugue.core.work.result import WorkResult
@@ -60,7 +61,9 @@ class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
 
     def configure_run(self, run: Run, state: TicketState) -> None:
         run.flow_conversation_agent = QuestionConversationAgent()
-        run.conversation_tools = QuestionTicketTools(self.github, state).tools
+        tickets = QuestionTicketTools(self.github, state)
+        ideas = QuestionIdeaTools(self.github, state)
+        run.conversation_tools = lambda reporter: (*tickets.tools(reporter), *ideas.tools(reporter))
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
         self.current_run = None
