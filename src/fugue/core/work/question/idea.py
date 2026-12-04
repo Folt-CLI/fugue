@@ -1,6 +1,7 @@
 """Draft and read the numbered idea files that carry a Question's decisions."""
 
 import re
+from collections.abc import Sequence
 from typing import Annotated, ClassVar
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
@@ -27,12 +28,13 @@ class IdeaFiles:
         match = cls.FILE.fullmatch(idea.name) if idea else None
         return int(match[1]) if match else 0
 
-    async def list(self) -> list[Artifact]:
-        files = await self._artifacts.list(self._issue, repository=self._repository)
-        return sorted((file for file in files if self.number(file)), key=self.number)
+    async def list(self, *, artifacts: Sequence[Artifact] | None = None) -> list[Artifact]:
+        if artifacts is None:
+            artifacts = await self._artifacts.list(self._issue, repository=self._repository)
+        return sorted((file for file in artifacts if self.number(file)), key=self.number)
 
-    async def current(self) -> Artifact | None:
-        files = await self.list()
+    async def current(self, *, artifacts: Sequence[Artifact] | None = None) -> Artifact | None:
+        files = await self.list(artifacts=artifacts)
         if not files:
             return None
         return await self._artifacts.get(self._issue, files[-1].number, repository=self._repository)

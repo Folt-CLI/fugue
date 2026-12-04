@@ -219,7 +219,9 @@ class Run:
                 )
             return self._conversation
 
-    async def converse(self, purpose: str, *, agent: ConversationAgent | None = None) -> None:
+    async def converse(
+        self, purpose: str, *, agent: ConversationAgent | None = None, context: str = ""
+    ) -> None:
         """Open the run's conversation agent for a flow and wait for the developer to end it."""
         if not self.reporter.can_converse or self.read_only:
             raise FlowStopped("Stopped: no answer was given.")
@@ -233,7 +235,7 @@ class Run:
                 if self.reporter.conversation_input_is_direct
                 else self.reporter.read_conversation
             )
-            await thread.converse(purpose, read)
+            await thread.converse(purpose, read, context=context)
         finally:
             self._flow_conversation = False
 

@@ -171,11 +171,13 @@ class Issues(Area):
 
     def _to_ticket(self, issue: Any) -> Ticket:
         labels = (label if isinstance(label, str) else (label.name or "") for label in issue.labels)
+        reason = getattr(issue, "state_reason", None)
         return Ticket(
             number=issue.number,
             title=issue.title,
             body=issue.body or "",
             state="open" if issue.state == "open" else "closed",
+            state_reason=reason if isinstance(reason, str) else None,
             labels=tuple(label for label in labels if label),
             issue_type=getattr(getattr(issue, "type", None), "name", "") or "",
             author=issue.user.login if issue.user else "",
@@ -183,6 +185,7 @@ class Issues(Area):
             id=issue.id,
             milestone=self._milestone(issue),
             assignees=tuple(a.login for a in (issue.assignees or []) if a),
+            closed_at=getattr(issue, "closed_at", None),
             updated_at=issue.updated_at,
             url=issue.html_url,
         )

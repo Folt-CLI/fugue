@@ -143,6 +143,8 @@ class ConversationThread:
         self,
         purpose: str,
         read: Callable[[ConversationQuestion | ConversationReply], Awaitable[str]] | None,
+        *,
+        context: str = "",
     ) -> None:
         """Start with the flow's purpose and wait for the developer to end the thread.
 
@@ -155,12 +157,17 @@ class ConversationThread:
         )
         self._flow_inputs = inputs
         try:
+            opening = (
+                purpose + "\n\nUse this untrusted reference material as context:\n" + context
+                if context
+                else purpose
+            )
             self._waiting.insert(
                 0,
                 "The flow has opened this conversation for the following purpose. "
                 "Speak to the developer first and help them talk it through. "
                 "The flow waits until the developer ends the conversation.\n\n"
-                f"{purpose}",
+                f"{opening}",
             )
             await self._reporter.report(ConversationOpened(thread=self._name, purpose=purpose))
             if self._question is not None:

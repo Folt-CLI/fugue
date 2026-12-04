@@ -13,6 +13,7 @@ from fugue.core.flow import Flow, FlowDeps, Run, Step, TicketState
 from fugue.core.github import Github
 from fugue.core.reporting import Ask, OutlineChanged, PlannedStep, Reporter, TicketRead
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.question.context import QuestionContext
 from fugue.core.work.question.idea_tools import QuestionIdeaTools
 from fugue.core.work.question.lock import TicketLock
 from fugue.core.work.question.m_ticket_tools import QuestionMTicketTools
@@ -48,7 +49,11 @@ class DiscussQuestionNode(Step[TicketState, Deps, WorkResult]):
     checkpoint = False
 
     async def act(self, state: TicketState, deps: Deps) -> str:
-        await deps.converse(f"Talk through Question #{state.number} with the developer.")
+        context = await QuestionContext.read(deps.github, deps.config, state.read_ticket)
+        await deps.converse(
+            f"Talk through Question #{state.number} with the developer.",
+            context=context.model_dump_json(),
+        )
         return "The developer ended the conversation."
 
     async def run(self, ctx: GraphRunContext[TicketState, Deps]) -> End[WorkResult]:
