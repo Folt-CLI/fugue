@@ -1,10 +1,9 @@
 """Read and save a Question's idea files from its conversation."""
 
 import json
-import re
 from asyncio import Lock
 from functools import partial
-from typing import Any, ClassVar
+from typing import Any
 
 from githubkit.exception import RequestError
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -16,7 +15,7 @@ from fugue.core.flow import RecordAnswer, TicketState
 from fugue.core.github import Github
 from fugue.core.reporting import Reporter
 from fugue.core.work.question.body import QuestionBody
-from fugue.core.work.question.idea import IdeaDecisions, IdeaDraft
+from fugue.core.work.question.idea import IdeaDecisions, IdeaDraft, IdeaFiles
 from fugue.errors import GitHubError
 from fugue.models import Artifact, Ticket
 
@@ -26,12 +25,12 @@ class ReadIdeaInput(BaseModel):
 
 
 class QuestionIdeaTools:
-    FILE: ClassVar[re.Pattern[str]] = re.compile(r"idea_([1-9][0-9]*)\.md")
     BODY_CHANGED = json.dumps({"status": "body_changed"})
 
     def __init__(self, github: Github, state: TicketState, save: ConversationSave) -> None:
         self._github = github
         self._state = state
+        self._ideas = IdeaFiles(github.artifact, state.number)
         self._conversation_save = save
         self._current: Artifact | None = None
         self._loaded = False
@@ -72,16 +71,6 @@ class QuestionIdeaTools:
             if ticket is not None:
                 self._state.ticket = ticket
 
-    async def _files(self) -> list[Artifact]:
-        return sorted(
-            (
-                artifact
-                for artifact in await self._github.artifact.list(self._state.number)
-                if self._number(artifact)
-            ),
-            key=self._number,
-        )
-
     async def _history(self, current: Artifact | None) -> list[Artifact]:
         if current is None:
             return []
@@ -89,21 +78,13 @@ class QuestionIdeaTools:
             current
             if file.number == current.number
             else await self._github.artifact.get(self._state.number, file.number)
-            for file in await self._files()
-            if self._number(file) <= self._number(current)
+            for file in await self._ideas.list()
+            if self._ideas.number(file) <= self._ideas.number(current)
         ]
 
-    @classmethod
-    def _number(cls, idea: Artifact | None) -> int:
-        match = cls.FILE.fullmatch(idea.name) if idea else None
-        return int(match[1]) if match else 0
-
     async def _refresh(self) -> bool:
-        files = await self._files()
-        latest = (
-            await self._github.artifact.get(self._state.number, files[-1].number) if files else None
-        )
-        if self._number(latest) < self._number(self._current):
+        latest = await self._ideas.current()
+        if self._ideas.number(latest) < self._ideas.number(self._current):
             raise GitHubError("The current idea file is missing. Read it again before saving.")
         changed = self._key(latest) != self._key(self._current)
         self._current = latest
@@ -151,7 +132,7 @@ class QuestionIdeaTools:
         current = self._current
         if changed or draft.based_on != (current.name if current else None):
             return self._result("stale")
-        name = f"idea_{self._number(current) + 1}.md"
+        name = f"idea_{self._ideas.number(current) + 1}.md"
         history = await self._history(current)
         ticket = await self._read_ticket()
         stored: Artifact | None = None

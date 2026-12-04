@@ -6,6 +6,36 @@ from typing import Annotated, ClassVar
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 from fugue.core.flow.sections import Sections
+from fugue.core.github.artifacts import Artifacts
+from fugue.models import Artifact
+
+
+class IdeaFiles:
+    """Read the numbered idea files attached to a Question."""
+
+    FILE: ClassVar[re.Pattern[str]] = re.compile(r"idea_([1-9][0-9]*)\.md")
+
+    def __init__(
+        self, artifacts: Artifacts, issue: int, *, repository: tuple[str, str] | None = None
+    ) -> None:
+        self._artifacts = artifacts
+        self._issue = issue
+        self._repository = repository
+
+    @classmethod
+    def number(cls, idea: Artifact | None) -> int:
+        match = cls.FILE.fullmatch(idea.name) if idea else None
+        return int(match[1]) if match else 0
+
+    async def list(self) -> list[Artifact]:
+        files = await self._artifacts.list(self._issue, repository=self._repository)
+        return sorted((file for file in files if self.number(file)), key=self.number)
+
+    async def current(self) -> Artifact | None:
+        files = await self.list()
+        if not files:
+            return None
+        return await self._artifacts.get(self._issue, files[-1].number, repository=self._repository)
 
 
 def _one_line(text: str) -> str:

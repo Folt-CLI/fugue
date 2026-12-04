@@ -21,7 +21,9 @@ VERSION = "2026-03-10"
 class Artifacts(Area):
     HEADERS: ClassVar[dict[str, str]] = {"X-GitHub-Api-Version": VERSION}
 
-    async def list(self, issue: int, *, type: str | None = None) -> Sequence[Artifact]:
+    async def list(
+        self, issue: int, *, type: str | None = None, repository: tuple[str, str] | None = None
+    ) -> Sequence[Artifact]:
         """The artifacts of an issue, in the order they were made. `type` is `plan`, `generic`,
         `link` or `embedded_html`."""
         params: dict[str, Any] = {"per_page": self.MAX_LIMIT}
@@ -30,17 +32,26 @@ class Artifacts(Area):
         artifacts: list[Artifact] = []
         while True:
             response = await self._request(
-                "GET", f"/issues/{issue}/artifacts", f"#{issue}", params=params
+                "GET",
+                f"/issues/{issue}/artifacts",
+                f"#{issue}",
+                params=params,
+                repository=repository,
             )
             artifacts.extend(self._to_artifact(item) for item in response.json())
             if "next" not in response.raw_response.links:
                 return artifacts
             params["page"] = params.get("page", 1) + 1
 
-    async def get(self, issue: int, number: int) -> Artifact:
+    async def get(
+        self, issue: int, number: int, *, repository: tuple[str, str] | None = None
+    ) -> Artifact:
         """One artifact of an issue, by its number on the issue. Its body is the latest version."""
         response = await self._request(
-            "GET", f"/issues/{issue}/artifacts/{number}", f"artifact {number} of #{issue}"
+            "GET",
+            f"/issues/{issue}/artifacts/{number}",
+            f"artifact {number} of #{issue}",
+            repository=repository,
         )
         data = response.json()
         return self._to_artifact(data["artifact"] | {"body": self._latest(data)})
@@ -103,9 +114,11 @@ class Artifacts(Area):
         *,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
+        repository: tuple[str, str] | None = None,
     ) -> Response[Any]:
-        url = f"/repos/{self._owner}/{self._name}{path}"
-        with self._github.guard(subject):
+        owner, name = repository or (self._owner, self._name)
+        url = f"/repos/{owner}/{name}{path}"
+        with self._github.guard(f"{owner}/{name} {subject}" if repository else subject):
             return await self._client.arequest(
                 method, url, params=params, json=json, headers=self.HEADERS
             )
