@@ -27,6 +27,20 @@ class Repository(BaseModel):
     def slug(self) -> str:
         return f"{self.owner}/{self.name}"
 
+    @property
+    def main_root(self) -> Path:
+        """The main checkout's folder, which differs from `root` inside a linked worktree.
+
+        A linked worktree of a bare repository has no main checkout, so this is `root`.
+        """
+        git_dir = Path(pygit2.Repository(str(self.root)).path)
+        common = git_dir / "commondir"
+        if not common.is_file():
+            return self.root
+        shared = git_dir / common.read_text(encoding="utf-8").strip()
+        workdir = pygit2.Repository(str(shared)).workdir
+        return self.root if workdir is None else Path(workdir)
+
     @classmethod
     def parse_remote(cls, url: str) -> tuple[str, str]:
         """Owner and name of a GitHub remote URL (https, ssh or scp-style)."""
