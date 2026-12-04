@@ -60,6 +60,8 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `work.gate` | `FUGUE_WORK_GATE` | none | A table of check name to command, run in order. |
 | `work.gate_timeout` | `FUGUE_WORK_GATE_TIMEOUT` | 1800 | Seconds one check may run. |
 | `work.auto` | `FUGUE_WORK_AUTO` | false | Answer the permission questions. Also `--auto`. |
+| `work.headless` | `FUGUE_WORK_HEADLESS` | false | Print progress as lines. Also `--headless` and `FUGUE_HEADLESS`. |
+| `work.quiet` | `FUGUE_WORK_QUIET` | false | Show only the final line. Also `--quiet`. |
 | `work.record_runs` | `FUGUE_WORK_RECORD_RUNS` | true | Write the run's events to `.fugue/runs/`. |
 | `work.runs_dir` | `FUGUE_WORK_RUNS_DIR` | `.fugue/runs` | Where the records go. |
 | `agents.interview` | `FUGUE_AGENTS_INTERVIEW` | none | Path of extra guidance for the interview agent. |
@@ -69,8 +71,6 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `agents.implementation` | `FUGUE_AGENTS_IMPLEMENTATION` | none | The same for the implementation agent. |
 | `agents.reviewer` | `FUGUE_AGENTS_REVIEWER` | none | The same for the reviewer. |
 | `agents.conversation` | `FUGUE_AGENTS_CONVERSATION` | none | The same for the conversation agent. |
-
-Other options are flags only: `fugue work --headless` (also `FUGUE_HEADLESS`), `--quiet`.
 
 ## Not decided
 
