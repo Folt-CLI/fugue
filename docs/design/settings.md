@@ -64,7 +64,7 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `work.quiet` | `FUGUE_WORK_QUIET` | false | Show only the final line. Also `--quiet`. |
 | `work.record_runs` | `FUGUE_WORK_RECORD_RUNS` | true | Write the run's events to `.fugue/runs/`. |
 | `work.runs_dir` | `FUGUE_WORK_RUNS_DIR` | `.fugue/runs` | Where the records go. |
-| `agents.interview` | `FUGUE_AGENTS_INTERVIEW` | none | Path of extra guidance for the interview agent. |
+| `agents.interview` | `FUGUE_AGENTS_INTERVIEW` | none | Retained interview guidance setting. The Question flow has its own prompt. |
 | `agents.logic` | `FUGUE_AGENTS_LOGIC` | none | The same for the analysis agent. |
 | `agents.delegator` | `FUGUE_AGENTS_DELEGATOR` | none | The same for the Delegator. |
 | `agents.plan` | `FUGUE_AGENTS_PLAN` | none | The same for the plan agent. |
@@ -78,7 +78,7 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 ## Not decided
 
 - **Open.** Which agent and which model serves each role, and the model tier for each ticket size. There is no setting for it yet. The developer said to stay on mid tiers for now.
-- **Open.** The limits: questions an interview may ask, repair rounds of the gate, and the safety cap on review rounds, which the developer said has no strict limit.
+- **Open.** The limits for gate repairs and review rounds.
 - **Open.** The Backlog milestone's name and the Priority value used for follow-ups are fixed in the design but are not settings.
 
 ## Where the project is set, in practice
