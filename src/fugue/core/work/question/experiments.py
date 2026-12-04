@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import gettempdir
 from typing import Any, Literal
 
+import pygit2
 from githubkit.exception import RequestError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -26,12 +27,13 @@ from fugue.core.agents.experiment_agent import (
     ExperimentReport,
     ExperimentStatus,
 )
+from fugue.core.agents.experiment_sandbox import ExperimentSandbox
 from fugue.core.agents.tools import QuestionReporter, Tool
 from fugue.core.github import Github
 from fugue.core.reporting import Answer, Ask, ConversationOutput, Reporter
 from fugue.core.reporting.questions import WRITE_CONFIRMATION
 from fugue.core.work.question.context import QuestionContext
-from fugue.errors import ConfigError, FlowError, GitHubError
+from fugue.errors import AgentError, ConfigError, FlowError, GitHubError
 
 
 class ExperimentProposal(BaseModel):
@@ -198,16 +200,23 @@ class QuestionExperiments:
         try:
             proposal = ExperimentProposal.model_validate(args)
             config = ExperimentConfig.load()
-        except (ValidationError, ConfigError) as error:
+            left_out = ExperimentSandbox.left_out(self._github.repository.root)
+        except (ValidationError, ConfigError, AgentError, pygit2.GitError) as error:
             return json.dumps({"error": str(error)})
 
+        files = "\n".join(f"    {name if name.isprintable() else repr(name)}" for name in left_out)
         answer = await reporter.ask(
             Ask(
                 text="Run this experiment?",
                 body=(
                     f"## What\n\n{proposal.what}\n\n## Why\n\n{proposal.why}\n\n"
-                    f"## Limits\n\nUp to {config.max_turns} turns and USD "
-                    f"{config.max_budget_usd:g} in spend.\n\n"
+                    f"## Limits\n\nUp to {config.max_turns} turns. Spend is checked after each "
+                    f"model call: the experiment stops after about USD {config.max_budget_usd:g}, "
+                    "and the last call can cross that amount.\n\n"
+                    "## Files left out\n\n"
+                    "Committed environment files, private keys and credential files "
+                    "are not copied. Example environment files without values are copied.\n\n"
+                    f"{files or 'None found in the last commit.'}\n\n"
                     "Uncommitted work is excluded. The report will be attached to this "
                     "Question. Submitting an addition accepts the experiment with that addition."
                 ),

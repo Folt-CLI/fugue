@@ -6,9 +6,9 @@ import os
 import platform
 import socket
 import struct
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory, TemporaryFile
 from threading import Thread
 from typing import ClassVar
@@ -16,6 +16,7 @@ from typing import ClassVar
 import pygit2
 
 from fugue.core.agents.experiment_packages import PACKAGE_RELAY, ExperimentPackages
+from fugue.core.agents.experiment_secrets import holds_secrets
 from fugue.core.process import CommandResult, run_command
 from fugue.errors import AgentError
 
@@ -120,7 +121,10 @@ for family, address in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:d
         workspace.mkdir()
         for name in ("home", "tmp", "repo"):
             (workspace / name).mkdir()
+        self._copy_tree(self._head_tree(repository), workspace / "repo", PurePosixPath())
 
+    @classmethod
+    def _head_tree(cls, repository: Path) -> pygit2.Tree:
         git_directory = pygit2.discover_repository(str(repository.resolve()))
         if git_directory is None:
             raise AgentError("Cannot copy the experiment files because there is no Git repository.")
@@ -129,10 +133,30 @@ for family, address in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:d
             raise AgentError(
                 "Cannot copy the experiment files because the repository has no commit."
             )
-        self._copy_tree(repo.head.peel(pygit2.Commit).tree, workspace / "repo")
+        return repo.head.peel(pygit2.Commit).tree
 
     @classmethod
-    def _copy_tree(cls, tree: pygit2.Tree, directory: Path) -> None:
+    def left_out(cls, repository: Path) -> tuple[str, ...]:
+        """List the paths excluded by the secret file rule in the current HEAD."""
+        return tuple(sorted(cls._left_out_paths(cls._head_tree(repository), PurePosixPath())))
+
+    @classmethod
+    def _left_out_paths(cls, tree: pygit2.Tree, prefix: PurePosixPath) -> Iterator[str]:
+        for entry in tree:
+            path = prefix / os.fsdecode(entry.raw_name or b"")
+            if isinstance(entry, pygit2.Tree):
+                yield from cls._left_out_paths(entry, path)
+            elif isinstance(entry, pygit2.Blob) and cls._blob_holds_secrets(path, entry):
+                yield path.as_posix()
+
+    @staticmethod
+    def _blob_holds_secrets(path: PurePosixPath, entry: pygit2.Blob) -> bool:
+        # A symlink target can look like an empty assignment, but it is not an example file.
+        data = b"\0" if entry.filemode == pygit2.GIT_FILEMODE_LINK else entry.data
+        return holds_secrets(path, data)
+
+    @classmethod
+    def _copy_tree(cls, tree: pygit2.Tree, directory: Path, prefix: PurePosixPath) -> None:
         for entry in tree:
             name = os.fsdecode(entry.raw_name or b"")
             if name.casefold() in ("", ".", "..", ".git") or "/" in name:
@@ -143,8 +167,10 @@ for family, address in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:d
                 path.mkdir()
             elif isinstance(entry, pygit2.Tree):
                 path.mkdir()
-                cls._copy_tree(entry, path)
+                cls._copy_tree(entry, path, prefix / name)
             elif isinstance(entry, pygit2.Blob):
+                if cls._blob_holds_secrets(prefix / name, entry):
+                    continue
                 if entry.filemode == pygit2.GIT_FILEMODE_LINK:
                     path.symlink_to(os.fsdecode(entry.data))
                 else:

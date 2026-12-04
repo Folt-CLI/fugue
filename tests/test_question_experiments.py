@@ -5,11 +5,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import pygit2
 import pytest
 
 from fugue.config import ExperimentConfig
 from fugue.core.agents.adapter import AgentSession
 from fugue.core.agents.conversation import ConversationSave, ConversationThread
+from fugue.core.agents.experiment_sandbox import ExperimentSandbox
 from fugue.core.agents.tools import WriteConfirmation
 from fugue.core.github import Github
 from fugue.core.reporting import (
@@ -21,6 +23,7 @@ from fugue.core.reporting import (
     SilentReporter,
 )
 from fugue.core.work.question.experiments import QuestionExperiments
+from fugue.errors import AgentError
 
 PROPOSAL = {"what": "Compare two parsers", "why": "Choose a parser for the idea"}
 
@@ -40,12 +43,16 @@ class RecordingReporter(SilentReporter):
 
 
 @pytest.fixture
-def experiment_mocks(monkeypatch: pytest.MonkeyPatch) -> tuple[MagicMock, MagicMock, AsyncMock]:
+def experiment_mocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[MagicMock, MagicMock, AsyncMock]:
     github = MagicMock(spec=Github)
     github.artifact = MagicMock(create=AsyncMock())
+    github.repository = MagicMock(root=tmp_path)
     deliver = MagicMock()
     run = AsyncMock()
     monkeypatch.setattr(ExperimentConfig, "load", MagicMock(return_value=ExperimentConfig()))
+    monkeypatch.setattr(ExperimentSandbox, "left_out", MagicMock(return_value=()))
     monkeypatch.setattr(QuestionExperiments, "_run", run)
     return github, deliver, run
 
@@ -70,6 +77,142 @@ async def experiment_conversation(
         thread._replying = False
         await thread.end()
         await experiments.close()
+
+
+def test_secret_files_left_out(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    repo = pygit2.init_repository(str(root))
+    author = pygit2.Signature("Developer", "developer@example.com")
+    included = {
+        ".env.example": b"KEY=\n",
+        "app/.env-dist": b"\xef\xbb\xbf# Environment\nexport KEY = \"\" # optional\nEMPTY=''\n",
+        "app/secrets.py": b"KEY = 'value'\n",
+        "id_ed25519.pub": b"public key\n",
+    }
+    excluded = {
+        ".env": b"KEY=abc\n",
+        "app/.ENV": b"KEY=abc\n",
+        ".env.sample": b"KEY=abc\n",
+        ".envrc.template": b"KEY=placeholder\n",
+        "app/.env.sample": b"\xff",
+        "app/config.env": b"KEY=abc\n",
+        "id_ed25519": b"key\n",
+        "app/.docker/config.json": b"{}",
+        ".kube/config": b"credentials\n",
+        ".npmrc": b"credentials\n",
+        "secrets.yaml": b"credentials\n",
+        "CLIENT_SECRET_dev.JSON": b"{}",
+        "service-account-prod.json": b"{}",
+    }
+    for name, data in {**included, **excluded}.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    links = {
+        "app/.env.example": ".env",
+        "app/.env.template": "KEY=",
+        "app/id_rsa": "../id_ed25519",
+    }
+    for name, target in links.items():
+        (root / name).symlink_to(target)
+    index = repo.index
+    index.add_all()
+    index.write()
+    head = repo.create_commit("HEAD", author, author, "Initial files", index.write_tree(), [])
+
+    directory = tmp_path / "first"
+    directory.mkdir()
+    ExperimentSandbox(directory, b"")._prepare(root)
+    copy = directory / "workspace" / "repo"
+    for name, data in included.items():
+        assert (copy / name).read_bytes() == data
+    for name in excluded.keys() | links.keys():
+        assert not (copy / name).exists()
+        assert not (copy / name).is_symlink()
+    assert ExperimentSandbox.left_out(root) == tuple(sorted(excluded.keys() | links.keys()))
+
+    (root / "new.pem").write_bytes(b"key\n")
+    index.add("new.pem")
+    index.write()
+    repo.create_commit("HEAD", author, author, "Add a key", index.write_tree(), [head])
+
+    directory = tmp_path / "second"
+    directory.mkdir()
+    ExperimentSandbox(directory, b"")._prepare(root)
+    assert (directory / "workspace" / "repo" / ".env.example").is_file()
+    assert not (directory / "workspace" / "repo" / "new.pem").exists()
+
+
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        ((".env",), "    .env"),
+        (
+            (".env", "app/.ENV", "app\n## surprise/.env"),
+            "    .env\n    app/.ENV\n    'app\\n## surprise/.env'",
+        ),
+        ((), "None found in the last commit."),
+    ],
+)
+def test_preview_names_left_out_files(
+    tmp_path: Path,
+    experiment_mocks: tuple[MagicMock, MagicMock, AsyncMock],
+    monkeypatch: pytest.MonkeyPatch,
+    names: tuple[str, ...],
+    expected: str,
+) -> None:
+    github, deliver, run = experiment_mocks
+    monkeypatch.setattr(ExperimentSandbox, "left_out", MagicMock(return_value=names))
+
+    async def scenario() -> None:
+        async with experiment_conversation(tmp_path, github, deliver) as (
+            thread,
+            reporter,
+            experiments,
+        ):
+            proposal = asyncio.ensure_future(experiments.tools(thread)[0].run(PROPOSAL))
+            preview = await reporter.next_question()
+            assert await thread.answer_question(preview.question_id, Answer(values=("no",)))
+            assert json.loads(await proposal) == {"status": "declined"}
+            body = preview.question.body
+            assert (
+                "Up to 30 turns. Spend is checked after each model call: the experiment stops "
+                "after about USD 2, and the last call can cross that amount."
+            ) in body
+            assert "in spend" not in body
+            assert (
+                "## Files left out\n\n"
+                "Committed environment files, private keys and credential files are not copied. "
+                f"Example environment files without values are copied.\n\n{expected}\n\n"
+            ) in body
+
+    asyncio.run(scenario())
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("error_type", [AgentError, pygit2.GitError])
+def test_preview_fails_without_head(
+    tmp_path: Path,
+    experiment_mocks: tuple[MagicMock, MagicMock, AsyncMock],
+    monkeypatch: pytest.MonkeyPatch,
+    error_type: type[Exception],
+) -> None:
+    github, deliver, run = experiment_mocks
+    message = "Cannot copy the experiment files because the repository has no commit."
+    monkeypatch.setattr(ExperimentSandbox, "left_out", MagicMock(side_effect=error_type(message)))
+
+    async def scenario() -> None:
+        async with experiment_conversation(tmp_path, github, deliver) as (
+            thread,
+            reporter,
+            experiments,
+        ):
+            result = await asyncio.wait_for(experiments.tools(thread)[0].run(PROPOSAL), timeout=1)
+            assert json.loads(result) == {"error": message}
+            assert reporter.questions.empty()
+
+    asyncio.run(scenario())
+    run.assert_not_called()
 
 
 def test_typed_question(
