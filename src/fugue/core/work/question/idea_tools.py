@@ -14,6 +14,7 @@ from fugue.core.agents.tools import QuestionReporter, Tool, WriteConfirmation
 from fugue.core.flow import RecordAnswer, TicketState
 from fugue.core.github import Github
 from fugue.core.reporting import Reporter
+from fugue.core.work.question.affected_m_tools import AffectedMTicketTools
 from fugue.core.work.question.body import QuestionBody
 from fugue.core.work.question.idea import IdeaDecisions, IdeaDraft, IdeaFiles
 from fugue.errors import GitHubError
@@ -28,7 +29,12 @@ class QuestionIdeaTools:
     BODY_CHANGED = json.dumps({"status": "body_changed"})
 
     def __init__(
-        self, github: Github, state: TicketState, save: ConversationSave, lock: Lock
+        self,
+        github: Github,
+        state: TicketState,
+        save: ConversationSave,
+        lock: Lock,
+        affected: AffectedMTicketTools,
     ) -> None:
         self._github = github
         self._state = state
@@ -37,14 +43,18 @@ class QuestionIdeaTools:
         self._current: Artifact | None = None
         self._loaded = False
         self._lock = lock
+        self._affected = affected
 
     def tools(self, reporter: QuestionReporter) -> tuple[Tool, ...]:
         confirmation = WriteConfirmation(reporter, QuestionConversationAgent.name)
 
         async def save(args: dict[str, Any]) -> str:
             result = await self._save(args, confirmation)
-            self._conversation_save.error = json.loads(result).get("error", "")
-            return result
+            data = json.loads(result)
+            self._conversation_save.error = data.get("error", "")
+            if data.pop("review_affected_m_tickets", False):
+                data["affected_m_tickets"] = json.loads(await self._affected.list_affected({}))
+            return json.dumps(data, ensure_ascii=False)
 
         return (
             Tool(
@@ -97,12 +107,13 @@ class QuestionIdeaTools:
     def _key(idea: Artifact | None) -> tuple[int, str, str] | None:
         return (idea.id, idea.name, idea.body) if idea else None
 
-    def _result(self, status: str) -> str:
+    def _result(self, status: str, **fields: Any) -> str:
         idea = self._current
         return json.dumps(
             {
                 "status": status,
                 "idea": idea.model_dump(include={"name", "body", "url"}) if idea else None,
+                **fields,
             },
             ensure_ascii=False,
         )
@@ -139,6 +150,9 @@ class QuestionIdeaTools:
         ticket = await self._read_ticket()
         stored: Artifact | None = None
         refreshed = False
+        change_of_mind = bool(
+            draft.dropped_decisions or any(decision.replaces for decision in draft.new_decisions)
+        )
 
         async def save(sections: QuestionBody, original: str, idea: str) -> str:
             nonlocal ticket, stored
@@ -150,6 +164,7 @@ class QuestionIdeaTools:
             if stored is None:
                 attached = await self._github.artifact.create(ticket.number, name, idea)
                 self._current = stored = attached.model_copy(update={"body": idea})
+                self._affected.idea_saved(draft)
                 ticket = await self._read_ticket()
                 if sections.changed(original, ticket.body):
                     return self.BODY_CHANGED
@@ -158,7 +173,7 @@ class QuestionIdeaTools:
                 ticket.number, body=sections.replace(ticket.body, published)
             )
             self._conversation_save.saved(revision)
-            return self._result("saved")
+            return self._result("saved", review_affected_m_tickets=change_of_mind)
 
         while True:
             body = (

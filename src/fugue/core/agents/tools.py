@@ -146,9 +146,9 @@ class WriteConfirmation:
         *,
         confirm: str = "confirm",
         decline: str = "decline",
-        on_decline: Callable[[], None] | None = None,
+        on_decline: Callable[[], Awaitable[str] | None] | None = None,
     ) -> str:
-        """Run the write shown in the preview only after the developer chooses to confirm."""
+        """Run the callback for an explicit choice. Typed notes and withdrawals run neither."""
         if not preview.strip():
             raise FlowError("A proposed write needs a preview.")
         answer = await self._reporter.ask(
@@ -167,7 +167,9 @@ class WriteConfirmation:
         if answer.values == (confirm,) and not answer.answers:
             return await perform()
         if on_decline is not None and answer.values == (decline,) and not answer.answers:
-            on_decline()
+            result = on_decline()
+            if result is not None:
+                return await result
         return json.dumps({"status": "declined"})
 
 

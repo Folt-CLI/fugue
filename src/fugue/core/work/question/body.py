@@ -81,16 +81,43 @@ class QuestionBody:
     @classmethod
     def _m_row(cls, number: int, child: Ticket) -> str:
         scope = Sections.get(child.body, "Scope") or ""
+        return cls.m_row(
+            f"#{child.number}",
+            child.title,
+            child.issue_type,
+            GatherBuildsOn.numbers(scope),
+            cls.decision_ids(number, child.body),
+        )
+
+    @staticmethod
+    def decision_ids(number: int, body: str) -> list[str]:
+        scope = Sections.get(body, "Scope") or ""
         heading = rf"^(?:\*\*Agreed in #{number}\*\*|#+ Agreed in #{number})[ \t]*\n"
         agreed = re.search(heading + r"(.*?)(?=^(?:\*\*|#+ )|\Z)", scope, re.M | re.S)
         if agreed is None:
-            citations = Sections.get(child.body, f"Agreed in #{number}") or ""
+            citations = Sections.get(body, f"Agreed in #{number}") or ""
         else:
             citations = agreed[1]
-        ids = list(dict.fromkeys(re.findall(r"\bC[1-9][0-9]*\b", citations)))
-        return cls.m_row(
-            f"#{child.number}", child.title, child.issue_type, GatherBuildsOn.numbers(scope), ids
+        return list(dict.fromkeys(re.findall(r"\bC[1-9][0-9]*\b", citations)))
+
+    @staticmethod
+    def left_as_is(details: str, ticket: Ticket, idea: str) -> tuple[set[str], bool]:
+        prefix = rf"- \[#{ticket.number}\]\({re.escape(ticket.url)}\) left as is"
+        row = re.compile(
+            prefix + r"(?: for (C[1-9][0-9]*(?:, C[1-9][0-9]*)*)) in `(idea_[1-9][0-9]*\.md)`\."
         )
+        decisions: set[str] = set()
+        same_idea = False
+        for line in details.splitlines():
+            if match := row.fullmatch(line):
+                decisions.update(match[1].split(", ") if match[1] else ())
+                same_idea |= match[2] == idea
+        return decisions, same_idea
+
+    @staticmethod
+    def left_as_is_row(ticket: Ticket, idea: str, decisions: Sequence[str]) -> str:
+        affected = f" for {', '.join(decisions)}" if decisions else ""
+        return f"- [#{ticket.number}]({ticket.url}) left as is{affected} in `{idea}`."
 
     @staticmethod
     def m_row(

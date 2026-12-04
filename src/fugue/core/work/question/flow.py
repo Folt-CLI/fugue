@@ -13,6 +13,7 @@ from fugue.core.flow import Flow, FlowDeps, Run, Step, TicketState
 from fugue.core.github import Github
 from fugue.core.reporting import Ask, OutlineChanged, PlannedStep, Reporter, TicketRead
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.question.affected_m_tools import AffectedMTicketTools
 from fugue.core.work.question.context import QuestionContext
 from fugue.core.work.question.idea_tools import QuestionIdeaTools
 from fugue.core.work.question.lock import TicketLock
@@ -75,9 +76,10 @@ class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
         tickets = QuestionTicketTools(self.github, state)
         save = ConversationSave()
         lock = Lock()
-        ideas = QuestionIdeaTools(self.github, state, save, lock)
         # An error can arrive after a write took effect. Only the developer can retry it.
         creation_github = Github(self.github.config, self.github.repository, auto_retry=False)
+        affected = AffectedMTicketTools(creation_github, state, self.config, lock)
+        ideas = QuestionIdeaTools(self.github, state, save, lock, affected)
         status = QuestionStatus(creation_github, self.config, run.reporter)
         m_tickets = QuestionMTicketTools(creation_github, state, self.config, lock, status)
 
@@ -89,6 +91,7 @@ class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
             *tickets.tools(reporter),
             *ideas.tools(reporter),
             *m_tickets.tools(reporter),
+            *affected.tools(reporter),
         )
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:

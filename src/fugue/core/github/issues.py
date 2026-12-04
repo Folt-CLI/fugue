@@ -128,13 +128,20 @@ class Issues(Area):
                 raise
         return self._to_ticket(response.parsed_data)
 
-    async def sub_issues(self, number: int, *, limit: int = 100) -> Sequence[Ticket]:
-        """The sub-issues of an issue, in their order."""
-        with self._github.guard(f"{self._slug}#{number}"):
-            response = await self._client.rest.issues.async_list_sub_issues(
-                self._owner, self._name, number, per_page=self._page(limit)
-            )
-        return [self._to_ticket(issue) for issue in self._each(response.parsed_data)][:limit]
+    async def sub_issues(self, number: int, *, limit: int | None = 100) -> Sequence[Ticket]:
+        """The sub-issues of an issue, in their order. Pass limit=None to read every page."""
+        found: list[Ticket] = []
+        page = 1
+        while limit is None or len(found) < limit:
+            with self._github.guard(f"{self._slug}#{number}"):
+                response = await self._client.rest.issues.async_list_sub_issues(
+                    self._owner, self._name, number, per_page=self._page(limit or 100), page=page
+                )
+            found.extend(self._to_ticket(issue) for issue in self._each(response.parsed_data))
+            if "next" not in response.raw_response.links:
+                break
+            page += 1
+        return found[:limit]
 
     async def blocked_by(self, number: int, *, limit: int = 100) -> Sequence[Ticket]:
         """The first page of open and closed issues that block this issue."""

@@ -8,9 +8,11 @@ from urllib.parse import urlsplit
 from githubkit.exception import RequestError
 from pydantic import BaseModel
 
+from fugue.core.flow import Sections
 from fugue.core.github import Github
 from fugue.core.work.config import WorkConfig
-from fugue.core.work.question.idea import IdeaFiles
+from fugue.core.work.question.body import QuestionBody
+from fugue.core.work.question.idea import IdeaDecisions, IdeaFiles
 from fugue.core.work.route import Route
 from fugue.errors import GitHubError
 from fugue.models import Artifact, Ticket
@@ -50,12 +52,13 @@ class QuestionContext(BaseModel):
     experiment_reports: list[Artifact]
     m_tickets: list[QuestionMTicket]
     done_status: str
+    unhandled_m_tickets: dict[str, list[str]]
 
     @classmethod
     async def read(cls, github: Github, config: WorkConfig, ticket: Ticket) -> Self:
         number = ticket.number
         artifacts, children = await gather(
-            github.artifact.list(number), github.issue.sub_issues(number)
+            github.artifact.list(number), github.issue.sub_issues(number, limit=None)
         )
         reports = sorted(
             (int(match[1]), artifact.number)
@@ -79,4 +82,31 @@ class QuestionContext(BaseModel):
             experiment_reports=experiments,
             m_tickets=m_tickets,
             done_status=config.done_status,
+            unhandled_m_tickets=cls._unhandled(ticket, idea, m_tickets),
         )
+
+    @staticmethod
+    def _unhandled(
+        question: Ticket, idea: Artifact | None, children: list[QuestionMTicket]
+    ) -> dict[str, list[str]]:
+        if idea is None:
+            return {}
+        try:
+            retired = IdeaDecisions.read(idea.body, saved=True).retired
+        except ValueError:
+            return {}
+        details = Sections.get(question.body, "Details") or ""
+        pending = {}
+        for child in children:
+            ticket = child.ticket
+            if ticket.state != "open":
+                continue
+            left_as_is, _ = QuestionBody.left_as_is(details, ticket, idea.name)
+            ids = [
+                key
+                for key in QuestionBody.decision_ids(question.number, ticket.body)
+                if key in retired and key not in left_as_is
+            ]
+            if ids:
+                pending[ticket.url] = ids
+        return pending
