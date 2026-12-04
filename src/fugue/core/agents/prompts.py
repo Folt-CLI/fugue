@@ -45,6 +45,7 @@ class Role(StrEnum):
     IMPLEMENTATION = "implementation"
     REVIEWER = "reviewer"
     CONVERSATION = "conversation"
+    QUESTION = "question"
     CUSTOM = "custom"
 
 
@@ -152,7 +153,7 @@ class Prompts:
         the role, then the person's guidance if they set some. The first two are always there, and
         in this order."""
         builtin = f"{self.system()}\n\n{self._read(ROOT / 'agents' / f'{role.value}.md').rstrip()}"
-        extra = getattr(self._config, role.value)
+        extra = getattr(self._config, role.value, None)
         if extra is None:
             return builtin + "\n"
         guidance = self._guidance(role, extra).strip()

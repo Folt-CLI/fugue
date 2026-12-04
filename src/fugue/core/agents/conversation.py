@@ -123,15 +123,16 @@ class ConversationThread:
         )
         self._flow_inputs = inputs
         try:
-            await self._reporter.report(ConversationOpened(thread=self._name, purpose=purpose))
-            if self._question is not None:
-                inputs.put_nowait(self._question.event)
-            self._waiting.append(
+            self._waiting.insert(
+                0,
                 "The flow has opened this conversation for the following purpose. "
                 "Speak to the developer first and help them talk it through. "
                 "The flow waits until the developer ends the conversation.\n\n"
-                f"{purpose}"
+                f"{purpose}",
             )
+            await self._reporter.report(ConversationOpened(thread=self._name, purpose=purpose))
+            if self._question is not None:
+                inputs.put_nowait(self._question.event)
             self._ready.set()
             while True:
                 event = await inputs.get()

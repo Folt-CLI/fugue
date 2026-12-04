@@ -17,6 +17,7 @@ from fugue.models import PullRequest
 
 class ConversationAgent:
     name = Role.CONVERSATION.value
+    role = Role.CONVERSATION
 
     def __init__(self, adapter: AgentAdapter | None = None, prompts: Prompts | None = None) -> None:
         self._adapter = adapter or ClaudeAdapter()
@@ -42,19 +43,19 @@ class ConversationAgent:
         port = ThreadQuestions()
         extra_tools = flow_tools(port) if flow_tools is not None else ()
         questions = UserTools.for_role(
-            Role.CONVERSATION, port, self.name, flow_owns_conversation=flow_owns_conversation
+            self.role, port, self.name, flow_owns_conversation=flow_owns_conversation
         )
         pull_tools = (
             ConversationPullTools(
                 github, current_pull, port.ask, reporter, self.name, run_is_read_only
             ).tools()
-            if github is not None
+            if github is not None and self.role is Role.CONVERSATION
             else ()
         )
         job = Job(
-            role=Role.CONVERSATION,
+            role=self.role,
             name=self.name,
-            instructions=self._prompts.agent(Role.CONVERSATION),
+            instructions=self._prompts.agent(self.role),
             input="",
             cwd=cwd,
             access=Access.READ_TOOLS,
@@ -65,3 +66,7 @@ class ConversationAgent:
         )
         thread = await ConversationThread.open(self._adapter, job, reporter, recover=True)
         return thread
+
+
+class QuestionConversationAgent(ConversationAgent):
+    role = Role.QUESTION

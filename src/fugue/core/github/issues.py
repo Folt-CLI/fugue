@@ -12,12 +12,14 @@ from fugue.models import Comment, Ticket
 
 
 class Issues(Area):
-    async def get(self, number: int) -> Ticket:
+    async def get(self, number: int, *, repository: tuple[str, str] | None = None) -> Ticket:
         """Read issue `number`. A pull request is not a ticket and raises GitHubError."""
-        with self._github.guard(f"{self._slug}#{number}"):
-            response = await self._client.rest.issues.async_get(self._owner, self._name, number)
+        owner, name = repository or (self._owner, self._name)
+        subject = f"{owner}/{name}#{number}"
+        with self._github.guard(subject):
+            response = await self._client.rest.issues.async_get(owner, name, number)
         if response.parsed_data.pull_request is not UNSET:
-            raise GitHubError(f"{self._slug}#{number} is a pull request, not a ticket")
+            raise GitHubError(f"{subject} is a pull request, not a ticket")
         return self._to_ticket(response.parsed_data)
 
     async def list(

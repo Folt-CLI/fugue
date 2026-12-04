@@ -105,6 +105,7 @@ class Run:
         self._conversation_lock = asyncio.Lock()
         self._conversations_closed = False
         self._flow_conversation = False
+        self.flow_conversation_agent: ConversationAgent | None = None
         self.conversation_tools: Callable[[QuestionReporter], tuple[Tool, ...]] | None = None
         self.reporter = RunReporter(
             reporter, run_id=run_id, flow=flow, record=record, auto=auto, observe=self._observe
@@ -198,10 +199,17 @@ class Run:
         async with self._conversation_lock:
             if self._conversations_closed:
                 raise FlowStopped("The screen has closed.")
+            if self.flow_conversation_agent is not None:
+                if self._conversation is not None and self._conversation.ended:
+                    raise FlowStopped("The conversation ended.")
+                if not self._flow_conversation:
+                    raise FlowStopped("The conversation opens after the ticket is read.")
             if self._conversation is None or self._conversation.ended:
-                self._conversation = await (agent or ConversationAgent()).open(
+                self._conversation = await (
+                    self.flow_conversation_agent or agent or ConversationAgent()
+                ).open(
                     self._worktree or self._github.repository.root,
-                    self._tools(),
+                    self._tools() if self.flow_conversation_agent is None else (),
                     self.reporter,
                     flow_owns_conversation=lambda: self._flow_conversation,
                     run_is_read_only=lambda: self.read_only,

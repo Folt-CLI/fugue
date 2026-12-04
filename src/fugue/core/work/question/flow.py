@@ -1,13 +1,17 @@
-"""Start a Question run in the screen with its ticket lock held."""
+"""Talk through a Question in the screen with its ticket lock held."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass
 
 from pydantic_graph import End, GraphRunContext
 
-from fugue.core.flow import Flow, FlowDeps, Step, TicketState
+from fugue.core.agents.conversation_agent import QuestionConversationAgent
+from fugue.core.flow import Flow, FlowDeps, Run, Step, TicketState
 from fugue.core.reporting import Ask, OutlineChanged, PlannedStep, Reporter, TicketRead
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.question.lock import TicketLock
+from fugue.core.work.question.tools import QuestionTicketTools
 from fugue.core.work.result import WorkResult
 from fugue.errors import FlowError, FlowStopped
 
@@ -28,6 +32,20 @@ class OpenQuestionNode(Step[TicketState, Deps, WorkResult]):
         await deps.reporter.report(TicketRead(repository=deps.github.slug, ticket=ticket))
         return f"#{ticket.number} {ticket.title}"
 
+    async def run(self, ctx: GraphRunContext[TicketState, Deps]) -> DiscussQuestionNode:
+        await self.execute(ctx)
+        return DiscussQuestionNode()
+
+
+@dataclass
+class DiscussQuestionNode(Step[TicketState, Deps, WorkResult]):
+    name = "Discuss the Question"
+    checkpoint = False
+
+    async def act(self, state: TicketState, deps: Deps) -> str:
+        await deps.converse(f"Talk through Question #{state.number} with the developer.")
+        return "The developer ended the conversation."
+
     async def run(self, ctx: GraphRunContext[TicketState, Deps]) -> End[WorkResult]:
         await self.execute(ctx)
         return End(WorkResult(repository=ctx.deps.github.slug, ticket=ctx.state.read_ticket))
@@ -39,6 +57,10 @@ class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
     state_type = TicketState
     result_type = WorkResult
     start = OpenQuestionNode
+
+    def configure_run(self, run: Run, state: TicketState) -> None:
+        run.flow_conversation_agent = QuestionConversationAgent()
+        run.conversation_tools = QuestionTicketTools(self.github, state).tools
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
         self.current_run = None

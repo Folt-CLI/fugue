@@ -407,7 +407,12 @@ class WorkApp(App[None]):
                     self._show_conversation()
                 if isinstance(event, ConversationEnded) and event.thread == ConversationAgent.name:
                     self._talk_thread = None
-                    self._set_conversation_status("Conversation ended · Enter to reopen")
+                    run = self._work.current_run
+                    managed = run is not None and run.flow_conversation_agent is not None
+                    status = (
+                        "Conversation ended" if managed else "Conversation ended · Enter to reopen"
+                    )
+                    self._set_conversation_status(status)
                 elif isinstance(event, ConversationEnded):
                     if event.error:
                         self.query_one(AiWindow).finish(event.thread, failed=True)

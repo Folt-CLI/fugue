@@ -141,6 +141,7 @@ class UserTools:
 
     ALLOWED: ClassVar[dict[Role, tuple[str, ...]]] = {
         Role.LOGIC: ("ask_user", "select_from", "ask_user_to_write", "ask_user_form"),
+        Role.QUESTION: ("ask_user", "select_from", "ask_user_to_write"),
         Role.INTERVIEW: (
             "ask_user",
             "select_from",
@@ -160,11 +161,13 @@ class UserTools:
         *,
         limit: int | None = None,
         record: Record | None = None,
+        other: str | None = None,
     ) -> None:
         self._reporter = reporter
         self._agent = agent
         self._limit = limit
         self._record = record
+        self._other = other
         self.asked = 0
 
     @classmethod
@@ -179,7 +182,8 @@ class UserTools:
         flow_owns_conversation: Callable[[], bool] = lambda: False,
     ) -> list[Tool]:
         """The tools this role may use, or none."""
-        bound = cls(reporter, agent, limit=limit, record=record)
+        other = "Write a reply or ask a question" if role is Role.QUESTION else None
+        bound = cls(reporter, agent, limit=limit, record=record, other=other)
         if role is Role.CONVERSATION:
             return [
                 replace(tool, available=flow_owns_conversation)
@@ -249,7 +253,7 @@ class UserTools:
             body=data.context,
             options=tuple(data.options),
             default=data.default or data.options[0],
-            other=data.other,
+            other=data.other or self._other,
             asked_by=self._agent,
         )
         answer = await self._reporter.ask(question)
@@ -262,7 +266,7 @@ class UserTools:
             body=data.context,
             options=tuple(data.options),
             selected=tuple(s for s in data.selected if s in data.options),
-            other=data.other,
+            other=data.other or self._other,
             asked_by=self._agent,
         )
         answer = await self._reporter.ask(question)
