@@ -11,8 +11,9 @@ from fugue.core.flow import FlowConfig
 class WorkConfig(FlowConfig):
     """FUGUE_WORK_STARTED_STATUS: the project status a ticket moves to when work starts.
     FUGUE_WORK_STATUS_FIELD: the name of the project field that holds the status.
-    FUGUE_WORK_WORKTREE_ROOT: the folder worktrees go in; default `.worktrees` in the
-    repository, one folder per branch (`.worktrees/feature/1-title`).
+    FUGUE_WORK_WORKTREE_ROOT: the folder worktrees go in; default `.worktrees`, one folder per
+    branch (`.worktrees/feature/1-title`). The default and a relative folder are relative to the
+    main checkout.
     FUGUE_WORK_BASE_BRANCH: the branch work starts from; default the repository's default.
     FUGUE_WORK_SLUG_LENGTH: the longest slug in a branch or folder name.
     FUGUE_WORK_GATE: the gate: a name and a command for each check, run in the worktree in

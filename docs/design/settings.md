@@ -54,7 +54,7 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `work.ci_interval` | `FUGUE_WORK_CI_INTERVAL` | `15` | How often to look at them, in seconds. |
 | `work.ci_grace` | `FUGUE_WORK_CI_GRACE` | `60` | How long to wait for the first check before taking the repository to have none. |
 | `work.status_field` | `FUGUE_WORK_STATUS_FIELD` | `Status` | The project field that holds the status. |
-| `work.worktree_root` | `FUGUE_WORK_WORKTREE_ROOT` | `.worktrees` in the repository | One folder per branch under it. |
+| `work.worktree_root` | `FUGUE_WORK_WORKTREE_ROOT` | `.worktrees` in the main checkout | One folder per branch under it. A relative value is relative to the main checkout. |
 | `work.base_branch` | `FUGUE_WORK_BASE_BRANCH` | the repository's default | Local-only. |
 | `work.slug_length` | `FUGUE_WORK_SLUG_LENGTH` | 40 | The longest slug in a branch name. |
 | `work.gate` | `FUGUE_WORK_GATE` | none | A table of check name to command, run in order. |
