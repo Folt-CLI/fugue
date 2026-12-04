@@ -18,6 +18,7 @@ from fugue.core.github import Github
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.question.body import QuestionBody
 from fugue.core.work.question.idea import DecisionId, IdeaDecisions, IdeaFiles, Paragraph
+from fugue.core.work.question.status import QuestionStatus
 from fugue.core.work.route import Route
 from fugue.errors import FlowError, GitHubError
 from fugue.models import Artifact, Ticket
@@ -90,14 +91,23 @@ class TicketCreation:
     idea: Artifact
     ticket: Ticket | None = None
     child_finished: bool = False
+    first_m: bool = False
 
 
 class QuestionMTicketTools:
-    def __init__(self, github: Github, state: TicketState, config: WorkConfig, lock: Lock) -> None:
+    def __init__(
+        self,
+        github: Github,
+        state: TicketState,
+        config: WorkConfig,
+        lock: Lock,
+        status: QuestionStatus,
+    ) -> None:
         self._github = github
         self._state = state
         self._config = config
         self._lock = lock
+        self._status = status
         self._ideas = IdeaFiles(github.artifact, state.number)
         self._reviewed: list[dict[str, Any]] | None = None
         self._dropped: set[tuple[str, str]] = set()
@@ -325,6 +335,7 @@ class QuestionMTicketTools:
 
             self._pending = creation
             if creation.ticket is None:
+                creation.first_m = not children
                 creation.ticket = await self._github.issue.create(
                     draft.title,
                     draft.body(parent.number),
@@ -334,6 +345,9 @@ class QuestionMTicketTools:
                     parent=parent,
                 )
             child = creation.ticket
+            if creation.first_m:
+                await self._status.first_m_created(parent.number)
+                creation.first_m = False
             if not creation.child_finished:
                 await self._finish_child(child, blockers, project)
                 creation.child_finished = True

@@ -17,6 +17,7 @@ from fugue.core.work.question.context import QuestionContext
 from fugue.core.work.question.idea_tools import QuestionIdeaTools
 from fugue.core.work.question.lock import TicketLock
 from fugue.core.work.question.m_ticket_tools import QuestionMTicketTools
+from fugue.core.work.question.status import QuestionStatus
 from fugue.core.work.question.tools import QuestionTicketTools
 from fugue.core.work.result import WorkResult
 from fugue.errors import FlowError, FlowStopped
@@ -50,10 +51,12 @@ class DiscussQuestionNode(Step[TicketState, Deps, WorkResult]):
 
     async def act(self, state: TicketState, deps: Deps) -> str:
         context = await QuestionContext.read(deps.github, deps.config, state.read_ticket)
-        await deps.converse(
-            f"Talk through Question #{state.number} with the developer.",
-            context=context.model_dump_json(),
-        )
+        status = QuestionStatus(deps.github, deps.config, deps.reporter)
+        async with status.during_conversation(context):
+            await deps.converse(
+                f"Talk through Question #{state.number} with the developer.",
+                context=context.model_dump_json(),
+            )
         return "The developer ended the conversation."
 
     async def run(self, ctx: GraphRunContext[TicketState, Deps]) -> End[WorkResult]:
@@ -75,7 +78,8 @@ class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
         ideas = QuestionIdeaTools(self.github, state, save, lock)
         # An error can arrive after a write took effect. Only the developer can retry it.
         creation_github = Github(self.github.config, self.github.repository, auto_retry=False)
-        m_tickets = QuestionMTicketTools(creation_github, state, self.config, lock)
+        status = QuestionStatus(creation_github, self.config, run.reporter)
+        m_tickets = QuestionMTicketTools(creation_github, state, self.config, lock, status)
 
         async def record(question: str, answer: str) -> None:
             await ideas.record_answer(run.reporter, question, answer)
