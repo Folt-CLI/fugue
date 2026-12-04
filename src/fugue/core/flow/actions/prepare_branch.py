@@ -17,12 +17,14 @@ class PrepareBranch(Action):
         base: str | None = None,
         root: Path | None = None,
         slug_length: int = 40,
+        ahead: bool = False,
     ) -> Worktree:
         """A worktree on the ticket's branch, started from the latest `origin/<base>`.
 
         `base` defaults to the repository's default branch. The worktree goes in `root`, by
         default `.worktrees` inside the repository, in a folder named like the branch
         (`.worktrees/feature/1-title`). A worktree that already exists for the branch is reused.
+        With `ahead`, a branch with commits on top of origin's is kept instead of refused.
         """
         naming = Naming(slug_length)
         repository = self.github.repository
@@ -30,7 +32,7 @@ class PrepareBranch(Action):
         folder = Path(root) if root else repository.root / ".worktrees"
         branch = naming.branch(ticket)
         worktrees = Worktrees(repository, self.github.config.token.get_secret_value())
-        worktree = await worktrees.start(branch, start, folder / branch)
+        worktree = await worktrees.start(branch, start, folder / branch, ahead=ahead)
         await self.reporter.report(
             WorktreeReady(
                 path=str(worktree.path),

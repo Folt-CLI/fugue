@@ -1,6 +1,8 @@
 """Commit and push the changes in a worktree, with pygit2 and the developer's own identity."""
 
 import asyncio
+import re
+from collections.abc import Sequence
 from pathlib import Path
 
 import pygit2
@@ -70,6 +72,17 @@ class Commits:
         """The changes the branch has made since `base`, as a unified diff."""
         return await asyncio.to_thread(self._diff_since, base)
 
+    async def diff_of(self, shas: Sequence[str]) -> str:
+        """The changes of each of these commits against its first parent, in the order given."""
+        return await asyncio.to_thread(self._diff_of, shas)
+
+    async def unit_range(self, base: str, number: int | None) -> tuple[str, frozenset[str]]:
+        """Where unit `number`'s commits start among those `origin/<base>` does not have: the
+        commit before the first of them, and the commits after it that are not the unit's (merges,
+        and those tagged for another ticket). With no `number`, every commit but a merge is the
+        unit's. With no commit of the unit, the start is the head."""
+        return await asyncio.to_thread(self._unit_range, base, number)
+
     async def is_ancestor(self, base: str) -> bool:
         """Whether `base` is still part of the branch: false when the history before it was
         rewritten (a reset, a rebase)."""
@@ -121,6 +134,35 @@ class Commits:
         if not isinstance(before, pygit2.Commit):
             raise RepositoryError(f"{base} is not a commit")
         return str(repo.diff(before, repo.head.peel(pygit2.Commit)).patch or "")
+
+    def _diff_of(self, shas: Sequence[str]) -> str:
+        repo = self._open()
+        patches: list[str] = []
+        for sha in shas:
+            commit = repo.get(pygit2.Oid(hex=sha))
+            if not isinstance(commit, pygit2.Commit):
+                raise RepositoryError(f"{sha} is not a commit")
+            patches.append(repo.diff(commit.parents[0], commit).patch or "")
+        return "".join(patches)
+
+    def _unit_range(self, base: str, number: int | None) -> tuple[str, frozenset[str]]:
+        repo = self._open()
+        walker = repo.walk(
+            repo.head.target,
+            pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.REVERSE,
+        )
+        walker.hide(repo.lookup_reference(f"refs/remotes/origin/{base}").target)
+        own = []
+        for commit in walker:
+            tag = re.match(r"[^\[\n]*\[#(\d+)\]: ", commit.message)
+            other = number is not None and tag is not None and int(tag[1]) != number
+            if len(commit.parents) == 1 and not other:
+                own.append(commit)
+        if not own:
+            return str(repo.head.target), frozenset()
+        start = str(own[0].parent_ids[0])
+        mine = {str(commit.id) for commit in own}
+        return start, frozenset(c.sha for c in self._since(start) if c.sha not in mine)
 
     def _is_ancestor(self, base: str) -> bool:
         repo = self._open()
