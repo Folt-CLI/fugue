@@ -71,6 +71,9 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `agents.implementation` | `FUGUE_AGENTS_IMPLEMENTATION` | none | The same for the implementation agent. |
 | `agents.reviewer` | `FUGUE_AGENTS_REVIEWER` | none | The same for the reviewer. |
 | `agents.conversation` | `FUGUE_AGENTS_CONVERSATION` | none | The same for the conversation agent. |
+| `experiment.max_turns` | `FUGUE_EXPERIMENT_MAX_TURNS` | 30 | Maximum turns for one Question experiment. |
+| `experiment.max_budget_usd` | `FUGUE_EXPERIMENT_MAX_BUDGET_USD` | 2 | Per-experiment USD threshold for stopping further model calls. The last call can cross the threshold. |
+| `experiment.model` | `FUGUE_EXPERIMENT_MODEL` | `haiku` | Model for Question experiments. |
 
 ## Not decided
 

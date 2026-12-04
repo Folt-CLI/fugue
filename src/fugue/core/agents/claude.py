@@ -278,7 +278,7 @@ class ClaudeAdapter(AgentAdapter):
             hook = HookMatcher(matcher="Bash", hooks=[self._guard])
         servers: dict[str, Any] = {}
         if job.tools:
-            servers[SERVER] = self._server(job.tools)
+            servers[SERVER] = self.tool_server(job.tools)
             allowed += [f"mcp__{SERVER}__{item.name}" for item in job.tools]
         for server in job.servers:
             servers[server.name] = {
@@ -356,7 +356,7 @@ class ClaudeAdapter(AgentAdapter):
         return {}
 
     @staticmethod
-    def _server(tools: Sequence[Tool]) -> Any:
+    def tool_server(tools: Sequence[Tool]) -> Any:
         wrapped = []
         for item in tools:
 
