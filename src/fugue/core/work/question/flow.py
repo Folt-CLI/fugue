@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from asyncio import Lock
 from dataclasses import dataclass
 
 from pydantic_graph import End, GraphRunContext
@@ -9,10 +10,12 @@ from pydantic_graph import End, GraphRunContext
 from fugue.core.agents.conversation import ConversationSave
 from fugue.core.agents.conversation_agent import QuestionConversationAgent
 from fugue.core.flow import Flow, FlowDeps, Run, Step, TicketState
+from fugue.core.github import Github
 from fugue.core.reporting import Ask, OutlineChanged, PlannedStep, Reporter, TicketRead
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.question.idea_tools import QuestionIdeaTools
 from fugue.core.work.question.lock import TicketLock
+from fugue.core.work.question.m_ticket_tools import QuestionMTicketTools
 from fugue.core.work.question.tools import QuestionTicketTools
 from fugue.core.work.result import WorkResult
 from fugue.errors import FlowError, FlowStopped
@@ -63,13 +66,21 @@ class QuestionFlow(Flow[WorkConfig, TicketState, WorkResult]):
     def configure_run(self, run: Run, state: TicketState) -> None:
         tickets = QuestionTicketTools(self.github, state)
         save = ConversationSave()
-        ideas = QuestionIdeaTools(self.github, state, save)
+        lock = Lock()
+        ideas = QuestionIdeaTools(self.github, state, save, lock)
+        # An error can arrive after a write took effect. Only the developer can retry it.
+        creation_github = Github(self.github.config, self.github.repository, auto_retry=False)
+        m_tickets = QuestionMTicketTools(creation_github, state, self.config, lock)
 
         async def record(question: str, answer: str) -> None:
             await ideas.record_answer(run.reporter, question, answer)
 
         run.flow_conversation_agent = QuestionConversationAgent(record=record, save=save)
-        run.conversation_tools = lambda reporter: (*tickets.tools(reporter), *ideas.tools(reporter))
+        run.conversation_tools = lambda reporter: (
+            *tickets.tools(reporter),
+            *ideas.tools(reporter),
+            *m_tickets.tools(reporter),
+        )
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
         self.current_run = None

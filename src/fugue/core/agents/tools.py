@@ -138,8 +138,17 @@ class WriteConfirmation:
         self._reporter = reporter
         self._agent = agent
 
-    async def run(self, text: str, preview: str, perform: Callable[[], Awaitable[str]]) -> str:
-        """Run the write shown in the preview only after the developer chooses Confirm."""
+    async def run(
+        self,
+        text: str,
+        preview: str,
+        perform: Callable[[], Awaitable[str]],
+        *,
+        confirm: str = "confirm",
+        decline: str = "decline",
+        on_decline: Callable[[], None] | None = None,
+    ) -> str:
+        """Run the write shown in the preview only after the developer chooses to confirm."""
         if not preview.strip():
             raise FlowError("A proposed write needs a preview.")
         answer = await self._reporter.ask(
@@ -148,15 +157,17 @@ class WriteConfirmation:
                 body=preview,
                 tags=(WRITE_CONFIRMATION,),
                 asked_by=self._agent,
-                options=("confirm", "decline"),
-                default="decline",
+                options=(confirm, decline),
+                default=decline,
                 other="Write a note",
             )
         )
         if answer.other:
             return json.dumps({"status": "note", "note": answer.value}, ensure_ascii=False)
-        if answer.values == ("confirm",) and not answer.answers:
+        if answer.values == (confirm,) and not answer.answers:
             return await perform()
+        if on_decline is not None and answer.values == (decline,) and not answer.answers:
+            on_decline()
         return json.dumps({"status": "declined"})
 
 

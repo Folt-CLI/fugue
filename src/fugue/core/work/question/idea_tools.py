@@ -27,14 +27,16 @@ class ReadIdeaInput(BaseModel):
 class QuestionIdeaTools:
     BODY_CHANGED = json.dumps({"status": "body_changed"})
 
-    def __init__(self, github: Github, state: TicketState, save: ConversationSave) -> None:
+    def __init__(
+        self, github: Github, state: TicketState, save: ConversationSave, lock: Lock
+    ) -> None:
         self._github = github
         self._state = state
         self._ideas = IdeaFiles(github.artifact, state.number)
         self._conversation_save = save
         self._current: Artifact | None = None
         self._loaded = False
-        self._lock = Lock()
+        self._lock = lock
 
     def tools(self, reporter: QuestionReporter) -> tuple[Tool, ...]:
         confirmation = WriteConfirmation(reporter, QuestionConversationAgent.name)

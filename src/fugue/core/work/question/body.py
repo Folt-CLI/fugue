@@ -12,6 +12,7 @@ from fugue.models import Artifact, Ticket
 class QuestionBody:
     WRITTEN = ("Analysis", "Solution")
     M_TABLE = "| Ticket | Title | Type | Builds on | Carries |\n| --- | --- | --- | --- | --- |"
+    M_HEADING = "**M tickets**"
 
     def __init__(self, number: int, children: Sequence[Ticket]) -> None:
         self._m_table = "\n".join(
@@ -33,8 +34,31 @@ class QuestionBody:
             "## Analysis\n\n**Idea files**\n\n"
             + "\n".join(rows)
             + f"\n\n## Solution\n\n**{IdeaDecisions.IN_FORCE}**\n\n{decisions}"
-            + f"\n\n**M tickets**\n\n{self._m_table}"
+            + f"\n\n{self.M_HEADING}\n\n{self._m_table}"
         )
+
+    def with_m_row(self, solution: str, reference: str, row: str) -> str:
+        """Add a row to Solution, preserving any text outside the M tickets table."""
+        heading = re.search(rf"^{re.escape(self.M_HEADING)}[ \t]*$", solution, re.M)
+        if heading is None:
+            table = self._m_table
+            if not self._has_m_row(table, reference):
+                table += f"\n{row}"
+            return "\n\n".join(filter(None, (solution, self.M_HEADING, table)))
+
+        existing = re.match(
+            rf"\n+{re.escape(self.M_TABLE)}(?:\n\|[^\n]*)*", solution[heading.end() :]
+        )
+        if existing is None:
+            raise ValueError("The Question's M tickets table has an unexpected format.")
+        if self._has_m_row(existing[0], reference):
+            return solution
+        end = heading.end() + existing.end()
+        return f"{solution[:end]}\n{row}{solution[end:]}"
+
+    @staticmethod
+    def _has_m_row(table: str, reference: str) -> bool:
+        return any(line.startswith(f"| {reference} |") for line in table.splitlines())
 
     @classmethod
     def replace(cls, body: str, preview: str) -> str:
@@ -54,8 +78,8 @@ class QuestionBody:
         summary = " ".join(changes.removeprefix("- ").split())
         return f"- {label}{marker} — {summary}" if summary else f"- {label}{marker}"
 
-    @staticmethod
-    def _m_row(number: int, child: Ticket) -> str:
+    @classmethod
+    def _m_row(cls, number: int, child: Ticket) -> str:
         scope = Sections.get(child.body, "Scope") or ""
         heading = rf"^(?:\*\*Agreed in #{number}\*\*|#+ Agreed in #{number})[ \t]*\n"
         agreed = re.search(heading + r"(.*?)(?=^(?:\*\*|#+ )|\Z)", scope, re.M | re.S)
@@ -63,7 +87,17 @@ class QuestionBody:
             citations = Sections.get(child.body, f"Agreed in #{number}") or ""
         else:
             citations = agreed[1]
-        ids = ", ".join(dict.fromkeys(re.findall(r"\bC[1-9][0-9]*\b", citations))) or "—"
-        builds_on = ", ".join(f"#{n}" for n in GatherBuildsOn.numbers(scope)) or "—"
-        title = Sections.table_cell(child.title)
-        return f"| #{child.number} | {title} | {child.issue_type} | {builds_on} | {ids} |"
+        ids = list(dict.fromkeys(re.findall(r"\bC[1-9][0-9]*\b", citations)))
+        return cls.m_row(
+            f"#{child.number}", child.title, child.issue_type, GatherBuildsOn.numbers(scope), ids
+        )
+
+    @staticmethod
+    def m_row(
+        reference: str, title: str, issue_type: str, builds_on: Sequence[int], ids: Sequence[str]
+    ) -> str:
+        builds = ", ".join(f"#{number}" for number in builds_on) or "—"
+        carries = ", ".join(ids) or "—"
+        return (
+            f"| {reference} | {Sections.table_cell(title)} | {issue_type} | {builds} | {carries} |"
+        )
