@@ -3,6 +3,7 @@
 import json
 import re
 from asyncio import Lock
+from functools import partial
 from typing import Any, ClassVar
 
 from githubkit.exception import RequestError
@@ -10,11 +11,13 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from fugue.core.agents.conversation_agent import QuestionConversationAgent
 from fugue.core.agents.tools import QuestionReporter, Tool, WriteConfirmation
-from fugue.core.flow import TicketState
+from fugue.core.flow import RecordAnswer, TicketState
 from fugue.core.github import Github
+from fugue.core.reporting import Reporter
+from fugue.core.work.question.body import QuestionBody
 from fugue.core.work.question.idea import IdeaDecisions, IdeaDraft
 from fugue.errors import GitHubError
-from fugue.models import Artifact
+from fugue.models import Artifact, Ticket
 
 
 class ReadIdeaInput(BaseModel):
@@ -23,6 +26,7 @@ class ReadIdeaInput(BaseModel):
 
 class QuestionIdeaTools:
     FILE: ClassVar[re.Pattern[str]] = re.compile(r"idea_([1-9][0-9]*)\.md")
+    BODY_CHANGED = json.dumps({"status": "body_changed"})
 
     def __init__(self, github: Github, state: TicketState) -> None:
         self._github = github
@@ -48,7 +52,7 @@ class QuestionIdeaTools:
             ),
             Tool(
                 "save_idea",
-                "Propose a new numbered idea file for the developer to preview and confirm. "
+                "Propose a numbered idea file and Question body update for confirmation. "
                 "Existing decisions stay in force unless explicitly replaced or dropped. "
                 "Fugue assigns the new decision ids.",
                 IdeaDraft.model_json_schema(),
@@ -56,15 +60,34 @@ class QuestionIdeaTools:
             ),
         )
 
-    async def _latest(self) -> Artifact | None:
-        ideas = [
-            (int(match[1]), artifact.number)
-            for artifact in await self._github.artifact.list(self._state.number)
-            if (match := self.FILE.fullmatch(artifact.name))
+    async def record_answer(self, reporter: Reporter, question: str, answer: str) -> None:
+        async with self._lock:
+            ticket = await RecordAnswer(self._github, reporter).perform(
+                self._state.number, question, answer
+            )
+            if ticket is not None:
+                self._state.ticket = ticket
+
+    async def _files(self) -> list[Artifact]:
+        return sorted(
+            (
+                artifact
+                for artifact in await self._github.artifact.list(self._state.number)
+                if self._number(artifact)
+            ),
+            key=self._number,
+        )
+
+    async def _history(self, current: Artifact | None) -> list[Artifact]:
+        if current is None:
+            return []
+        return [
+            current
+            if file.number == current.number
+            else await self._github.artifact.get(self._state.number, file.number)
+            for file in await self._files()
+            if self._number(file) <= self._number(current)
         ]
-        if not ideas:
-            return None
-        return await self._github.artifact.get(self._state.number, max(ideas)[1])
 
     @classmethod
     def _number(cls, idea: Artifact | None) -> int:
@@ -72,7 +95,10 @@ class QuestionIdeaTools:
         return int(match[1]) if match else 0
 
     async def _refresh(self) -> bool:
-        latest = await self._latest()
+        files = await self._files()
+        latest = (
+            await self._github.artifact.get(self._state.number, files[-1].number) if files else None
+        )
         if self._number(latest) < self._number(self._current):
             raise GitHubError("The current idea file is missing. Read it again before saving.")
         changed = self._key(latest) != self._key(self._current)
@@ -118,19 +144,72 @@ class QuestionIdeaTools:
         current = self._current
         if changed or draft.based_on != (current.name if current else None):
             return self._result("stale")
-        decisions = IdeaDecisions.read(
-            current.body if current else self._state.read_ticket.body, saved=current is not None
-        )
-        body = decisions.apply(draft).render(draft)
         name = f"idea_{self._number(current) + 1}.md"
+        history = await self._history(current)
+        ticket = await self._read_ticket()
+        stored: Artifact | None = None
+        refreshed = False
 
-        async def save() -> str:
+        async def save(sections: QuestionBody, original: str, idea: str) -> str:
+            nonlocal ticket, stored
             if await self._refresh():
                 return self._result("stale")
-            stored = await self._github.artifact.create(self._state.number, name, body)
-            self._current = stored.model_copy(update={"body": body})
+            ticket = await self._read_ticket()
+            if sections.changed(original, ticket.body):
+                return self.BODY_CHANGED
+            if stored is None:
+                attached = await self._github.artifact.create(ticket.number, name, idea)
+                self._current = stored = attached.model_copy(update={"body": idea})
+                ticket = await self._read_ticket()
+                if sections.changed(original, ticket.body):
+                    return self.BODY_CHANGED
+            published = sections.render(history, name, idea, url=stored.url)
+            self._state.ticket = await self._github.issue.edit(
+                ticket.number, body=sections.replace(ticket.body, published)
+            )
             return self._result("saved")
 
-        return await confirmation.run(
-            f"Attach {name} to Question #{self._state.number}?", body, save
-        )
+        while True:
+            body = (
+                stored.body
+                if stored
+                else IdeaDecisions.read(
+                    current.body if current else ticket.body, saved=current is not None
+                )
+                .apply(draft)
+                .render(draft)
+            )
+            question = f"Attach {name} and update Question #{ticket.number}?"
+            if stored is not None:
+                question = f"Update Question #{ticket.number} with the attached {name}?"
+            if refreshed:
+                question = f"Analysis or Solution changed while saving. {question}"
+            try:
+                children = await self._github.issue.sub_issues(ticket.number)
+                sections = QuestionBody(ticket.number, children)
+                preview = sections.render(history, name, body, url=stored.url if stored else "")
+                result = await confirmation.run(
+                    question,
+                    preview if stored else f"# Idea file\n\n{body}\n# Question body\n\n{preview}",
+                    partial(save, sections, ticket.body, body),
+                )
+            except (GitHubError, RequestError) as error:
+                if stored is None:
+                    raise
+                return json.dumps(
+                    {"error": f"{name} was attached, but the body update failed: {error}"}
+                )
+            if result == self.BODY_CHANGED:
+                refreshed = True
+                continue
+            if stored is not None:
+                data = json.loads(result)
+                if data["status"] != "saved":
+                    data["attached"] = name
+                return json.dumps(data, ensure_ascii=False)
+            return result
+
+    async def _read_ticket(self) -> Ticket:
+        ticket = await self._github.issue.get(self._state.number)
+        self._state.ticket = ticket
+        return ticket

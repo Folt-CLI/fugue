@@ -8,7 +8,7 @@ from fugue.core.agents.claude import ClaudeAdapter
 from fugue.core.agents.conversation import ConversationThread
 from fugue.core.agents.job import Access, Job
 from fugue.core.agents.prompts import Prompts, Role
-from fugue.core.agents.tools import QuestionReporter, Tool, UserTools
+from fugue.core.agents.tools import QuestionReporter, Record, Tool, UserTools
 from fugue.core.agents.toolsets import ConversationPullTools
 from fugue.core.github import Github
 from fugue.core.reporting import Answer, ConversationReporter, Question
@@ -19,9 +19,16 @@ class ConversationAgent:
     name = Role.CONVERSATION.value
     role = Role.CONVERSATION
 
-    def __init__(self, adapter: AgentAdapter | None = None, prompts: Prompts | None = None) -> None:
+    def __init__(
+        self,
+        adapter: AgentAdapter | None = None,
+        prompts: Prompts | None = None,
+        *,
+        record: Record | None = None,
+    ) -> None:
         self._adapter = adapter or ClaudeAdapter()
         self._prompts = prompts or Prompts()
+        self._record = record
 
     async def open(
         self,
@@ -43,7 +50,11 @@ class ConversationAgent:
         port = ThreadQuestions()
         extra_tools = flow_tools(port) if flow_tools is not None else ()
         questions = UserTools.for_role(
-            self.role, port, self.name, flow_owns_conversation=flow_owns_conversation
+            self.role,
+            port,
+            self.name,
+            flow_owns_conversation=flow_owns_conversation,
+            record=self._record,
         )
         pull_tools = (
             ConversationPullTools(

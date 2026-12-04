@@ -5,8 +5,8 @@ They are plain Markdown in `fugue/prompts`:
 - `agents/<role>.md`: what an agent is told: interview, logic, delegator, plan, implementation
   reviewer and conversation. General on purpose, so it can be reused anywhere.
 - `responses/ticket-format/<type>.md`: how a ticket is created, one template per issue type.
-- `responses/analysis.md` and `responses/question.md`: the sections the analysis agent and the
-  interview add to a ticket for the person who decides. `responses/review.md` is what the
+- `responses/analysis.md` and `responses/question.md`: the sections produced by an M analysis
+  and a Question run, respectively. `responses/review.md` is what the
   reviewer ends with. The M ticket holds the logic and its numbered constraints; the specifics
   of a unit go in the plan.
 - `artifacts/<name>.md`: a file an agent writes: the plan of a unit, or one version of an M's
@@ -192,7 +192,7 @@ class Prompts:
         return Template(name="response/review", text=self._read(ROOT / "responses" / "review.md"))
 
     def question_response(self) -> Template:
-        """The sections the interview adds to an L ticket, which records the decisions."""
+        """The sections a Question run updates as the developer explores the idea."""
         return Template(
             name="response/question", text=self._read(ROOT / "responses" / "question.md")
         )

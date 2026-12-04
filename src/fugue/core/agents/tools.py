@@ -222,7 +222,11 @@ class UserTools:
                 for tool in bound.tools()
             ]
         names = cls.ALLOWED.get(role, ())
-        return [tool for tool in bound.tools() if tool.name in names]
+        return [
+            replace(tool, read_only=False) if role is Role.QUESTION and record else tool
+            for tool in bound.tools()
+            if tool.name in names
+        ]
 
     def tools(self) -> list[Tool]:
         return [
@@ -300,7 +304,9 @@ class UserTools:
             asked_by=self._agent,
         )
         answer = await self._reporter.ask(question)
-        await self._note(data.question, answer.text)
+        await self._note(
+            data.question, answer.text if answer.values or self._other is None else "None selected."
+        )
         return self._json(
             {"answers": list(answer.values), "last_typed_by_the_developer": answer.other}
         )
