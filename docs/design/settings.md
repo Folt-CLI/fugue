@@ -69,12 +69,16 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `agents.implementation` | `FUGUE_AGENTS_IMPLEMENTATION` | none | The same for the implementation agent. |
 | `agents.reviewer` | `FUGUE_AGENTS_REVIEWER` | none | The same for the reviewer. |
 | `agents.conversation` | `FUGUE_AGENTS_CONVERSATION` | none | The same for the conversation agent. |
+| `agents.delegator_provider` | `FUGUE_AGENTS_DELEGATOR_PROVIDER` | `claude` | The agent kit of the Delegator: `claude` or `codex`. The analysis agent has no such setting, because only one kit gives it its question tools. |
+| `agents.plan_provider` | `FUGUE_AGENTS_PLAN_PROVIDER` | `claude` | The same for the plan agent. |
+| `agents.implementation_provider` | `FUGUE_AGENTS_IMPLEMENTATION_PROVIDER` | `codex` | The same for the implementation agent. With `claude` its commands are not sandboxed: they run with the developer's access and network. The GitHub tokens are left out of its environment and a plain `git push` or `gh` is refused, but this does not stop it from pushing or merging with credentials it finds on the machine. |
+| `agents.reviewer_provider` | `FUGUE_AGENTS_REVIEWER_PROVIDER` | `codex` | The same for the reviewer. |
 
 Other options are flags only: `fugue work --headless` (also `FUGUE_HEADLESS`), `--quiet`.
 
 ## Not decided
 
-- **Open.** Which agent and which model serves each role, and the model tier for each ticket size. There is no setting for it yet. The developer said to stay on mid tiers for now.
+- **Open.** Which model serves each role, and the model tier for each ticket size. There is no setting for it yet; the agent kit of a work role has one. The developer said to stay on mid tiers for now.
 - **Open.** The limits: questions an interview may ask, repair rounds of the gate, and the safety cap on review rounds, which the developer said has no strict limit.
 - **Open.** The Backlog milestone's name and the Priority value used for follow-ups are fixed in the design but are not settings.
 
