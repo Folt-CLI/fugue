@@ -333,9 +333,14 @@ def test_other_unit(project: Project) -> None:
     other = commit_file(project.worktree, "other.txt", unit=6, tag="Feature")
     push(project.worktree, project.branch)
     project.github.pr.checks.reset_mock()
+    foreign = project.threads[0].model_copy(update={"id": "thread-2", "path": "other.txt"})
+    project.threads.append(foreign)
 
     project.run(Developer())
 
+    implementation = project.inputs(Role.IMPLEMENTATION)[0]
+    assert "thread-1" in implementation
+    assert "thread-2" not in implementation
     (review,) = project.inputs(Role.REVIEWER)
     assert "+first.txt" in review
     assert "other.txt" not in review

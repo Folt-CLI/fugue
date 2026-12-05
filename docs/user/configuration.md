@@ -149,6 +149,18 @@ Default infrastructure markers are `runner lost`,
 `no space left on device`. A supplied list replaces the default list. Entries
 are stripped and case-folded; blank entries are invalid.
 
+## Experiment settings
+
+`fugue work` reads the `[experiment]` table for each experiment proposal. Inspect the effective values and their sources with `fugue config list`. Set a value with `fugue config set experiment.max_turns 20`, or put the table in the applicable settings file. From lowest to highest precedence, the files are `$XDG_CONFIG_HOME/fugue/config.toml` (default `~/.config/fugue/config.toml`), the repository’s `.fugue/config.toml` and its `.fugue/config.local.toml`. Environment variables override the files.
+
+| Field under `[experiment]` | Environment variable | Default | Meaning |
+| --- | --- | --- | --- |
+| `max_turns` | `FUGUE_EXPERIMENT_MAX_TURNS` | `30` | Positive integer maximum number of agent turns per experiment |
+| `max_budget_usd` | `FUGUE_EXPERIMENT_MAX_BUDGET_USD` | `2.0` | Positive, finite spend threshold in US dollars per experiment |
+| `model` | `FUGUE_EXPERIMENT_MODEL` | `"haiku"` | Lower-cost default for the experiment agent, set independently of the conversation agent |
+
+Fugue checks spend after each model call and stops the experiment once it reaches the threshold. The last call can cross the threshold. Fugue runs experiments only when it can isolate the sandbox and enforce the turn limit and spend checks. See [how experiments run](workflow.md#run-an-experiment).
+
 ## Repository policy
 
 | Field under `[policy]` | Default and meaning |

@@ -53,7 +53,7 @@ class Worktrees:
     # ----- blocking work, run off the event loop -----
 
     def _open(self) -> pygit2.Repository:
-        return pygit2.Repository(str(self._repository.root))
+        return pygit2.Repository(str(self._repository.main_root))
 
     def _callbacks(self) -> pygit2.RemoteCallbacks | None:
         if not self._token:
@@ -175,7 +175,7 @@ class Worktrees:
 
     def _checked_out(self, repo: pygit2.Repository, branch: str) -> Path | None:
         """Where `branch` is already checked out, in the repository itself or a worktree."""
-        root = self._repository.root
+        root = self._repository.main_root
         if not repo.head_is_unborn and not repo.head_is_detached and repo.head.shorthand == branch:
             raise RepositoryError(f"{branch} is checked out in the repository itself, at {root}")
         for name in repo.list_worktrees():

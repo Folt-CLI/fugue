@@ -1,12 +1,11 @@
 """`fugue work N`: take one ticket through the flow its type calls for."""
 
-from typing import ClassVar
-
 from fugue.core.flow import Run, StepOutline
 from fugue.core.github import Github
 from fugue.core.reporting import Reporter
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.logic import LogicAgents, LogicFlow
+from fugue.core.work.question.flow import QuestionFlow
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
 from fugue.core.work.unit import UnitAgents, UnitFlow
@@ -19,13 +18,8 @@ class Work:
 
         result = await Work().run(5, reporter)
 
-    Built so far: the unit flow (Task, Test, Documentation) and the M flow (Feature, Bug,
-    Maintenance). The L flow is not built, and an Epic is never worked.
+    The unit, M and Question flows each work their own issue types.
     """
-
-    NOT_BUILT: ClassVar[dict[Tier, str]] = {
-        Tier.QUESTION: "the L flow (Question, Incident)",
-    }
 
     def __init__(
         self,
@@ -38,7 +32,7 @@ class Work:
         self.config = config or WorkConfig.load()
         self.agents = agents
         self.logic_agents = logic_agents
-        self._flow: UnitFlow | LogicFlow | None = None
+        self._flow: UnitFlow | LogicFlow | QuestionFlow | None = None
 
     @property
     def current_run(self) -> Run | None:
@@ -54,10 +48,11 @@ class Work:
         self._flow = None
         ticket = await self.github.issue.get(number)
         tier = Route.tier(number, ticket.issue_type)
-        if tier in self.NOT_BUILT:
-            raise FlowError(
-                f"#{number} is a {ticket.issue_type}: {self.NOT_BUILT[tier]} is not built yet"
-            )
+        if ticket.issue_type == "Incident":
+            raise FlowError(f"#{number} is an Incident: working Incidents is not built yet")
+        if tier is Tier.QUESTION:
+            self._flow = QuestionFlow(self.github, self.config)
+            return await self._flow.run(number, reporter)
         flow = self._logic() if tier is Tier.LOGIC else self._unit()
         self._flow = flow
         return await flow.run(number, reporter)

@@ -11,8 +11,9 @@ from fugue.core.flow import FlowConfig
 class WorkConfig(FlowConfig):
     """FUGUE_WORK_STARTED_STATUS: the project status a ticket moves to when work starts.
     FUGUE_WORK_STATUS_FIELD: the name of the project field that holds the status.
-    FUGUE_WORK_WORKTREE_ROOT: the folder worktrees go in; default `.worktrees` in the
-    repository, one folder per branch (`.worktrees/feature/1-title`).
+    FUGUE_WORK_WORKTREE_ROOT: the folder worktrees go in; default `.worktrees`, one folder per
+    branch (`.worktrees/feature/1-title`). The default and a relative folder are relative to the
+    main checkout.
     FUGUE_WORK_BASE_BRANCH: the branch work starts from; default the repository's default.
     FUGUE_WORK_SLUG_LENGTH: the longest slug in a branch or folder name.
     FUGUE_WORK_GATE: the gate: a name and a command for each check, run in the worktree in
@@ -23,6 +24,8 @@ class WorkConfig(FlowConfig):
     FUGUE_WORK_CI_GRACE: how long to wait for the first check to appear before taking the
     repository to have none, in seconds.
     FUGUE_WORK_AUTO, FUGUE_WORK_RECORD_RUNS and FUGUE_WORK_RUNS_DIR: see FlowConfig.
+    FUGUE_WORK_HEADLESS: print progress as lines instead of using the screen.
+    FUGUE_WORK_QUIET: show only the final line.
 
     Each can also be set with `fugue config set work.<name> <value>`; `base_branch` belongs to
     one repository and is never taken from the global file."""
@@ -32,6 +35,8 @@ class WorkConfig(FlowConfig):
     section = "work"
     local_only = frozenset({"base_branch"})
 
+    headless: bool = False
+    quiet: bool = False
     todo_status: str = "S0: To Do"
     analysis_status: str = "S1: In Analysis"
     ready_status: str = "S2: Ready for Implementation"

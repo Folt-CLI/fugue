@@ -7,31 +7,30 @@ This document defines the tiers of work, what each tier is for, which issue type
 | Size | Types | Kind of work | Agent | Produces | Code |
 | --- | --- | --- | --- | --- | --- |
 | XL | Epic | groups a release | none | nothing | no |
-| L | Question, Incident | exploration | interview | decisions, and M tickets | no |
+| L | Question | ongoing idea | Question conversation agent and optional experiment agent | idea files, decisions, experiment reports and M tickets | no repository changes |
+| L | Incident | incident report | flow pending | | |
 | M | Feature, Bug, Maintenance | logic | logic (analysis), delegator | the logic versions, the Solution, and S and XS tickets | no |
 | S | Task, Test, Documentation | a unit of work, reviewed | plan, implementation, reviewer | commits on the M's branch | yes |
 | XS | Task, Test, Documentation | a unit of work, not reviewed | plan, implementation | commits on the M's branch | yes |
 
 **Agreed.** The mapping of types to tiers is the developer's: "XL -> Epic, L -> Question/Incident, M -> Feature/Bug/Maintenance, S/XS -> Task/Test/Documentation". All nine issue types of the project are used. The type decides the tier. Size only separates XS from S. A ticket whose type and size disagree (a Feature of size S, say) stops the run with a clear message.
 
-Only S and XS tickets produce code. L and M tickets produce documents and tickets.
+Only S and XS deliver code. Question experiments may write code in temporary folders for their reports.
 
-## L: the interview
+## L: the Question
 
-An L ticket is exploratory. The developer's example: a new feature that might require libraries, or the foundation for something huge, is an L.
+A Question explores an ongoing idea with the developer. The developer's example was a new feature that might require libraries, or the foundation for something huge.
 
-- **Agreed.** An interview agent explores the idea with the developer, using the question tools (see [Agents](agents.md#tools-for-asking-the-developer)).
-- **Agreed.** It returns the record of the interview, the decisions, and a proposal of M tickets.
-- **Agreed.** The proposal of M tickets is shown to the developer for confirmation and is not uploaded to the ticket. The developer's words: "the list of M tickets is not uploaded to the ticket".
-- **Agreed.** An L creates M tickets only, never S or XS tickets. The developer's words: "No L can NOT create S and XS directly."
-- **Agreed.** An Incident at L is explored the same way, with its own ticket template. Its M tickets are Bug or Maintenance tickets. A Bug explains the logic gap and gives example fixes.
-- **Agreed.** The decisions are written as constraints with ids (C1, C2, and so on) so that later work cites an id and never copies the text.
+- **Built.** One Talk conversation lasts the whole run. The developer can save the idea, create M tickets, change or drop earlier decisions and run experiments while continuing the conversation. The next run starts from the material saved on the Question. See [the Question flow](flows.md#the-question-flow).
+- **Built.** A confirmed save attaches a numbered idea file. Decision IDs such as C1 and C2 keep their original wording, and a changed decision gets a new ID. Solution shows the decisions in force and the M tickets created.
+- **Built.** A Question creates only Size M Feature, Bug or Maintenance tickets, linked as native sub-issues. Each one cites the decisions it carries by ID under `Agreed in #<Question>`. The parent link supplies the Question context, and Builds on names other work.
+- **Incident.** Incidents remain Size L. Fugue has no Incident flow.
 
 ## M: the logic
 
-An M ticket builds the logic of one feature, one bug fix or one piece of maintenance. The developer's words: "Logic Question (Details Logic about how a feature/bug should work/get resolved)". Everything an L chooses is built on by an M, in terms of logic.
+An M ticket builds the logic of one feature, one bug fix or one piece of maintenance. The developer's words: "Logic Question (Details Logic about how a feature/bug should work/get resolved)". An M created from a Question carries the saved decisions for its piece of the idea.
 
-- **Agreed.** An M does not need an L above it. The developer's words: "logic feature can be developed on top of previous L level work".
+- **Built.** An M can stand alone. When its native parent is a Question, the analysis receives the Question's body and the highest numbered idea file, if present, alongside the M body and the Builds on bodies. The agent follows the decisions in force and cites their IDs.
 - **Agreed.** When an M reuses logic that was built earlier, the logic agent names that ticket (`Builds on #N`). It does this only when that logic exists. This is a reference and never a copy.
 - **Agreed.** The analysis agent writes a few complete versions, each attached to the ticket as `logic_<n>.md`. The developer reads them and picks one, gives another idea or a note (which becomes a new file), and accepts one. The recommended version is preselected. The accepted version is copied into the Solution.
 - **Agreed.** Flows and diagrams are key. The developer: "flows and diagrams will be KEY on this agent". Every version carries its own diagrams, and the Solution of the ticket holds the accepted flow, rules, edge cases and numbered constraints.
@@ -54,9 +53,11 @@ Units are small pieces of an M's logic, turned into code.
 
 ```mermaid
 flowchart LR
-    subgraph L["L: Question or Incident"]
+    subgraph L["L: Question"]
         direction LR
-        L1[Interview] --> L2[Decisions] --> L3[Confirm M tickets] --> L4[Create M tickets]
+        L1[Talk] --> L2[Confirm idea save] --> L1
+        L1 --> L3[Confirm M ticket] --> L1
+        L1 --> L4[Accept an experiment] --> L1
     end
     subgraph M["M: Feature, Bug, Maintenance"]
         direction LR
@@ -96,20 +97,19 @@ The first design had four triggers that made the analysis stop and ask the devel
 
 The developer's words: "YES INFORMATION MUST BE PASSED DOWN. BUT WE NEED TO BE CAREFUL NOT TO REPEAT INFORMATION WASTEFULLY".
 
-Each tier has two parts: **the ticket**, which is the overview for the developer, and **a file**, which holds the specifics for the next agent. Each fact lives in exactly one of them.
+The ticket gives the developer an overview. Attached files hold the idea, evidence or technical details for later work.
 
 | Tier | The ticket (overview) | The file (specifics) |
 | --- | --- | --- |
-| L | the decision, the constraints with ids, consequences, the M tickets created | the conversation record (attached) |
+| L, Question | Summary and Scope, idea file history in Analysis, decisions in force and M tickets in Solution, answered tool questions in Details | `idea_<n>.md` for the idea and its decisions, `experiment_<n>.md` for trial outcomes and findings |
 | M | the decision, the comparison of the versions, the accepted logic with its numbered constraints, the units created | the versions, attached as `logic_<n>.md` |
 | S, XS | the unit as the implementation unit specification lays it out: summary, target, changes, verification, `Agreed in #M: C2` | the plan, saved as an artifact on the unit's ticket |
 
 Rules:
 
 - **Agreed.** A ticket cites constraints by id (`Agreed in #5: C2, C4`) and never copies their text.
-- **Agreed.** The job builder expands the cited ids into the agent's prompt at run time, from the one place they are written. Nothing is copied between documents.
-- **Agreed.** The plan agent reads the M's logic and the L's constraints that the M cites. The implementation agent reads the ticket and the plan.
-- **Agreed.** The ticket carries no file paths, symbols or line numbers. A fact about the code goes in the file, with `path:line`, marked verified or unverified. A Question has no file of its own, so its facts stay in its analysis for the children to read.
+- **Built.** The M analysis receives the parent Question's body and current idea as reference material. The plan agent uses the M's logic and the unit's cited constraints. The implementation agent reads the ticket and the plan.
+- **Agreed.** The ticket carries no file paths, symbols or line numbers. A fact about the code goes in the file, with `path:line`, marked verified or unverified.
 - **Agreed.** There is no list of allowed files. The developer: "Anthropic's Allowed files, i rly dont like that, that is extra tokens for no reason. What if the implementation needs extra things the analysis didn't account for, then the run is blocked. Screw that." The plan says where the change is expected, and says so in the template: it is not a limit.
 
 ## What the plan carries
@@ -132,11 +132,11 @@ The agreed status values are `S0: To Do`, `S1: In Analysis`, `S2: Ready for Impl
 
 - **Open.** The project on GitHub still has the old values (`S3: Ready For Implementation`, `S4: In Implementation`), so it has to be renamed before a run can move a ticket. The project workflows set Done on close and on merge.
 
-- **Agreed.** Analysis is the work before implementation, and its kind depends on the tier: the interview for an L, the logic for an M, the plan for a unit. So S1 In Analysis means "the interview, the logic or the plan is being done", and S2 Ready for Implementation means it is done.
+- **Built.** With a Project configured, a Question moves from To Do to In Analysis when Talk starts and to Ready for Implementation when the first M is created. On normal exit, Fugue restores To Do if this run moved the Question to In Analysis, neither an idea file nor an M was added and the Status is still In Analysis. The developer can work the Question again after it reaches Ready for Implementation. Fugue leaves the Question open when the run ends.
 - **Built.** A unit moves S1 while it is planned, S2 once its plan is written, S3 while it is implemented, S4 while it is reviewed (S only), and S5 when it is merged (the project's workflows set that). The checkpoint before each step makes S2 a real stop: the run waits there for a yes, so the plan can be read first. The values are settings (`work.analysis_status`, `work.ready_status`, `work.started_status`, `work.review_status`), and so is the field's name (`work.status_field`).
-- **Built.** `fugue work` starts only on a ticket that is `S0: To Do` (`work.todo_status`). A unit that is `S3: In Implementation` or `S4: In Review` can be continued when the developer says yes. Anything else is refused.
+- **Built.** The M and unit flows start only on a ticket that is `S0: To Do` (`work.todo_status`). A unit that is `S3: In Implementation` or `S4: In Review` can be continued when the developer says yes. Anything else is refused.
 - **Open.** A better flow based on the status, such as continuing a ticket that is S2, is for later.
-- **Agreed.** An L and an M are S1 while the interview or the logic runs and S2 once the M list or the units exist. An M is S3 on its first unit, S4 when its pull request is ready, S5 when merged. Not built.
+- **Built.** An M moves to S1 while its logic is worked, to S2 once its units exist, and to S3 on its first unit. Later M status and closure are separate from the Question flow.
 
 ## Parents and the backlog
 

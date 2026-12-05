@@ -37,6 +37,9 @@ class Reporter(ABC):
     """Whether the interface can leave a question waiting and bring it back later. A terminal
     prompt cannot, so a run that is declined there ends and is run again to continue."""
 
+    has_screen: bool = False
+    """Whether the interface displays the full terminal screen."""
+
     work_agents: dict[str, "WorkAgentThread"] | None = None
     """The work agents available to connect to, when attached to a run."""
 

@@ -76,6 +76,10 @@ class Commits:
         """The changes of each of these commits against its first parent, in the order given."""
         return await asyncio.to_thread(self._diff_of, shas)
 
+    async def files_of(self, shas: Sequence[str]) -> frozenset[str]:
+        """The paths those commits touch, with the old name of a renamed file."""
+        return await asyncio.to_thread(self._files_of, shas)
+
     async def unit_range(self, base: str, number: int | None) -> tuple[str, frozenset[str]]:
         """Where unit `number`'s commits start among those `origin/<base>` does not have: the
         commit before the first of them, and the commits after it that are not the unit's (merges,
@@ -144,6 +148,19 @@ class Commits:
                 raise RepositoryError(f"{sha} is not a commit")
             patches.append(repo.diff(commit.parents[0], commit).patch or "")
         return "".join(patches)
+
+    def _files_of(self, shas: Sequence[str]) -> frozenset[str]:
+        repo = self._open()
+        paths: set[str] = set()
+        for sha in shas:
+            commit = repo.get(pygit2.Oid(hex=sha))
+            if not isinstance(commit, pygit2.Commit):
+                raise RepositoryError(f"{sha} is not a commit")
+            diff = repo.diff(commit.parents[0], commit)
+            diff.find_similar()
+            for delta in diff.deltas:
+                paths.update((delta.old_file.path, delta.new_file.path))
+        return frozenset(paths)
 
     def _unit_range(self, base: str, number: int | None) -> tuple[str, frozenset[str]]:
         repo = self._open()

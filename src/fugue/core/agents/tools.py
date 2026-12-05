@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from fugue.core.agents.prompts import Role
 from fugue.core.reporting import Answer, Ask, Chat, Form, Question, Select
+from fugue.core.reporting.questions import WRITE_CONFIRMATION
 from fugue.errors import FlowError
 
 type Handler = Callable[[dict[str, Any]], Awaitable[str]]
@@ -130,6 +131,48 @@ class QuestionReporter(Protocol):
     async def ask(self, question: Question) -> Answer: ...
 
 
+class WriteConfirmation:
+    """Let a Question conversation tool preview and confirm one proposed write."""
+
+    def __init__(self, reporter: QuestionReporter, agent: str) -> None:
+        self._reporter = reporter
+        self._agent = agent
+
+    async def run(
+        self,
+        text: str,
+        preview: str,
+        perform: Callable[[], Awaitable[str]],
+        *,
+        confirm: str = "confirm",
+        decline: str = "decline",
+        on_decline: Callable[[], Awaitable[str] | None] | None = None,
+    ) -> str:
+        """Run the callback for an explicit choice. Typed notes and withdrawals run neither."""
+        if not preview.strip():
+            raise FlowError("A proposed write needs a preview.")
+        answer = await self._reporter.ask(
+            Ask(
+                text=text,
+                body=preview,
+                tags=(WRITE_CONFIRMATION,),
+                asked_by=self._agent,
+                options=(confirm, decline),
+                default=decline,
+                other="Write a note",
+            )
+        )
+        if answer.other:
+            return json.dumps({"status": "note", "note": answer.value}, ensure_ascii=False)
+        if answer.values == (confirm,) and not answer.answers:
+            return await perform()
+        if on_decline is not None and answer.values == (decline,) and not answer.answers:
+            result = on_decline()
+            if result is not None:
+                return await result
+        return json.dumps({"status": "declined"})
+
+
 class UserTools:
     """The question tools of one agent, bound to the reporter that shows them.
 
@@ -141,6 +184,7 @@ class UserTools:
 
     ALLOWED: ClassVar[dict[Role, tuple[str, ...]]] = {
         Role.LOGIC: ("ask_user", "select_from", "ask_user_to_write", "ask_user_form"),
+        Role.QUESTION: ("ask_user", "select_from", "ask_user_to_write"),
         Role.INTERVIEW: (
             "ask_user",
             "select_from",
@@ -160,11 +204,13 @@ class UserTools:
         *,
         limit: int | None = None,
         record: Record | None = None,
+        other: str | None = None,
     ) -> None:
         self._reporter = reporter
         self._agent = agent
         self._limit = limit
         self._record = record
+        self._other = other
         self.asked = 0
 
     @classmethod
@@ -179,7 +225,8 @@ class UserTools:
         flow_owns_conversation: Callable[[], bool] = lambda: False,
     ) -> list[Tool]:
         """The tools this role may use, or none."""
-        bound = cls(reporter, agent, limit=limit, record=record)
+        other = "Write a reply or ask a question" if role is Role.QUESTION else None
+        bound = cls(reporter, agent, limit=limit, record=record, other=other)
         if role is Role.CONVERSATION:
             return [
                 replace(tool, available=flow_owns_conversation)
@@ -188,7 +235,11 @@ class UserTools:
                 for tool in bound.tools()
             ]
         names = cls.ALLOWED.get(role, ())
-        return [tool for tool in bound.tools() if tool.name in names]
+        return [
+            replace(tool, read_only=False) if role is Role.QUESTION and record else tool
+            for tool in bound.tools()
+            if tool.name in names
+        ]
 
     def tools(self) -> list[Tool]:
         return [
@@ -249,7 +300,7 @@ class UserTools:
             body=data.context,
             options=tuple(data.options),
             default=data.default or data.options[0],
-            other=data.other,
+            other=data.other or self._other,
             asked_by=self._agent,
         )
         answer = await self._reporter.ask(question)
@@ -262,11 +313,13 @@ class UserTools:
             body=data.context,
             options=tuple(data.options),
             selected=tuple(s for s in data.selected if s in data.options),
-            other=data.other,
+            other=data.other or self._other,
             asked_by=self._agent,
         )
         answer = await self._reporter.ask(question)
-        await self._note(data.question, answer.text)
+        await self._note(
+            data.question, answer.text if answer.values or self._other is None else "None selected."
+        )
         return self._json(
             {"answers": list(answer.values), "last_typed_by_the_developer": answer.other}
         )

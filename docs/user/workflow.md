@@ -252,13 +252,74 @@ Run `fugue work N` again on a unit that is `S3: In Implementation` or `S4: In Re
 Yes goes on from the implementation, without a new plan:
 
 - The implementation agent works from the plan already on the ticket, and the run stops when there is none.
-- The review findings still open on the pull request go to the implementation agent. A branch that was never pushed has no pull request and so no findings. A failed gate or failed checks are not stored: the run finds them again when it repeats those steps.
+- The review findings still open on the pull request go to the implementation agent. On an M's pull request, only findings on files this unit's commits touch count for it, both here and after its review. A branch that was never pushed has no pull request and so no findings. A failed gate or failed checks are not stored: the run finds them again when it repeats those steps.
 - The commit check and the review cover all of the unit's commits, including those of earlier runs. Commits of other units on the same M branch are left out.
 - A local branch with commits that origin does not have is kept as it is, and the next push sends them. On an M branch this includes another unit's unpushed commits. A branch that has diverged from origin is refused, and so is a pushed branch whose worktree has uncommitted changes.
 
+## Work a Question
+
+```sh
+fugue work 47
+```
+
+Run this from the target repository with an interactive terminal for both input and output. Fugue names the reason and refuses to start before changing the Question if `--auto`, `--headless` or `--quiet` is enabled, including through settings, or if the full screen is unavailable. Another live run holding the ticket lock on this machine also blocks the run. Choose **Yes** to take over a stale ticket lock or to reopen a closed Question when asked. Both prompts default to **No**.
+
+Talk opens automatically and the conversation agent speaks first. On a new Question it explains what it understood and asks about the first open point. Run the same command later to continue from the Question body, its recorded answers, the current idea file and decisions, experiment reports and M tickets. The opening reply summarises where the idea stands, progress on the M tickets and what is open. Each run starts a fresh conversation.
+
+Discuss one point at a time, answer in your own words or ask a question. The agent can inspect code, read tickets, list open tickets and research public information as you talk. There is one conversation for the whole run, with no turn or question limit. Saving, creating M tickets and running experiments all leave Talk open.
+
+### What gets written
+
+Fugue previews changes to the ticket or its attachments. Choose the option for the write you want. Typing a note, including typing `yes`, leaves the proposal unapplied so you can discuss it and review a new preview. Interrupting or withdrawing a confirmation also leaves the proposal unapplied.
+
+Three kinds of updates need no separate confirmation.
+
+- **Status.** With a Project configured, Fugue moves the Question from To Do to In Analysis and advances it to Ready for Implementation when the first M is created. On normal exit, if this run moved it to In Analysis and created neither a new idea file nor an M, Fugue restores To Do if the Status is still In Analysis.
+- **Answers about the idea.** Fugue records answered tool questions in the Question’s Details as you answer them. Confirmation responses and ordinary Talk messages stay out of this table.
+- **Experiment reports.** The experiment prompt tells you that accepting it also authorises attaching its report to the Question, whatever the outcome.
+
+### Save the idea
+
+Ask to save whenever you want, or review a draft when the agent proposes saving a settled idea. Confirming attaches the next numbered `idea_<n>.md`. Earlier idea files stay intact and the highest number is current. Each file explains the idea, what changed and why, decisions in force, decisions replaced or dropped, what was learned and what is open. Decision IDs such as `C1` keep their original wording. Changing a decision gives the replacement a new ID.
+
+On the Question, Analysis lists the idea files and what changed. Solution shows the decisions in force and a table of M tickets. Summary and Scope stay as written. If a newer idea file appears while you review a draft, Fugue shows the newer version so the agent can draft again. If a section covered by a preview changes, review the refreshed preview before confirming.
+
+### Create M tickets and revisit decisions
+
+Once a piece of the idea is solid, save the decisions it relies on. The agent checks existing M tickets for overlap, then shows the proposed title, issue type, full body, decision IDs, Builds on and blockers. Choose **Create** to open a Size M Feature, Bug or Maintenance sub-issue in To Do, with the Question’s milestone and assignees and no Component. The ticket cites the saved IDs under `Agreed in #47` for this example. The native parent link connects it to the Question. Reserve **Builds on** for other work the M depends on. When the M is analysed, its analysis receives the parent Question’s body and current idea file. If creation only partly succeeds, Fugue reports what exists and asks before retrying the remaining steps.
+
+Tell the agent when you want to change or drop a decision. After you save the revised idea, Fugue lists M tickets that cite the replaced or dropped IDs, plus any other M tickets the agent identifies with a reason. Review one action at a time.
+
+| M ticket state | Choices |
+| --- | --- |
+| Open, in To Do, with no units | Rewrite it after reviewing the before and after, or close it as not planned if the work was dropped. A rewrite resets Analysis and Solution and keeps Details. |
+| In progress | Add a note, create a follow-up M with a Builds on reference to this M, or leave it as is. |
+| Done or closed as completed | Create a new M with a Builds on reference to this M, or leave it as is. |
+| Closed as not planned | Fugue lists the ticket for reference. |
+
+A follow-up’s units wait until the M it builds on is closed. Choosing **Leave as is** records the decision on the Question. If work was interrupted, the next run raises open M tickets that still cite retired decisions and have no recorded decision to leave them as is.
+
+You can also ask the agent to leave a note on another open ticket. Confirm the preview to add a dated entry under **Notes** in that ticket’s Details, with the idea, a brief judgment of how it might help or hurt, and the source Question number. Closed tickets and Epics are refused.
+
+### Run an experiment
+
+The experiment preview shows what Fugue would try, why it matters, the turn limit and the spend threshold. Fugue checks spend after each model call, so the last call can cross the threshold. The preview names the environment files, private keys and credential files identified in the last commit. Fugue copies example environment files only if they contain no values.
+
+Choose **Run** to accept it as shown or **No** to decline. Submitting text through **Add to the experiment and run** accepts it with your addition. A message sent from the Talk composer goes to the agent as a note and starts nothing. The agent discusses the note and shows the preview again if you still want the experiment. Each proposal needs fresh acceptance, even if you ran the same experiment before.
+
+Accepted experiments run one at a time in the background while you keep talking. Each starts in its own throwaway folder under the system temporary directory. Fugue copies files from the commit at HEAD when the experiment starts, leaving out secret files identified by the same rule as the preview. The copy has no Git remote. The sandbox can run commands, write inside the folder and install Python packages using a public PyPI relay. It blocks writes outside the folder, access to developer credentials and direct network access, including pushes and requests to GitHub. An experiment cannot start agents and its code is never merged. See [experiment settings](configuration.md#experiment-settings) and [Question run limitations](limitations.md#question-run-limitations).
+
+Press **Ctrl+B** in Talk to see running and queued experiments. Select one to cancel it. Fugue attaches the report as `experiment_<n>.md`, with the outcome and any findings, even if the experiment fails, hits a limit or is cancelled through the screen. The report reaches the agent after the current reply and waits while a question is pending.
+
+### End the conversation
+
+Use `/end` or **Ctrl+G** to request a normal end. This interrupts an active reply. If you sent a message or answered a question since the last save, Talk stays open and offers **Save first**, **End without saving** or **Keep talking**. **Save first** opens the usual idea preview. The run proceeds toward ending after the save succeeds. If you decline the save or it fails, the conversation stays open.
+
+If experiments are still running or queued, choose **Cancel experiments and end** or **Keep talking**. Fugue removes the temporary folders when the run ends and leaves the Question open. A crash or closing the screen skips this end check. See [Question run limitations](limitations.md#question-run-limitations).
+
 ## Select a solution
 
-A Question with pending Analysis starts an interview with the analyst. Discuss
+A Question with pending Analysis starts an interview with the analyst when you run `fugue question N`. Discuss
 intent, users, boundaries, failure cases, constraints and code touched; the
 analyst offers rough directions before writing Analysis options. When the
 analyst has enough information, it can signal this with a marker on its own

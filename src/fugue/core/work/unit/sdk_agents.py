@@ -154,13 +154,23 @@ class SdkUnitAgents(UnitAgents):
             servers=(PullTools.server(self._github.repository.root, pull.number, reviewer=True),),
         )
         answer = await self._runner.run(job, reporter)
-        blocking = await self._open_blocking(pull.number)
+        blocking = await self._open_blocking(pull.number, await self._own_files(state))
         return Review(blocking=blocking, non_blocking=self._non_blocking(answer))
 
     async def open_findings(self, state: "UnitState") -> tuple[str, ...]:
         if state.pull is None:
             return ()
-        return await self._open_blocking(state.pull.number)
+        return await self._open_blocking(state.pull.number, await self._own_files(state))
+
+    async def _own_files(self, state: "UnitState") -> frozenset[str] | None:
+        """The files this unit's commits touch, when the pull request is the M's and so holds
+        other units' conversations too. None for a unit with its own pull request, where every
+        conversation is its own."""
+        if state.parent is None or state.worktree is None:
+            return None
+        commits = Commits(state.worktree.path, self._github.config.token.get_secret_value())
+        own = [c.sha for c in await commits.since(state.base_head) if c.sha not in state.others]
+        return await commits.files_of(own)
 
     async def custom(
         self, state: "UnitState", step: CustomAgentStep, name: str, reporter: Reporter
@@ -228,12 +238,17 @@ class SdkUnitAgents(UnitAgents):
         root = self._github.repository.root
         return (PullTools.server(root, state.pull.number, reviewer=False),)
 
-    async def _open_blocking(self, number: int) -> tuple[str, ...]:
+    async def _open_blocking(
+        self, number: int, files: frozenset[str] | None = None
+    ) -> tuple[str, ...]:
         """The blocking findings still open on the pull request, each with its conversation id,
-        where it is, what it says and what was said under it."""
+        where it is, what it says and what was said under it. With `files`, only the findings on
+        those files."""
         found = []
         for thread in await self._github.review.threads(number):
             if thread.resolved or not thread.comments:
+                continue
+            if files is not None and thread.path not in files:
                 continue
             if not thread.comments[0].body.startswith(BLOCKING):
                 continue
