@@ -28,16 +28,23 @@ class Repository(BaseModel):
         return f"{self.owner}/{self.name}"
 
     @property
+    def shared_git_dir(self) -> Path:
+        """Git's folder that the main checkout and all of its linked worktrees share."""
+        git_dir = Path(pygit2.Repository(str(self.root)).path)
+        common = git_dir / "commondir"
+        if not common.is_file():
+            return git_dir
+        return (git_dir / common.read_text(encoding="utf-8").strip()).resolve()
+
+    @property
     def main_root(self) -> Path:
         """The main checkout's folder, which differs from `root` inside a linked worktree.
 
         A linked worktree of a bare repository has no main checkout, so this is `root`.
         """
-        git_dir = Path(pygit2.Repository(str(self.root)).path)
-        common = git_dir / "commondir"
-        if not common.is_file():
+        shared = self.shared_git_dir
+        if shared == Path(pygit2.Repository(str(self.root)).path).resolve():
             return self.root
-        shared = git_dir / common.read_text(encoding="utf-8").strip()
         workdir = pygit2.Repository(str(shared)).workdir
         return self.root if workdir is None else Path(workdir)
 
