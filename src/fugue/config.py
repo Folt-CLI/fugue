@@ -2,7 +2,7 @@
 that can be kept in a file, from the settings files (see `Scope`)."""
 
 from pathlib import Path
-from typing import Any, ClassVar, Self
+from typing import Any, ClassVar, Literal, Self
 
 from pydantic import Field, PositiveInt, SecretStr, ValidationError
 from pydantic.fields import FieldInfo
@@ -114,6 +114,10 @@ class GithubConfig(Config):
     reviewer_app: Path = Path("~/.config/fugue/reviewer-app.json")
 
 
+AgentKit = Literal["claude", "codex"]
+"""The agent SDKs a role can be run on."""
+
+
 class AgentsConfig(Config):
     """Extra guidance for each kind of agent: the path of a Markdown file, added after Fugue's own
     prompt for that agent and never replacing it. A relative path is from the repository root.
@@ -121,6 +125,10 @@ class AgentsConfig(Config):
     FUGUE_AGENTS_INTERVIEW, _LOGIC, _DELEGATOR, _PLAN, _IMPLEMENTATION, _REVIEWER and
     _CONVERSATION, or
     `fugue config set agents.logic /some/path/guidance.md`.
+
+    The `_provider` settings choose the agent SDK that takes a work role, for example
+    `fugue config set agents.implementation_provider claude`. Unset keeps Fugue's choice.
+    The analysis agent has none: only one SDK can give it its question tools.
     """
 
     model_config = SettingsConfigDict(env_prefix="FUGUE_AGENTS_")
@@ -134,6 +142,10 @@ class AgentsConfig(Config):
     implementation: Path | None = None
     reviewer: Path | None = None
     conversation: Path | None = None
+    delegator_provider: AgentKit | None = None
+    plan_provider: AgentKit | None = None
+    implementation_provider: AgentKit | None = None
+    reviewer_provider: AgentKit | None = None
 
 
 class ExperimentConfig(Config):

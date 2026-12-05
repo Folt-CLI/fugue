@@ -310,7 +310,12 @@ class ClaudeAdapter(AgentAdapter):
             permission_mode="dontAsk",
             mcp_servers=servers,
             strict_mcp_config=True,
-            setting_sources=[] if read_tools_only or custom else ["project"],
+            # The reviewer reads a branch it must not trust to configure it.
+            setting_sources=[]
+            if read_tools_only or custom or job.role is Role.REVIEWER
+            else ["project"],
+            # The SDK passes on Fugue's environment, so the tokens are blanked for a writer.
+            env={"GITHUB_TOKEN": "", "GH_TOKEN": ""} if writes else {},
             settings=settings,
             model=job.model,
             max_turns=job.max_turns,
