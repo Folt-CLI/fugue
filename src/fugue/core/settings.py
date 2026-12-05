@@ -4,13 +4,13 @@ writing it to a settings file."""
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pygit2
 from pydantic import SecretStr, TypeAdapter, ValidationError
 from pydantic_core import PydanticUndefined
 
-from fugue.config import AgentsConfig, Config, GithubConfig
+from fugue.config import AgentsConfig, Config, ExperimentConfig, GithubConfig
 from fugue.configfiles import ConfigFiles, Scope
 from fugue.core.work.config import WorkConfig
 from fugue.errors import ConfigError
@@ -19,6 +19,7 @@ SECTIONS: dict[str, type[Config]] = {
     "github": GithubConfig,
     "work": WorkConfig,
     "agents": AgentsConfig,
+    "experiment": ExperimentConfig,
 }
 
 
@@ -82,7 +83,7 @@ class Settings:
         field = cls.model_fields[name]
         if field.annotation is SecretStr:
             raise ConfigError(f"{key} is a secret, so it is set with an environment variable only")
-        adapter = TypeAdapter(cast(Any, field.annotation))
+        adapter = TypeAdapter(field.rebuild_annotation())
         try:
             value = adapter.validate_python(raw)
         except ValidationError as error:
@@ -150,7 +151,7 @@ class Settings:
         value = raw
         if not secret and raw is not None:
             try:
-                value = TypeAdapter(cast(Any, field.annotation)).validate_python(raw)
+                value = TypeAdapter(field.rebuild_annotation()).validate_python(raw)
             except ValidationError:
                 value = raw
         return Setting(key, value, source, local_only=local_only, secret=secret)

@@ -35,6 +35,7 @@ from fugue.core.agents.adapter import AgentAdapter, AgentSession, Output, Pendin
 from fugue.core.agents.job import Access, Job
 from fugue.core.agents.prompts import Role
 from fugue.core.agents.tools import Tool
+from fugue.core.agents.web_research import WebResearch
 from fugue.core.reporting import ToolAction
 from fugue.errors import AgentError
 
@@ -237,7 +238,8 @@ class ClaudeAdapter(AgentAdapter):
         options = self._options(job)
         if resume is not None:
             options.resume = resume
-            options.settings = json.dumps({"disableAllHooks": True})
+            if job.role is not Role.QUESTION:
+                options.settings = json.dumps({"disableAllHooks": True})
         client = ClaudeSDKClient(options)
         try:
             await client.connect()
@@ -267,9 +269,16 @@ class ClaudeAdapter(AgentAdapter):
                 *self.READ_TOOLS,
                 *(f"Bash({command}:*)" for command in self.READ_COMMANDS),
             ]
+        hook = None
+        if job.role is Role.QUESTION:
+            built_in = (*built_in, "WebSearch")
+            allowed.append("WebSearch")
+            hook = self._public_web_search(job)
+        elif writes:
+            hook = HookMatcher(matcher="Bash", hooks=[self._guard])
         servers: dict[str, Any] = {}
         if job.tools:
-            servers[SERVER] = self._server(job.tools)
+            servers[SERVER] = self.tool_server(job.tools)
             allowed += [f"mcp__{SERVER}__{item.name}" for item in job.tools]
         for server in job.servers:
             servers[server.name] = {
@@ -306,10 +315,30 @@ class ClaudeAdapter(AgentAdapter):
             model=job.model,
             max_turns=job.max_turns,
             include_partial_messages=True,
-            hooks={"PreToolUse": [HookMatcher(matcher="Bash", hooks=[self._guard])]}
-            if writes
-            else None,
+            hooks={"PreToolUse": [hook]} if hook is not None else None,
         )
+
+    @staticmethod
+    def _public_web_search(job: Job) -> HookMatcher:
+        research = WebResearch(job.cwd)
+
+        async def guard(
+            data: HookInput, tool_use_id: str | None, context: HookContext
+        ) -> HookJSONOutput:
+            if data["hook_event_name"] == "PreToolUse" and research.permits(data["tool_input"]):
+                return {}
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": (
+                        "Use only general public technical terms, product names and versions. "
+                        "Leave out private values, URLs, identifying details and domain filters."
+                    ),
+                }
+            }
+
+        return HookMatcher(matcher="WebSearch", hooks=[guard], on_failure="block")
 
     async def _guard(
         self, data: HookInput, tool_use_id: str | None, context: HookContext
@@ -327,7 +356,7 @@ class ClaudeAdapter(AgentAdapter):
         return {}
 
     @staticmethod
-    def _server(tools: Sequence[Tool]) -> Any:
+    def tool_server(tools: Sequence[Tool]) -> Any:
         wrapped = []
         for item in tools:
 

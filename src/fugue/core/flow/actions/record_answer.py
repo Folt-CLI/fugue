@@ -1,11 +1,12 @@
-"""Record a question the developer answered in the M ticket's Details."""
+"""Record a question the developer answered in the ticket's Details."""
 
-import re
+from githubkit.exception import RequestError
 
 from fugue.core.flow.actions.action import Action
 from fugue.core.flow.sections import Sections
 from fugue.core.reporting import Message
 from fugue.errors import GitHubError
+from fugue.models import Ticket
 
 
 class RecordAnswer(Action):
@@ -14,7 +15,7 @@ class RecordAnswer(Action):
     LABEL = "**Questions and answers**"
     PENDING = "_Pending._"
 
-    async def perform(self, number: int, question: str, answer: str) -> None:
+    async def perform(self, number: int, question: str, answer: str) -> Ticket | None:
         """Add a row to the Questions and answers table in the ticket's Details section, so the
         reason a version looks the way it does stays on the ticket. A failure is a warning: the
         answer has reached the agent already and the run goes on."""
@@ -22,19 +23,21 @@ class RecordAnswer(Action):
             ticket = await self.github.issue.get(number)
             body = self.add_row(ticket.body, question, answer)
             if body != ticket.body:
-                await self.github.issue.edit(number, body=body)
-        except GitHubError as error:
+                return await self.github.issue.edit(number, body=body)
+            return ticket
+        except (GitHubError, RequestError) as error:
             await self.reporter.report(
                 Message(
                     text=f"The answer to “{question}” was not recorded on #{number}: {error}",
                     level="warning",
                 )
             )
+            return None
 
     @classmethod
     def add_row(cls, body: str, question: str, answer: str) -> str:
         """The body with the question and answer as a new row of the table in Details."""
-        row = f"| {cls._cell(question)} | {cls._cell(answer)} |"
+        row = f"| {Sections.table_cell(question)} | {Sections.table_cell(answer)} |"
         details = Sections.get(body, "Details")
         if details is None or details.strip() == cls.PENDING:
             text = f"{cls.LABEL}\n\n{cls.HEADER}\n{cls.RULE}\n{row}"
@@ -48,8 +51,3 @@ class RecordAnswer(Action):
             return Sections.put(body, "Details", "\n".join(lines))
         text = f"{details}\n\n{cls.LABEL}\n\n{cls.HEADER}\n{cls.RULE}\n{row}"
         return Sections.put(body, "Details", text)
-
-    @staticmethod
-    def _cell(text: str) -> str:
-        """Text for one table cell: one line, with the bar escaped."""
-        return re.sub(r"\s+", " ", text).strip().replace("|", "\\|")

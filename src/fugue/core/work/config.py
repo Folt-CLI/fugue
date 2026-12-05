@@ -24,6 +24,8 @@ class WorkConfig(FlowConfig):
     FUGUE_WORK_CI_GRACE: how long to wait for the first check to appear before taking the
     repository to have none, in seconds.
     FUGUE_WORK_AUTO, FUGUE_WORK_RECORD_RUNS and FUGUE_WORK_RUNS_DIR: see FlowConfig.
+    FUGUE_WORK_HEADLESS: print progress as lines instead of using the screen.
+    FUGUE_WORK_QUIET: show only the final line.
 
     Each can also be set with `fugue config set work.<name> <value>`; `base_branch` belongs to
     one repository and is never taken from the global file."""
@@ -33,6 +35,8 @@ class WorkConfig(FlowConfig):
     section = "work"
     local_only = frozenset({"base_branch"})
 
+    headless: bool = False
+    quiet: bool = False
     todo_status: str = "S0: To Do"
     analysis_status: str = "S1: In Analysis"
     ready_status: str = "S2: Ready for Implementation"

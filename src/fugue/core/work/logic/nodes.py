@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic_graph import BaseNode, End, GraphRunContext
 
@@ -32,8 +33,9 @@ from fugue.core.flow import (
 from fugue.core.reporting import PERMISSION, Answer, Ask, Chat, OutlineChanged, PlannedStep
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.logic.solution import Solution
-from fugue.core.work.logic.state import LogicState
+from fugue.core.work.logic.state import LogicState, QuestionContext
 from fugue.core.work.logic.versions import Version, VersionAnswer
+from fugue.core.work.question.idea import IdeaFiles
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
 from fugue.errors import FlowError, FlowStopped
@@ -81,6 +83,7 @@ class ReadTicketNode(LogicStep):
     blocked, it already has units, or a ticket it builds on cannot be read."""
 
     name = "Read the ticket"
+    PARENT_QUESTION = "Read the parent Question and its current idea"
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
@@ -90,6 +93,7 @@ class ReadTicketNode(LogicStep):
             *ReadBlockers.PARTS,
             *CheckNoUnits.PARTS,
             *GatherBuildsOn.PARTS,
+            cls.PARENT_QUESTION,
         )
 
     async def act(self, state: LogicState, deps: Deps) -> str:
@@ -103,8 +107,28 @@ class ReadTicketNode(LogicStep):
         await ReadBlockers(deps.github, deps.reporter).perform(state.number)
         await CheckNoUnits(deps.github, deps.reporter).perform(state.ticket)
         state.builds_on = await GatherBuildsOn(deps.github, deps.reporter).perform(state.ticket)
+        state.question = await self._read_question(state.number, deps)
         await deps.reporter.report(OutlineChanged(steps=outline(deps.config)))
         return f"#{state.ticket.number} {state.ticket.title}"
+
+    async def _read_question(self, number: int, deps: Deps) -> QuestionContext | None:
+        async with self.part(deps, self.PARENT_QUESTION) as part:
+            parent = await deps.github.issue.parent(number)
+            if parent is None or parent.issue_type != "Question":
+                part.detail = "No parent Question"
+                return None
+            path = urlsplit(parent.url).path.strip("/").split("/")
+            repository = (path[0], path[1]) if path[2:] == ["issues", str(parent.number)] else None
+            idea = await IdeaFiles(
+                deps.github.artifact, parent.number, repository=repository
+            ).current()
+            reference = (
+                f"{'/'.join(repository)}#{parent.number}" if repository else f"#{parent.number}"
+            )
+            part.detail = f"{reference} {parent.title}"
+            if idea is not None:
+                part.detail += f" ({idea.name})"
+            return QuestionContext(ticket=parent, idea=idea)
 
     @staticmethod
     def _check_status(state: LogicState, deps: Deps) -> None:
@@ -147,12 +171,57 @@ class StartAnalysisNode(LogicStep):
 class AnalyseNode(VersionStep):
     """The analysis agent writes versions of the logic. Each is attached to the M as
     `logic_<n>.md`, numbered after the ones already there, and the Analysis section compares them.
-    The Solution is not touched: it is written when the developer accepts a version."""
+    The Solution is not touched: it is written when the developer accepts a version.
+
+    When versions are already attached and none was accepted, the developer first decides whether
+    to choose among them, without running the agent, or to analyse again."""
 
     name = "Write the versions"
+    CHOOSE = "Choose among them"
+    AGAIN = "Analyse again"
 
     async def act(self, state: LogicState, deps: Deps) -> str:
+        solution = Sections.get(state.read_ticket.body, "Solution") or ""
+        if not solution.startswith("**Selected:**"):
+            versions = await self._attached(state, deps)
+            if versions:
+                analysis = Sections.get(state.read_ticket.body, "Analysis") or ""
+                recommended = VersionAnswer.recommended(analysis)
+                if await self._chooses(deps, versions, recommended):
+                    state.versions = versions
+                    state.recommended = recommended
+                    return ", ".join(version.file for version in versions)
         return await self.write_versions(state, deps)
+
+    @staticmethod
+    async def _attached(state: LogicState, deps: Deps) -> list[Version]:
+        """The versions in the `logic_<n>.md` files on the ticket, in the order of their numbers."""
+        files = sorted(
+            (int(match.group(1)), item.number)
+            for item in await deps.github.artifact.list(state.number)
+            if (match := VersionAnswer.FILE.match(item.name))
+        )
+        return [
+            VersionAnswer.attached(
+                number, (await deps.github.artifact.get(state.number, artifact)).body
+            )
+            for number, artifact in files
+        ]
+
+    async def _chooses(self, deps: Deps, versions: list[Version], recommended: int | None) -> bool:
+        lines = [
+            f"- `{v.file}`: {v.name}{' (recommended)' if v.number == recommended else ''}"
+            for v in versions
+        ]
+        answer = await deps.reporter.ask(
+            Ask(
+                text="Choose among the attached versions, or analyse again?",
+                body="\n".join(lines),
+                options=(self.CHOOSE, self.AGAIN),
+                default=self.CHOOSE,
+            )
+        )
+        return answer.value == self.CHOOSE
 
     async def run(self, ctx: Context) -> DecideNode:
         await self.execute(ctx)

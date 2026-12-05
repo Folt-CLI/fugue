@@ -14,11 +14,13 @@ class Ticket(BaseModel):
     title: str
     body: str = ""
     state: Literal["open", "closed"]
+    state_reason: str | None = None
     labels: tuple[str, ...] = Field(default_factory=tuple)
     issue_type: str = ""
     author: str = ""
     comments: int = 0
     milestone: int | None = None
     assignees: tuple[str, ...] = Field(default_factory=tuple)
+    closed_at: datetime | None = None
     updated_at: datetime
     url: str
