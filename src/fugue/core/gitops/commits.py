@@ -76,9 +76,10 @@ class Commits:
         """The changes of each of these commits against its first parent, in the order given."""
         return await asyncio.to_thread(self._diff_of, shas)
 
-    async def files_of(self, shas: Sequence[str]) -> frozenset[str]:
-        """The paths those commits touch, with the old name of a renamed file."""
-        return await asyncio.to_thread(self._files_of, shas)
+    async def files_since(self, base: str, others: frozenset[str]) -> frozenset[str]:
+        """The paths touched by the commits since `base` that are not in `others`, with every name
+        a later commit of any of them renames those paths to."""
+        return await asyncio.to_thread(self._files_since, base, others)
 
     async def unit_range(self, base: str, number: int | None) -> tuple[str, frozenset[str]]:
         """Where unit `number`'s commits start among those `origin/<base>` does not have: the
@@ -149,17 +150,21 @@ class Commits:
             patches.append(repo.diff(commit.parents[0], commit).patch or "")
         return "".join(patches)
 
-    def _files_of(self, shas: Sequence[str]) -> frozenset[str]:
+    def _files_since(self, base: str, others: frozenset[str]) -> frozenset[str]:
         repo = self._open()
         paths: set[str] = set()
-        for sha in shas:
-            commit = repo.get(pygit2.Oid(hex=sha))
+        for found in self._since(base):
+            commit = repo.get(pygit2.Oid(hex=found.sha))
             if not isinstance(commit, pygit2.Commit):
-                raise RepositoryError(f"{sha} is not a commit")
+                raise RepositoryError(f"{found.sha} is not a commit")
             diff = repo.diff(commit.parents[0], commit)
             diff.find_similar()
             for delta in diff.deltas:
-                paths.update((delta.old_file.path, delta.new_file.path))
+                old, new = delta.old_file.path, delta.new_file.path
+                if found.sha not in others:
+                    paths.update((old, new))
+                elif old in paths:
+                    paths.add(new)
         return frozenset(paths)
 
     def _unit_range(self, base: str, number: int | None) -> tuple[str, frozenset[str]]:

@@ -169,8 +169,7 @@ class SdkUnitAgents(UnitAgents):
         if state.parent is None or state.worktree is None:
             return None
         commits = Commits(state.worktree.path, self._github.config.token.get_secret_value())
-        own = [c.sha for c in await commits.since(state.base_head) if c.sha not in state.others]
-        return await commits.files_of(own)
+        return await commits.files_since(state.base_head, state.others)
 
     async def custom(
         self, state: "UnitState", step: CustomAgentStep, name: str, reporter: Reporter

@@ -12,7 +12,7 @@ import pytest
 
 from fugue.core.agents import AgentRunner, Job, Prompts, Role
 from fugue.core.github import Github
-from fugue.core.gitops import Repository
+from fugue.core.gitops import Commits, Repository
 from fugue.core.reporting import Answer, Ask, Question, SilentReporter
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
@@ -346,6 +346,26 @@ def test_other_unit(project: Project) -> None:
     assert "other.txt" not in review
     project.github.pr.checks.assert_awaited_once_with(9, sha=other)
     assert project.status == project.config.done_status
+
+
+def test_files_follow_renames(project: Project) -> None:
+    repo = pygit2.Repository(str(project.root))
+    base = str(repo.head.target)
+    commit_file(project.root, "parser.txt")
+    repo.index.read()
+    (project.root / "parser.txt").rename(project.root / "reader.txt")
+    repo.index.remove("parser.txt")
+    repo.index.add("reader.txt")
+    repo.index.write()
+    author = pygit2.Signature("Developer", "developer@example.com")
+    tree = repo.index.write_tree()
+    other = repo.create_commit("HEAD", author, author, "x", tree, [repo.head.target])
+    commit_file(project.root, "elsewhere.txt", unit=6)
+
+    theirs = {str(other), str(repo.head.target)}
+    files = asyncio.run(Commits(project.root).files_since(base, frozenset(theirs)))
+
+    assert files == {"parser.txt", "reader.txt"}
 
 
 @pytest.mark.parametrize("worktree_kept", [True, False], ids=["worktree", "no-worktree"])
