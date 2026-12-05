@@ -2,9 +2,7 @@
 
 import os
 from datetime import UTC, datetime
-from pathlib import Path
 
-import pygit2
 from pydantic import BaseModel, ConfigDict
 
 from fugue.core.gitops.repository import Repository
@@ -33,7 +31,8 @@ class LockHolder(BaseModel):
 
 
 class BranchLock:
-    """One lock file per branch, in Git's own folder so it never shows up as a change.
+    """One lock file per branch, in Git's own folder so it never shows up as a change. The folder
+    is the one all checkouts share, so a run started from any of them sees the lock.
 
     lock = BranchLock(repository, "feature/12-title")
     held = lock.holder()          # None, or who has it
@@ -42,8 +41,9 @@ class BranchLock:
     """
 
     def __init__(self, repository: Repository, branch: str) -> None:
-        git_dir = Path(pygit2.Repository(str(repository.root)).path)
-        self._path = git_dir / "fugue" / "locks" / f"{branch.replace('/', '-')}.lock"
+        self._path = (
+            repository.shared_git_dir / "fugue" / "locks" / f"{branch.replace('/', '-')}.lock"
+        )
         self._branch = branch
 
     def holder(self) -> LockHolder | None:

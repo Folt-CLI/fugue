@@ -21,13 +21,14 @@ class PrepareBranch(Action):
         """A worktree on the ticket's branch, started from the latest `origin/<base>`.
 
         `base` defaults to the repository's default branch. The worktree goes in `root`, by
-        default `.worktrees` inside the repository, in a folder named like the branch
-        (`.worktrees/feature/1-title`). A worktree that already exists for the branch is reused.
+        default `.worktrees`, in a folder named like the branch (`.worktrees/feature/1-title`).
+        The default and a relative `root` are relative to the main checkout. A worktree that
+        already exists for the branch is reused.
         """
         naming = Naming(slug_length)
         repository = self.github.repository
         start = base or await self.github.branch.default()
-        folder = Path(root) if root else repository.root / ".worktrees"
+        folder = repository.main_root / (root or ".worktrees")
         branch = naming.branch(ticket)
         worktrees = Worktrees(repository, self.github.config.token.get_secret_value())
         worktree = await worktrees.start(branch, start, folder / branch)
