@@ -41,7 +41,7 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `github.token` | `GITHUB_TOKEN` | required | Environment only. Needs the `project` scope for project fields. |
 | `github.api_url` | `GITHUB_API_URL` | `https://api.github.com` | Another API address, such as the local stub. |
 | `github.project` | `GITHUB_PROJECT` | none | The project number for ticket fields and status. Local-only. Also `fugue work --project`. |
-| `work.todo_status` | `FUGUE_WORK_TODO_STATUS` | `S0: To Do` | The only status a ticket may have when work starts on it. |
+| `work.todo_status` | `FUGUE_WORK_TODO_STATUS` | `S0: To Do` | The only status a ticket may have when work starts on it. A unit at `work.started_status` or `work.review_status` can be continued. |
 | `work.analysis_status` | `FUGUE_WORK_ANALYSIS_STATUS` | `S1: In Analysis` | The status while the plan is made. |
 | `work.ready_status` | `FUGUE_WORK_READY_STATUS` | `S2: Ready for Implementation` | The status once the plan is written. |
 | `work.started_status` | `FUGUE_WORK_STARTED_STATUS` | `S3: In Implementation` | The status while the unit is implemented. |
@@ -54,7 +54,7 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `work.ci_interval` | `FUGUE_WORK_CI_INTERVAL` | `15` | How often to look at them, in seconds. |
 | `work.ci_grace` | `FUGUE_WORK_CI_GRACE` | `60` | How long to wait for the first check before taking the repository to have none. |
 | `work.status_field` | `FUGUE_WORK_STATUS_FIELD` | `Status` | The project field that holds the status. |
-| `work.worktree_root` | `FUGUE_WORK_WORKTREE_ROOT` | `.worktrees` in the repository | One folder per branch under it. |
+| `work.worktree_root` | `FUGUE_WORK_WORKTREE_ROOT` | `.worktrees` in the main checkout | One folder per branch under it. A relative value is relative to the main checkout. |
 | `work.base_branch` | `FUGUE_WORK_BASE_BRANCH` | the repository's default | Local-only. |
 | `work.slug_length` | `FUGUE_WORK_SLUG_LENGTH` | 40 | The longest slug in a branch name. |
 | `work.gate` | `FUGUE_WORK_GATE` | none | A table of check name to command, run in order. |

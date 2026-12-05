@@ -34,13 +34,14 @@ class Worktrees:
         self._repository = repository
         self._token = token
 
-    async def start(self, branch: str, base: str, path: Path) -> Worktree:
+    async def start(self, branch: str, base: str, path: Path, *, ahead: bool = False) -> Worktree:
         """A worktree at `path` on `branch`, started from the latest `origin/<base>`.
 
         The branch is created when it does not exist yet. A worktree that is already there on
-        that branch is reused, so a run can be resumed.
+        that branch is reused, so a run can be resumed. With `ahead`, a local branch that has
+        commits on top of `origin/<branch>` is kept as it is instead of refused.
         """
-        return await asyncio.to_thread(self._start, branch, base, path)
+        return await asyncio.to_thread(self._start, branch, base, path, ahead)
 
     async def remove(self, path: Path, *, branch: str | None = None, force: bool = False) -> None:
         """Remove the worktree at `path`, and delete `branch` when given.
@@ -52,7 +53,7 @@ class Worktrees:
     # ----- blocking work, run off the event loop -----
 
     def _open(self) -> pygit2.Repository:
-        return pygit2.Repository(str(self._repository.root))
+        return pygit2.Repository(str(self._repository.main_root))
 
     def _callbacks(self) -> pygit2.RemoteCallbacks | None:
         if not self._token:
@@ -86,7 +87,7 @@ class Worktrees:
             return None
         return found  # type: ignore[return-value]
 
-    def _start(self, branch: str, base: str, path: Path) -> Worktree:
+    def _start(self, branch: str, base: str, path: Path, ahead: bool) -> Worktree:
         repo = self._open()
         self._fetch(repo, base)
         remote = self._fetch_branch(repo, branch)
@@ -99,7 +100,7 @@ class Worktrees:
         where = self._where(repo, branch, path)
         if where is not None:
             if remote is not None:
-                self._bring_up_to_date(where, branch, remote)
+                self._bring_up_to_date(where, branch, remote, ahead)
             return Worktree(path=where, branch=branch, base=base, new_branch=False, reused=True)
 
         created = existing is None
@@ -108,7 +109,7 @@ class Worktrees:
         else:
             target = existing
             if remote is not None:
-                self._move_branch(repo, existing, remote)
+                self._move_branch(repo, existing, remote, ahead)
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             repo.add_worktree(branch.replace("/", "-"), str(path), target)
@@ -130,17 +131,20 @@ class Worktrees:
             raise RepositoryError(f"{path} exists and is not a worktree on {branch}")
         return None
 
-    def _bring_up_to_date(self, path: Path, branch: str, remote: pygit2.Commit) -> None:
+    def _bring_up_to_date(
+        self, path: Path, branch: str, remote: pygit2.Commit, ahead: bool
+    ) -> None:
         """Reset the worktree to `origin/<branch>`. Local changes are never thrown away: a
         worktree with uncommitted changes, or a branch with commits origin does not have, is
-        refused."""
+        refused. With `ahead`, a branch that only has commits on top of origin's is left as it
+        is."""
         inside = pygit2.Repository(str(path))
         if inside.status():
             raise RepositoryError(
                 f"{path} has uncommitted changes: commit or discard them, then run again"
             )
         head = inside.head.target
-        if head == remote.id:
+        if head == remote.id or (ahead and inside.descendant_of(head, remote.id)):
             return
         if not inside.descendant_of(remote.id, head):
             raise RepositoryError(
@@ -150,12 +154,17 @@ class Worktrees:
         inside.reset(remote.id, pygit2.enums.ResetMode.HARD)
 
     def _move_branch(
-        self, repo: pygit2.Repository, existing: pygit2.Branch, remote: pygit2.Commit
+        self,
+        repo: pygit2.Repository,
+        existing: pygit2.Branch,
+        remote: pygit2.Commit,
+        ahead: bool,
     ) -> None:
         """Move a local branch that has no worktree to `origin/<branch>`, when that is only
-        forward."""
+        forward. With `ahead`, a branch that only has commits on top of origin's is left as it
+        is."""
         head = existing.target
-        if head == remote.id:
+        if head == remote.id or (ahead and repo.descendant_of(head, remote.id)):
             return
         if not repo.descendant_of(remote.id, head):
             raise RepositoryError(
@@ -166,7 +175,7 @@ class Worktrees:
 
     def _checked_out(self, repo: pygit2.Repository, branch: str) -> Path | None:
         """Where `branch` is already checked out, in the repository itself or a worktree."""
-        root = self._repository.root
+        root = self._repository.main_root
         if not repo.head_is_unborn and not repo.head_is_detached and repo.head.shorthand == branch:
             raise RepositoryError(f"{branch} is checked out in the repository itself, at {root}")
         for name in repo.list_worktrees():

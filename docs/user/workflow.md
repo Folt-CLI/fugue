@@ -245,6 +245,17 @@ Line-by-line mode, including `--headless`, has no Talk page, work agent connecti
 
 Press Esc to leave the writing box, then `q` to close the screen. Closing while a work agent is held stops the run and leaves any commits and uncommitted files in the worktree. Live threads and step changes end with the screen and are unavailable in the next invocation. When run recording is enabled, messages, replies, interrupts, tool actions with their input and results (cut when very long) and step changes stay in the local run record. Fugue never posts the conversation itself to the ticket.
 
+## Continue a stopped unit run
+
+Run `fugue work N` again on a unit that is `S3: In Implementation` or `S4: In Review` (`work.started_status` and `work.review_status`). Fugue asks `#N is <status>. Continue it?`, with No as the default. It is a decision, so `--auto` does not answer it. No stops the run and changes nothing. A unit at any other status than these and `S0: To Do` is refused.
+
+Yes goes on from the implementation, without a new plan:
+
+- The implementation agent works from the plan already on the ticket, and the run stops when there is none.
+- The review findings still open on the pull request go to the implementation agent. On an M's pull request, only findings on files this unit's commits touch count for it, both here and after its review. A branch that was never pushed has no pull request and so no findings. A failed gate or failed checks are not stored: the run finds them again when it repeats those steps.
+- The commit check and the review cover all of the unit's commits, including those of earlier runs. Commits of other units on the same M branch are left out.
+- A local branch with commits that origin does not have is kept as it is, and the next push sends them. On an M branch this includes another unit's unpushed commits. A branch that has diverged from origin is refused, and so is a pushed branch whose worktree has uncommitted changes.
+
 ## Work a Question
 
 ```sh

@@ -41,7 +41,7 @@ from fugue.core.work.unit.commit import CommitMessage
 from fugue.core.work.unit.custom_steps import CustomAgentStep, CustomCommandStep
 from fugue.core.work.unit.state import UnitState
 from fugue.core.work.unit.verification import Verification
-from fugue.errors import FlowError
+from fugue.errors import FlowError, FlowStopped
 
 Deps = FlowDeps[WorkConfig]
 Context = GraphRunContext[UnitState, Deps]
@@ -151,7 +151,11 @@ class ReadTicketNode(UnitStep):
             done_status=deps.config.done_status,
         )
         state.size = await self._size(state, deps)
-        state.pipeline = PIPELINES[state.size]
+        pipeline = PIPELINES[state.size]
+        if state.continuing:
+            await self._ask_to_continue(state, deps)
+            pipeline = pipeline[pipeline.index(StartImplementationNode.stage) :]
+        state.pipeline = pipeline
         from fugue.core.work.unit.step_list import UnitStepList
 
         # The default checklist only adds the conditional fix step when a repair is needed.
@@ -161,14 +165,27 @@ class ReadTicketNode(UnitStep):
 
     @staticmethod
     def _check_status(state: UnitState, deps: Deps) -> None:
-        """Work only starts on a ticket that is still to do. A ticket the project does not know
-        has no status to check; moving the status will say so."""
+        """Work starts on a ticket that is still to do, and continues on one that is in
+        implementation or in review. A ticket the project does not know has no status to check;
+        moving the status will say so."""
+        config = deps.config
         status = state.details.get("Status")
-        if status and status != deps.config.todo_status:
+        state.continuing = status in (config.started_status, config.review_status)
+        if status and status != config.todo_status and not state.continuing:
             raise FlowError(
-                f"#{state.number} is {status}: only a ticket that is {deps.config.todo_status} "
-                f"can be started"
+                f"#{state.number} is {status}: only a ticket that is {config.todo_status} "
+                f"can be started, and one that is {config.started_status} or "
+                f"{config.review_status} can be continued"
             )
+
+    @staticmethod
+    async def _ask_to_continue(state: UnitState, deps: Deps) -> None:
+        status = state.details.get("Status")
+        answer = await deps.reporter.ask(
+            Ask(text=f"#{state.number} is {status}. Continue it?", default="no")
+        )
+        if answer.value != "yes":
+            raise FlowStopped(f"#{state.number} was not continued.")
 
     @staticmethod
     async def _size(state: UnitState, deps: Deps) -> Size:
@@ -247,9 +264,18 @@ class PrepareBranchNode(UnitStep):
             base=deps.config.base_branch,
             root=deps.config.worktree_root,
             slug_length=deps.config.slug_length,
+            ahead=state.continuing,
         )
         token = deps.github.config.token.get_secret_value()
-        state.base_head = await Commits(state.worktree.path, token).head()
+        commits = Commits(state.worktree.path, token)
+        if state.continuing:
+            state.base_head, state.others = await commits.unit_range(
+                state.worktree.base, None if state.parent is None else state.number
+            )
+            state.pull = await deps.github.pr.for_branch(state.worktree.branch)
+            state.feedback = "\n\n".join(await state.agents.open_findings(state))
+        else:
+            state.base_head = await commits.head()
         if deps.run is not None:
 
             async def committed() -> None:
@@ -398,7 +424,11 @@ class CheckCommitsNode(PipelineStep):
                     f"{state.base_head[:7]} is no longer part of {worktree.branch}"
                 )
         async with self.part(deps, self.PARTS[0]) as part:
-            state.commits = await commits.since(state.base_head)
+            state.commits = [
+                commit
+                for commit in await commits.since(state.base_head)
+                if commit.sha not in state.others
+            ]
             leftover = await commits.changes()
             part.detail = f"{len(state.commits)} commits"
             if not state.commits and not leftover:
@@ -639,11 +669,13 @@ class WaitForChecksNode(PipelineStep):
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         state.reason = ""
-        if state.pull is None or not state.commits:
+        worktree = state.worktree
+        if state.pull is None or worktree is None or not state.commits:
             raise FlowError("there is no pull request to wait for")
+        token = deps.github.config.token.get_secret_value()
         state.checks = await WaitForChecks(deps.github, deps.reporter).perform(
             state.pull.number,
-            state.commits[-1].sha,
+            await Commits(worktree.path, token).head(),
             timeout=deps.config.ci_timeout,
             interval=deps.config.ci_interval,
             grace=deps.config.ci_grace,

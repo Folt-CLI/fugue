@@ -6,6 +6,8 @@
 
 #### Features
 
+- [#367] : `fugue work N` on a unit that is in implementation or in review asks whether to continue it (default no, also with `--auto`). A continued run uses the plan on the ticket, gives the implementation agent the open review findings, and checks and reviews all of the unit's commits, including those of earlier runs. A branch with commits origin does not have is kept.
+
 - [#TBD] : S and XS tickets now get a full analysis, as an M does, and are selected by policy when no trigger fired; they are no longer scoped by default and still have no review. In a parent run, the ready S and XS children are analysed together in analysis batches of up to `limits.analysis_batch_size` (default 5), by Priority then ticket number, each with its own complete analysis, trigger check and selection; a child whose analysis is missing or invalid is analysed again alone, and a fired trigger parks only that child. M and L are analysed one agent per ticket. Nothing is analysed before its blockers are merged: a blocked child or M Question waits for them.
 
 - [#TBD] : A parent run starts its ready children by Priority, most urgent first, then by ticket number; a child still waits for its open blockers whatever its Priority.
