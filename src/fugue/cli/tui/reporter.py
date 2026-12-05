@@ -13,6 +13,7 @@ class TuiReporter(Reporter):
     decides how every event and question looks."""
 
     can_hold = True
+    has_screen = True
     keep_work_sessions = True
     conversation_input_is_direct = True
 

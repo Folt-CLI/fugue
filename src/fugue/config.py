@@ -4,7 +4,7 @@ that can be kept in a file, from the settings files (see `Scope`)."""
 from pathlib import Path
 from typing import Any, ClassVar, Self
 
-from pydantic import SecretStr, ValidationError
+from pydantic import Field, PositiveInt, SecretStr, ValidationError
 from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
@@ -134,3 +134,15 @@ class AgentsConfig(Config):
     implementation: Path | None = None
     reviewer: Path | None = None
     conversation: Path | None = None
+
+
+class ExperimentConfig(Config):
+    """The model and limits for one Question experiment."""
+
+    model_config = SettingsConfigDict(env_prefix="FUGUE_EXPERIMENT_")
+
+    section = "experiment"
+
+    max_turns: PositiveInt = 30
+    max_budget_usd: float = Field(default=2.0, gt=0, allow_inf_nan=False)
+    model: str = Field(default="haiku", pattern=r"^[^-\s]\S*$")

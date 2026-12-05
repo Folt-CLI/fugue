@@ -24,10 +24,14 @@ HOLD = "hold"
 """The tag of a question the run waits on quietly: a screen does not open it by itself, and the
 person calls it up when ready (the pause between steps is one)."""
 
+WRITE_CONFIRMATION = "write_confirmation"
+"""The tag of a proposed write that requires a choice. Typed replies are notes."""
+
 
 class Answer(BaseModel):
     """What the person answered. `values` holds the chosen options, or the written text;
-    `other` says the last value was typed into the Other field, not picked from the options.
+    `other` marks free text in an answer that can have choices. `typed_message` marks text
+    sent as a conversation message instead of entered through the question's controls.
     The answer to a `Form` has one answer per field in `answers`, in the form's order.
     A free-text reply to a form in a conversation goes in `values` with `other` set."""
 
@@ -36,6 +40,7 @@ class Answer(BaseModel):
     values: tuple[str, ...] = ()
     other: bool = False
     answers: tuple["Answer", ...] = ()
+    typed_message: bool = False
 
     @property
     def value(self) -> str:

@@ -11,7 +11,8 @@ The flows are pydantic-graph graphs of class nodes. Each step reports `StepStart
 | Type | Tier | Flow |
 | --- | --- | --- |
 | Epic | XL | Refused: an Epic is not worked. |
-| Question, Incident | L | Stops with "not built yet". |
+| Question | L | The [Question flow](#the-question-flow). |
+| Incident | L | Stops with "not built yet". |
 | Feature, Bug, Maintenance | M | The M flow. |
 | Task, Test, Documentation | S, XS | The unit flow. |
 
@@ -35,13 +36,11 @@ The unit flow starts with this default schedule. The developer can change pendin
    - **Going back.** A failed gate, a blocking review or failed checks all ask "Continue with fixing?" with Yes, No or a note for the agent. No stops the run with everything kept. There is no fixed number of rounds. The question is asked even with `--auto`, because it is a decision.
 6. Finish, and let go of the lock.
 
-**Agreed.** The L flow below.
-
 **Open.** Merging the M's pull request, and closing the M and its units with their Disposition (`Developed` for a unit under an M, `Merged` for the M and for a unit that stands alone). The actions exist (`MergePullRequest`, `CloseDeveloped`, `UnitsLeft`) and are tried, but no flow uses them yet: it is not a unit's job.
 
 ## Before every step: the checkpoint
 
-**Built.** Before each step except the first, the run asks "Continue with X?" (yes by default). The question is tagged as a permission.
+**Built.** Before each step except the first, the run normally asks "Continue with X?" (yes by default). The question is tagged as a permission. The Question flow skips these checkpoints.
 
 - A **no** stops the run. The run is Stopped and not Finished. The same question is held back quietly, and the developer brings it up with `r` and can say no again as often as they like. A yes goes on. The status bar says "Stopped" and "press r to continue".
 - `--auto` answers permission questions by itself with their default, says so ("yes (automatic)") and records it as automatic. Other questions are still asked.
@@ -51,38 +50,73 @@ See [the interface](interface.md#run-states).
 
 ## Opening a conversation from a flow
 
-**Built.** From a flow step, call `await ctx.deps.converse("Discuss the trade-offs before drafting the proposed changes.")`. `FlowDeps.converse(purpose)` requires an active run. Core opens or reuses that run's conversation agent, reports `ConversationOpened` with the purpose and gives the agent the first turn. The step awaits the developer ending the thread with `/end` or its screen shortcut. The ready tool is offered when the flow opens a new thread. Its answer goes to the agent, while ending the thread releases the flow.
+**Built.** From a flow step, call `await ctx.deps.converse("Discuss the trade-offs before drafting the proposed changes.")`. `FlowDeps.converse(purpose)` requires an active run. Core opens or reuses that run's conversation agent, reports `ConversationOpened` with the purpose and gives the agent the first turn. The step awaits the developer ending the thread with `/end` or its screen shortcut. A general flow-opened conversation offers the ready tool. The Question uses its own end check and toolkit.
 
 The screen sends replies and answers directly to the thread. In line-by-line mode the reporter converts each reply or question into a free-text prompt in turn. End of input or no terminal input stops the flow as an unanswered question. Existing M and unit flow questions keep their content, choices and defaults.
 
 The run waits for a conversation in three cases. A developer has held a work agent, pending conversation file changes hold the run between steps, or the flow itself has opened a conversation. A developer-opened read-only conversation can run alongside the flow. A request to edit files from a flow-opened conversation inside a running step is refused because the step is waiting for the conversation to end.
 
-## The L flow: interview
+## The Question flow
 
-**Agreed, not built.** For a Question or an Incident.
+**Built.** `fugue work N` opens one Talk conversation for the whole Question run. An Incident remains unsupported by `fugue work`.
 
 ```mermaid
 flowchart TD
-    A[Read the ticket] --> B[Move the status]
-    B --> C[Interview with the developer]
-    C --> D{Developer confirms ready?}
-    D -- no --> C
-    D -- yes --> E[Write the decisions as constraints]
-    E --> F[Preview: apply to the ticket?]
-    F --> G[Propose M tickets]
-    G --> H{Confirm the list?}
-    H -- yes --> I[Create the M tickets]
+    A[Require the screen and lock the Question] --> B[Read saved material]
+    B --> C[Open Talk and give the agent the first turn]
+    C --> D[Discuss the idea]
+    D --> E[Preview a proposed write or experiment]
+    E --> D
+    D --> F[Developer requests an end]
+    F --> G{Unsaved talk?}
+    G -- yes --> H{Save first?}
+    H -- keep talking or save fails --> D
+    H -- save succeeds or end without saving --> I{Experiments unfinished?}
+    G -- no --> I
+    I -- yes --> J{Cancel and end?}
+    J -- keep talking --> D
+    J -- cancel --> K[Finish and release the lock]
+    I -- no --> K
 ```
 
-1. Read the ticket and its project fields.
-2. Interview. The agent uses the question tools. It offers three to five directions and signals readiness. The developer confirms with "Start the analysis?" (default no), or keeps talking. Respect a turn limit if one is set (the old Fugue used 10).
-3. Write the decisions as constraints with ids.
-4. **Preview.** A floating window shows the Question response. On yes it is applied to the ticket, the conversation record is attached, and the ticket is refetched into the Ticket window.
-5. The Delegator (agreed, not built) proposes the M tickets as a table: title, type (Feature, Bug or Maintenance), one line of outcome, the logic it builds on, the constraints it carries, order. This table is not uploaded to the ticket.
-6. The developer confirms the list. Creating tickets is an outward action.
-7. Create the M tickets, each citing `Agreed in #<L>: C..`.
+### Start, confirm and end
 
-**Open.** Whether the created M tickets get the L as a native parent. A natural reading is yes, since the L created them. The L's own status and closing are not decided.
+1. Refuse before any change if effective settings enable `--auto`, `--headless` or `--quiet`, or the full screen is unavailable. Name the reason. Refuse a live ticket lock. Require an explicit Yes, with No as the default, to take over a stale ticket lock or to reopen a closed Question. Reread the Question under the local ticket lock before opening Talk.
+2. The agent speaks first. On a new Question it describes what it understood and asks about the first open point. A later run starts a fresh conversation from the ticket, its recorded answers, the current idea file and decisions, experiment reports and M tickets. The opening reply explains where the idea stands, progress on the M tickets and what is open. The developer can revisit any decision while talking. There is no turn or question limit.
+3. Preview each hosting service write and apply it only when the developer selects its confirming option. A typed reply, including `yes`, is a note to discuss before showing a revised preview. Interrupting or withdrawing a confirmation skips the write. Status moves, recorded tool answers about the idea and reports of accepted experiments have no separate confirmation.
+4. Only the developer requests a normal end, with `/end` or Ctrl+G. Fugue interrupts an active reply and, if the developer spoke or answered since the last save, offers **Save first**, **End without saving** and **Keep talking** while the session is open. Save first uses the normal idea preview. A successful save proceeds to the experiment check. A declined or failed save keeps Talk open.
+5. If experiments are running or queued, offer **Cancel experiments and end** or **Keep talking**. On normal exit, remove experiment folders and release the lock. Fugue leaves the Question open. A killed process or closed screen skips the end checks. A conversation agent error stops the run. The next run starts from what was saved and clears abandoned experiment folders. Fugue writes an ownership marker into the folder it creates and deletes only a folder that holds that marker. A folder with the expected name and no marker is left in place and stops the run with its path.
+
+With a Project configured, the run moves To Do to In Analysis and advances to Ready for Implementation when the first M is created. On normal exit it restores To Do if this run moved the Question to In Analysis, neither an idea file nor an M was added and the Status is still In Analysis.
+
+### Save the idea
+
+The developer can request a save at any time. The agent proposes one when an idea or a change of mind settles. Confirming attaches the next `idea_<n>.md` and leaves Talk open. The highest numbered idea file is current. Earlier files stay intact and their numbers are never reused. Each file records the idea, what changed and why, decisions in force, decisions replaced or dropped, what was learned and what is open. A decision keeps its ID and wording. Changing it assigns a new ID.
+
+Analysis lists the idea files and what changed. Solution holds the decisions in force and the M ticket table. Summary and Scope stay as written. Details records answered tool questions about the idea and omits confirmations. If a newer idea file appeared, return it so the agent can draft again. If the ticket section covered by a preview changed, refresh the preview and ask again.
+
+### Create and revisit M tickets
+
+When a piece is solid, compare it with existing M tickets and save the decisions it relies on before drafting. Preview the title, type, full body, decision IDs, Builds on references and blockers. Create opens a Feature, Bug or Maintenance as a native sub-issue of the Question, with Size M, Status To Do, the Question's milestone and assignees, and no Component. The M cites saved decision IDs under `Agreed in #<Question>`. Builds on references other work. Drop ends the proposal until the idea changes. If creation partially succeeds, report what exists and require a fresh confirmation to complete it without duplicating the ticket.
+
+After a saved change of mind, list every M that cites a replaced or dropped ID, plus any the agent names with a reason. Preview actions one at a time and reread the M before applying the action. A change in state or in the previewed section calls for a new proposal.
+
+| M ticket state | Proposed action |
+| --- | --- |
+| Open, To Do, with no units | Rewrite after showing the old and new versions, or close as not planned if the piece was dropped. A rewrite resets Analysis and Solution and keeps Details. |
+| Open, with work started or units present, before Done | Warn, then offer a note, a follow-up M that builds on this M, or Leave as is. |
+| Done or closed as completed | Offer a new M that builds on this M, or Leave as is. |
+| Closed as not planned | List for reference. |
+
+A follow-up preview says that its units wait until the M it builds on is closed. Leave as is records the choice on the Question. After an interruption, the next run raises open M tickets still citing retired decisions with no recorded choice to leave them as is.
+
+The agent can also preview a dated entry under Notes in another ticket's Details. It records the idea, a surface judgement of how it might help or hurt, and the source Question number. Closed tickets and Epics are refused.
+
+### Run experiments
+
+Each proposal shows what to try, why, the turn limit and the spend threshold, which the last model call can cross. It names the environment files, private keys and credential files it would leave out of the committed files and says the report will be attached. Only choosing **Run** or submitting the **Add to the experiment and run** field accepts the proposal. A message sent from the Talk composer returns to the agent as a note and starts nothing. The agent discusses the note and shows the preview again if the experiment is still wanted. Each acceptance gets its own number. Experiments run one at a time in the background in separate temporary folders, and Talk stays open. The [experiment agent's sandbox](agents.md#experiment-agent) enforces the execution boundaries.
+
+Ctrl+B in Talk shows running and queued experiments and lets the developer cancel one. On completion, failure, a limit or cancellation through the screen, Fugue attaches `experiment_<n>.md` with the outcome and findings, then supplies the report to the conversation agent. If attaching fails, Fugue reports the error and still supplies the report to the agent. The report waits for the reply to finish and stays queued while a tool question is pending.
 
 ## The M flow: logic
 
@@ -111,7 +145,7 @@ flowchart TD
     M -- yes --> N[Create the units, status S2]
 ```
 
-1. Read the ticket and its project fields. Refuse a ticket that is not a Feature, Bug or Maintenance, is not at S0, is blocked, or already has units. Read the tickets it names under `Builds on`: one that cannot be read stops the run and is named. These bodies, with the M's, are all the analysis agent is given.
+1. Read the ticket and its project fields. Refuse a ticket that is not a Feature, Bug or Maintenance, is not at S0, is blocked, or already has units. Read the tickets it names under `Builds on`: one that cannot be read stops the run and is named. If the M's native parent is a Question, give the analysis agent the Question body and current idea file, when present, alongside the M body and the Builds on bodies.
 2. Move the M to S1.
 3. **Write the versions.** The analysis agent reads the M, the tickets it builds on and the code, and writes two to four complete versions of the logic. Each is attached to the M as `logic_<n>.md`, numbered after the files already there and never reusing a number. The Analysis section holds the decision and a comparison table that links each file. The Solution is untouched. The agent has no tool to search tickets.
 4. **Choose a version.** The developer picks a file (the recommended one is preselected), gives another idea, gives a note on a version, or stops. An idea or a note is written by the agent as a new numbered file and the Analysis is written again; an earlier file is never overwritten. A picked version is shown and accepted or not. There is no limit on the rounds, and `--auto` never answers these questions. Stopping keeps the files and puts the M back to S0.
@@ -148,7 +182,9 @@ Implementation, write-access custom agent steps, custom commands and commits fro
 | Moment | Control | Automatic with `--auto`? |
 | --- | --- | --- |
 | Continue with the next step | yes or no | yes (a permission) |
-| Pick an L's direction | ask, with Other | no |
+| Reopen a Question or take over a stale ticket lock | Yes or No, default No | unavailable for Questions |
+| Save an idea, create or revisit an M, or add a note during a Question | preview and explicit confirmation | unavailable for Questions |
+| Run a Question experiment | Run, Add to the experiment and run, or No | unavailable for Questions |
 | Pick an M's version | ask, with Other | no (a decision) |
 | Approve an analysis preview | yes or no, with the preview as the body | **Open** |
 | Confirm the list of tickets to create | form or table | **Open** |

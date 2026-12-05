@@ -38,11 +38,19 @@ class Github:
     """
 
     def __init__(
-        self, config: GithubConfig | None = None, repository: Repository | None = None
+        self,
+        config: GithubConfig | None = None,
+        repository: Repository | None = None,
+        *,
+        auto_retry: bool = True,
     ) -> None:
         self.config = config or GithubConfig.load()
         self.repository = repository or Repository.discover()
-        self.client = _Client(self.config.token.get_secret_value(), base_url=self.config.api_url)
+        self.client = _Client(
+            self.config.token.get_secret_value(),
+            base_url=self.config.api_url,
+            auto_retry=auto_retry,
+        )
         self.issue = Issues(self)
         self.field = IssueFields(self)
         self.artifact = Artifacts(self)

@@ -1,4 +1,4 @@
-<!-- Ticket body for a Question, as it is created. A Question is exploratory: it records decisions, and the M tickets that build on them create the logic. Analysis, Solution and Details stay as they are until the interview fills them (see the question response); leave their text untouched. Follow this template exactly: keep every heading, in this order, and replace each <placeholder>. Keep paragraphs to three lines or fewer. Use short bullets, bold labels and tables. Use no emojis. -->
+<!-- Ticket body for a new Question. A Question explores an idea with the developer and records decisions for its M tickets. The Question run updates Analysis and Solution with confirmed idea saves and records answered tool questions in Details. Keep the headings in order, replace the placeholders in Summary and Scope, and use the initial text below for Analysis, Solution and Details. Use one line per paragraph or list item. Use no emojis. -->
 
 ## Summary
 
@@ -20,11 +20,18 @@
 
 ## Analysis
 
-_Not analysed yet._
+_No idea files saved yet._
 
 ## Solution
 
-_Not selected yet._
+**Decisions in force**
+
+None.
+
+**M tickets**
+
+| Ticket | Title | Type | Builds on | Carries |
+| --- | --- | --- | --- | --- |
 
 ## Details
 

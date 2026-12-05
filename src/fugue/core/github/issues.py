@@ -12,12 +12,14 @@ from fugue.models import Comment, Ticket
 
 
 class Issues(Area):
-    async def get(self, number: int) -> Ticket:
+    async def get(self, number: int, *, repository: tuple[str, str] | None = None) -> Ticket:
         """Read issue `number`. A pull request is not a ticket and raises GitHubError."""
-        with self._github.guard(f"{self._slug}#{number}"):
-            response = await self._client.rest.issues.async_get(self._owner, self._name, number)
+        owner, name = repository or (self._owner, self._name)
+        subject = f"{owner}/{name}#{number}"
+        with self._github.guard(subject):
+            response = await self._client.rest.issues.async_get(owner, name, number)
         if response.parsed_data.pull_request is not UNSET:
-            raise GitHubError(f"{self._slug}#{number} is a pull request, not a ticket")
+            raise GitHubError(f"{subject} is a pull request, not a ticket")
         return self._to_ticket(response.parsed_data)
 
     async def list(
@@ -126,13 +128,20 @@ class Issues(Area):
                 raise
         return self._to_ticket(response.parsed_data)
 
-    async def sub_issues(self, number: int, *, limit: int = 100) -> Sequence[Ticket]:
-        """The sub-issues of an issue, in their order."""
-        with self._github.guard(f"{self._slug}#{number}"):
-            response = await self._client.rest.issues.async_list_sub_issues(
-                self._owner, self._name, number, per_page=self._page(limit)
-            )
-        return [self._to_ticket(issue) for issue in self._each(response.parsed_data)][:limit]
+    async def sub_issues(self, number: int, *, limit: int | None = 100) -> Sequence[Ticket]:
+        """The sub-issues of an issue, in their order. Pass limit=None to read every page."""
+        found: list[Ticket] = []
+        page = 1
+        while limit is None or len(found) < limit:
+            with self._github.guard(f"{self._slug}#{number}"):
+                response = await self._client.rest.issues.async_list_sub_issues(
+                    self._owner, self._name, number, per_page=self._page(limit or 100), page=page
+                )
+            found.extend(self._to_ticket(issue) for issue in self._each(response.parsed_data))
+            if "next" not in response.raw_response.links:
+                break
+            page += 1
+        return found[:limit]
 
     async def blocked_by(self, number: int, *, limit: int = 100) -> Sequence[Ticket]:
         """The first page of open and closed issues that block this issue."""
@@ -169,11 +178,13 @@ class Issues(Area):
 
     def _to_ticket(self, issue: Any) -> Ticket:
         labels = (label if isinstance(label, str) else (label.name or "") for label in issue.labels)
+        reason = getattr(issue, "state_reason", None)
         return Ticket(
             number=issue.number,
             title=issue.title,
             body=issue.body or "",
             state="open" if issue.state == "open" else "closed",
+            state_reason=reason if isinstance(reason, str) else None,
             labels=tuple(label for label in labels if label),
             issue_type=getattr(getattr(issue, "type", None), "name", "") or "",
             author=issue.user.login if issue.user else "",
@@ -181,6 +192,7 @@ class Issues(Area):
             id=issue.id,
             milestone=self._milestone(issue),
             assignees=tuple(a.login for a in (issue.assignees or []) if a),
+            closed_at=getattr(issue, "closed_at", None),
             updated_at=issue.updated_at,
             url=issue.html_url,
         )

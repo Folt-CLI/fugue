@@ -58,9 +58,11 @@ class Flow[ConfigT: FlowConfig, StateT, ResultT](ABC):
         self._graph = self._build()
         self.current_run: Run | None = None
 
-    async def execute(self, state: StateT, reporter: Reporter, subject: str) -> ResultT:
+    async def execute(
+        self, state: StateT, reporter: Reporter, subject: str, *, run_id: str | None = None
+    ) -> ResultT:
         """Run the flow from its first step. `subject` says what it is about, for the record."""
-        run_id = self._new_run_id()
+        run_id = run_id or self._new_run_id()
         run = Run(
             self.github,
             reporter,

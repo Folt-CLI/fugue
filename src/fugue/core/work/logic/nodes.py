@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
+from urllib.parse import urlsplit
 
 from pydantic_graph import BaseNode, End, GraphRunContext
 
@@ -32,8 +33,9 @@ from fugue.core.flow import (
 from fugue.core.reporting import PERMISSION, Answer, Ask, Chat, OutlineChanged, PlannedStep
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.logic.solution import Solution
-from fugue.core.work.logic.state import LogicState
+from fugue.core.work.logic.state import LogicState, QuestionContext
 from fugue.core.work.logic.versions import Version, VersionAnswer
+from fugue.core.work.question.idea import IdeaFiles
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
 from fugue.errors import FlowError, FlowStopped
@@ -81,6 +83,7 @@ class ReadTicketNode(LogicStep):
     blocked, it already has units, or a ticket it builds on cannot be read."""
 
     name = "Read the ticket"
+    PARENT_QUESTION = "Read the parent Question and its current idea"
 
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
@@ -90,6 +93,7 @@ class ReadTicketNode(LogicStep):
             *ReadBlockers.PARTS,
             *CheckNoUnits.PARTS,
             *GatherBuildsOn.PARTS,
+            cls.PARENT_QUESTION,
         )
 
     async def act(self, state: LogicState, deps: Deps) -> str:
@@ -103,8 +107,28 @@ class ReadTicketNode(LogicStep):
         await ReadBlockers(deps.github, deps.reporter).perform(state.number)
         await CheckNoUnits(deps.github, deps.reporter).perform(state.ticket)
         state.builds_on = await GatherBuildsOn(deps.github, deps.reporter).perform(state.ticket)
+        state.question = await self._read_question(state.number, deps)
         await deps.reporter.report(OutlineChanged(steps=outline(deps.config)))
         return f"#{state.ticket.number} {state.ticket.title}"
+
+    async def _read_question(self, number: int, deps: Deps) -> QuestionContext | None:
+        async with self.part(deps, self.PARENT_QUESTION) as part:
+            parent = await deps.github.issue.parent(number)
+            if parent is None or parent.issue_type != "Question":
+                part.detail = "No parent Question"
+                return None
+            path = urlsplit(parent.url).path.strip("/").split("/")
+            repository = (path[0], path[1]) if path[2:] == ["issues", str(parent.number)] else None
+            idea = await IdeaFiles(
+                deps.github.artifact, parent.number, repository=repository
+            ).current()
+            reference = (
+                f"{'/'.join(repository)}#{parent.number}" if repository else f"#{parent.number}"
+            )
+            part.detail = f"{reference} {parent.title}"
+            if idea is not None:
+                part.detail += f" ({idea.name})"
+            return QuestionContext(ticket=parent, idea=idea)
 
     @staticmethod
     def _check_status(state: LogicState, deps: Deps) -> None:
