@@ -12,6 +12,11 @@ class Sections:
     A section runs from its `## Name` line to the next `## ` line or the end of the body. The
     lines of a fenced block are never taken for a heading."""
 
+    @staticmethod
+    def table_cell(text: str) -> str:
+        """Fit text on one line and escape Markdown table delimiters."""
+        return re.sub(r"\s+", " ", text).strip().replace("\\", "\\\\").replace("|", "\\|")
+
     @classmethod
     def get(cls, body: str, name: str) -> str | None:
         """The text under the heading, without surrounding blank lines, or None if the body has

@@ -60,9 +60,11 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `work.gate` | `FUGUE_WORK_GATE` | none | A table of check name to command, run in order. |
 | `work.gate_timeout` | `FUGUE_WORK_GATE_TIMEOUT` | 1800 | Seconds one check may run. |
 | `work.auto` | `FUGUE_WORK_AUTO` | false | Answer the permission questions. Also `--auto`. |
+| `work.headless` | `FUGUE_WORK_HEADLESS` | false | Print progress as lines. Also `--headless` and `FUGUE_HEADLESS`. |
+| `work.quiet` | `FUGUE_WORK_QUIET` | false | Show only the final line. Also `--quiet`. |
 | `work.record_runs` | `FUGUE_WORK_RECORD_RUNS` | true | Write the run's events to `.fugue/runs/`. |
 | `work.runs_dir` | `FUGUE_WORK_RUNS_DIR` | `.fugue/runs` | Where the records go. |
-| `agents.interview` | `FUGUE_AGENTS_INTERVIEW` | none | Path of extra guidance for the interview agent. |
+| `agents.interview` | `FUGUE_AGENTS_INTERVIEW` | none | Retained interview guidance setting. The Question flow has its own prompt. |
 | `agents.logic` | `FUGUE_AGENTS_LOGIC` | none | The same for the analysis agent. |
 | `agents.delegator` | `FUGUE_AGENTS_DELEGATOR` | none | The same for the Delegator. |
 | `agents.plan` | `FUGUE_AGENTS_PLAN` | none | The same for the plan agent. |
@@ -73,13 +75,14 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `agents.plan_provider` | `FUGUE_AGENTS_PLAN_PROVIDER` | `claude` | The same for the plan agent. |
 | `agents.implementation_provider` | `FUGUE_AGENTS_IMPLEMENTATION_PROVIDER` | `codex` | The same for the implementation agent. With `claude` its commands are not sandboxed: they run with the developer's access and network. The GitHub tokens are left out of its environment and a plain `git push` or `gh` is refused, but this does not stop it from pushing or merging with credentials it finds on the machine. |
 | `agents.reviewer_provider` | `FUGUE_AGENTS_REVIEWER_PROVIDER` | `codex` | The same for the reviewer. |
-
-Other options are flags only: `fugue work --headless` (also `FUGUE_HEADLESS`), `--quiet`.
+| `experiment.max_turns` | `FUGUE_EXPERIMENT_MAX_TURNS` | 30 | Maximum turns for one Question experiment. |
+| `experiment.max_budget_usd` | `FUGUE_EXPERIMENT_MAX_BUDGET_USD` | 2 | Per-experiment USD threshold for stopping further model calls. The last call can cross the threshold. |
+| `experiment.model` | `FUGUE_EXPERIMENT_MODEL` | `haiku` | Model for Question experiments. |
 
 ## Not decided
 
 - **Open.** Which model serves each role, and the model tier for each ticket size. There is no setting for it yet; the agent kit of a work role has one. The developer said to stay on mid tiers for now.
-- **Open.** The limits: questions an interview may ask, repair rounds of the gate, and the safety cap on review rounds, which the developer said has no strict limit.
+- **Open.** The limits for gate repairs and review rounds.
 - **Open.** The Backlog milestone's name and the Priority value used for follow-ups are fixed in the design but are not settings.
 
 ## Where the project is set, in practice

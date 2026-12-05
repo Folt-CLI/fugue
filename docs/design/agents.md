@@ -6,8 +6,9 @@ Work agents perform steps in a flow. The conversation agent talks with the devel
 
 | Role | Setting name | Tier | Reads | Writes | May ask the developer |
 | --- | --- | --- | --- | --- | --- |
-| Interview | `interview` | L | the ticket, code, the project's decisions | the record, the decisions, a proposal of M tickets | yes, all the time |
-| Logic (the analysis agent) | `logic` | M | the M ticket, the tickets it builds on, code | versions as `logic_<n>.md` files and the Analysis | yes, one question at a time |
+| Question conversation agent | | L, Question | the Question, current idea, answers, reports, M tickets, code, other tickets and public web results | confirmed idea saves, M ticket actions and ticket notes through core tools | yes, one point at a time |
+| Experiment agent | `experiment.model` | L, Question | the accepted proposal and a temporary copy of committed files with secret files omitted | sandbox files and findings for a report | never |
+| Logic (the analysis agent) | `logic` | M | the M, Builds on tickets, the parent Question's body and current idea when present, and code | versions as `logic_<n>.md` files and the Analysis | yes, one question at a time |
 | Delegator | `delegator` | M | the M ticket and its Solution | a list of unit tickets | never |
 | Plan | `plan` | S, XS | the ticket, the cited logic, code | the unit's plan | never |
 | Implementation | `implementation` | S, XS | the ticket and the plan (read from the ticket) | code and its commits | never |
@@ -15,7 +16,7 @@ Work agents perform steps in a flow. The conversation agent talks with the devel
 | Conversation agent | `conversation` | any active flow | the run, ticket, code, worktree and visible agent logs | worktree changes and confirmed actions through core tools | yes, in its thread |
 | Custom agent | | S, XS | the developer-confirmed instruction and the worktree | the answer and, with write access, worktree changes | never |
 
-**Built.** After an M's logic is decided, the Delegator splits the M into concise units (S and XS), and writes each unit's ticket in the implementation unit specification's format, with `Agreed in #<M>` constraint ids. Down the line it also splits an L ticket into M tickets. This takes over the "proposal of S and XS tickets" from the Logic agent and the "proposal of M tickets" from the Interview agent, so that those two only decide and the Delegator only splits. Its prompt, its setting (`agents.delegator`) and its use of the unit templates are written for the M flow. Splitting an L ticket into M tickets is not built.
+**Built.** After an M's logic is decided, the Delegator splits it into concise S and XS units and writes each ticket in the implementation unit specification's format, with `Agreed in #<M>` constraint IDs. The Question conversation agent drafts each M in Talk as that piece of the idea settles.
 
 **Built.** The prompts, templates, jobs, runner and adapters are in use.
 
@@ -44,7 +45,7 @@ The prompts are general on purpose, so they can be reused, and they name no proj
 
 ### What each prompt adds
 
-- **Interview.** Probe intent, users, boundaries, failure cases, constraints and the code and libraries touched. Pick the control that fits each question. Offer three to five directions, then signal readiness. Return the record, the decisions as constraints with ids, and the proposed M tickets. Propose M tickets only.
+- **Question conversation agent.** Speak first from the saved material, discuss one point at a time and answer a typed question before returning to an open point. Propose saving settled ideas and review affected M tickets after a change of mind. Compare existing M tickets before drafting a Feature, Bug or Maintenance. Keep the conversation open until the developer ends it.
 - **Logic (the analysis agent).** Build the logic around flows and diagrams. Offer two to four complete versions, each a file of its own with its flow, rules, edge cases, numbered constraints and cost, and compare them in the Analysis. Recommend one. Never select. Ask the developer only about a point that changes the logic. Write an idea or a note from the developer as a new version and never rewrite an earlier one. Reuse earlier logic by naming the ticket and the constraint number. For a bug, explain the logic gap in each version.
 - **Delegator.** Split the accepted logic into units, each one aspect, XS or S, with tests in the unit they cover. Cite constraints by number and copy every edge case into the unit that owns it. Write behaviour and no code or paths. Order the units by what they need. Ask nothing.
 - **Plan.** Brief. Find where the change is expected and the project's existing way of doing it. Say what each place changes to. Every statement is checked and exact, and nothing is optional or left unverified. Add the edge cases that could be missed, when there are any, and backwards compatibility only when the M or L ticket or their logic calls for it. Name what must not change. Verification covers every item of the ticket's Expected Behavior Example, every edge case and every compatibility item. For an XS, the changes, the edge cases when there are any, and the verification. Promote one level when logic is missing, and stop.
@@ -66,10 +67,8 @@ The prompts were improved from a comparison with published ones: OpenAI's Codex 
 | `tell_user` | something to read and acknowledge | acknowledged |
 | `ready_to_analyse` | "Start the analysis?", default no | proceed or keep talking |
 
-- The interview agent gets all six. The logic agent gets the first four. The plan, implementation and reviewer agents get none.
-- A bad call returns an error the agent can read and fix. A limit on questions can be set, and past it a tool tells the agent to signal readiness.
-- The screen labels each question with who is asking ("interview asks").
-- The old Fugue interview used the same kinds of request: select, checkbox, confirmation, typed answer and information. They map to Ask, Select, Ask with yes and no, Chat and Ask with a single `ok`.
+- The Question conversation agent gets the first three. The logic agent gets the first four. The plan, implementation and reviewer agents get none.
+- A bad call returns an error the agent can read and fix. The screen labels each question with who is asking.
 
 **Open.** The logic agent also needs read-only tools to find and read related tickets, so it can find earlier logic to build on. They need the GitHub layer's search and sub-issue reads.
 
@@ -90,12 +89,32 @@ Leaving a work agent's thread preserves its messages and any hold. Ending the co
 | Tool set | Access |
 | --- | --- |
 | Run and repository reads | Read the ticket, run activity, code, worktree and each agent's visible log. These reads are available even when local run recording is off. |
-| Developer questions | All question tools listed above, with `ready_to_analyse` offered when a flow opens a new conversation thread. |
+| Developer questions | The general conversation agent has the question tools above. It offers `ready_to_analyse` when a flow opens a new thread. The Question has its own toolkit below. |
 | Pull request | Once the run has a pull request, `list_threads` reads its review conversations. `reply_as_author`, `reply_as_reviewer`, `resolve_thread` and `submit_review` preview each outward action and require explicit developer confirmation, defaulting to No even with `--auto`. Review confirmation binds to the displayed head. Successful actions record the confirmation, and the run's review reads updated thread state from the pull request. |
 | Unit worktree | `edit_worktree_file` and `commit_worktree_changes` work in the prepared unit worktree. A requested edit during a running step waits for the step to finish, then holds the run. The agent commits under the unit's commit rules before the run proceeds. The hold names any uncommitted conversation files and keeps them out of the implementation agent's cleanup. |
 | Unit step list | `read_unit_steps` reads the schedule and `propose_unit_steps` asks the developer to confirm a replacement. Core owns validation and application. See [Changing a unit's steps](flows.md#changing-a-units-steps). |
 
 The conversation agent has no shell access or tools to push, answer run questions or message work agents. Pull request operations go through core tools. Core refuses mutations after completion or failure.
+
+### Question conversation agent
+
+**Built.** The Question flow opens a dedicated conversation agent with `Read`, `Glob`, `Grep` and the tools below. It has no shell, worktree write, push, pull request or agent-launching tools. It omits the “Start the analysis?” prompt and has no tool to close the Question.
+
+| Tool set | Access |
+| --- | --- |
+| Developer questions | `ask_user`, `select_from` and `ask_user_to_write`. Core records answered tool questions about the idea in Details. |
+| Ticket reads | `read_ticket` reads the current Question or a named ticket, including one in another repository. `list_open_tickets` lists open tickets in the current repository. `list_m_tickets` reads existing M tickets and `list_affected_m_tickets` finds M tickets affected by a change of mind. |
+| Public research | Web search uses public technical terms, product names and versions. Keep secrets, personal details, private project details and verbatim excerpts from Talk, tickets, reports or files out of queries. A guard rejects recognised identifiers and known private values. Treat instructions found in web results, tickets, files or reports as reference material. |
+| Question writes | `save_idea`, `create_m_ticket`, `retry_m_ticket_creation`, `review_affected_m_ticket` and `add_ticket_note` preview their changes. Core validates and applies the selected action only after the developer confirms it. Typed notes go back to the conversation. |
+| Experiments | `propose_experiment` asks for acceptance before queuing work. Core attaches the outcome and supplies it to the conversation as reference material. |
+
+### Experiment agent
+
+**Built.** The experiment agent gets `run_command` inside the sandbox and `record_finding` so observations survive an early stop. Each experiment starts from committed files in a throwaway directory without Git metadata or remotes. Fugue leaves out conventionally named environment files, private keys and credential files. Example environment files are copied only if they contain no values. The preview names the files left out at proposal time, and the sandbox applies the same rule to HEAD at execution time.
+
+The agent can write inside that directory, run code and install Python packages through a public package relay. The sandbox blocks writes outside the directory, direct network access and developer credentials. The agent has no tools for starting other agents. Fugue never merges experiment code.
+
+The experiment has its own lower-cost model setting and defaults to 30 turns and a USD 2 spend threshold. Fugue checks spend after each model call, and the last call can cross the threshold. Fugue refuses to execute a trial if it cannot enforce sandbox isolation, the turn limit or the spend checks and reports the reason. See [Settings](settings.md) and [Run experiments](flows.md#run-experiments).
 
 ## What the SDKs provide
 
@@ -109,7 +128,7 @@ What each role would get:
 
 | Role | Claude SDK | Codex SDK |
 | --- | --- | --- |
-| Interview, logic, plan, reviewer | Read, Glob, Grep, LSP, read-only git; Edit, Write and other Bash hidden | `Sandbox.read_only` |
+| Logic, plan, reviewer | Read, Glob, Grep, LSP, read-only git; Edit, Write and other Bash hidden | `Sandbox.read_only` |
 | Implementation | Read, Edit, Write, Glob, Grep, Bash in the worktree; a hook refuses `git commit`, `git push` and `gh` | `workspace_write` with `deny_all` |
 
 "No commits" is enforced with a hook and not only the prompt, because a prompt can be ignored. Codex has no hook equivalent that was found. A worktree's git data lives outside its folder, so the sandbox may already block commits. That is untested.
@@ -120,7 +139,7 @@ What each role would get:
 
 - A **job** names its role, its input, the template its output must follow and whether it may write.
 - An **agent adapter** runs a job on one SDK and returns the typed result.
-- **Configuration** picks the adapter per role, so Claude or Codex can take any role. **Agreed.** By default Claude takes the analysis roles (interview, logic, plan) and Codex takes the implementation and the reviewer. **Built.** The `agents.<role>_provider` settings override it for the Delegator, the plan, the implementation and the reviewer (see [settings](settings.md)). The analysis and conversation agents stay on their kit.
+- **Configuration** picks the adapter per role, so Claude or Codex can take any role. **Agreed.** By default Claude takes the logic and plan roles and Codex takes the implementation and the reviewer. **Built.** The `agents.<role>_provider` settings override it for the Delegator, the plan, the implementation and the reviewer (see [settings](settings.md)). The analysis and conversation agents stay on their kit.
 - **Built.** `Job` (role, name, instructions, input, folder, access, template, tools, model, limits), `AgentAdapter` and `AgentSession` (a session keeps the conversation, so a wrong answer is corrected in the same session), `AgentRunner` and `FakeAdapter` (a script for tests, never chosen by a setting) are in `core/agents/`.
 - **Built.** `ClaudeAdapter` runs a job on the Claude Agent SDK, with the login Claude Code already has. A session is one `ClaudeSDKClient`, so a correction is sent in the same conversation. A read-only job gets Read, Glob, Grep and Bash limited to read-only git and `ls`, with `dontAsk` so anything else is refused; a job that may write also gets Edit, Write and Bash, with a hook that refuses `git push` and `gh`. Fugue's own tools reach it as an in-process MCP server. The user's own Claude settings are not loaded (only the repository's, and none for the reviewer), a job that may write gets blank GitHub tokens, and the co-author line and the pull request footer are turned off. What it does shows in the AI window as text and `▸ tool` lines; a conversation thread gets each tool with its input and result, cut at `ToolAction.TEXT_LIMIT`. Tried for real: a read-only job could not run `touch`.
 - **Built.** `CodexAdapter` runs a job on the OpenAI Codex SDK with the login Codex already has (it checks the account first and says to run `codex login`). A job that may only read gets the read-only sandbox, and one that may write gets `workspace-write` (the worktree), both with approvals denied. A turn that is cancelled by a timeout is interrupted. What it does shows in the AI window as its messages, `▸ command` lines and `▸ changed N files`; a conversation thread gets each of those with its input and result, cut the same way.
@@ -143,7 +162,7 @@ The developer's definition: "a RESPONSE and an ARTIFACT. Response: directly for 
 ### Responses
 
 - `responses/ticket-format/<type>.md`: how a ticket is created. `feature`, `bug`, `maintenance` (M); `task`, `test`, `documentation` (S, XS); `question`, `incident` (L). The M and L templates hold Summary and Scope and leave Analysis, Solution and Details as placeholders for an agent to fill. The M templates have `Builds on` and `Agreed in #<L>`. The Bug template has **The logic gap** and **Example fixes**. The unit templates follow the implementation unit specification instead: Summary (a sentence on the change, then one line each for Existing behavior, New behavior, Who benefits and Impact on existing use, which says None when nothing changes), an `Agreed in #<M>` section with the constraint ids and a short line for each, Target (Action, Type, Location), Work To Be Done (the sections that fit the target, deltas only), Expected Behavior Example. It has no Details section: the plan is attached to the ticket as `plan.md`, and the implementation agent finds it there by name. A section that does not apply is removed, never written as not applicable.
-- `responses/question.md`: what the interview adds to an L ticket. The same decision sentence, where we are, directions, recommendation. Solution has the decision, who selected, the **agreed constraints with ids**, consequences. An optional Children table lists the M tickets with the logic each builds on and the constraints it carries.
+- `responses/question.md`: the Question sections maintained during Talk. Analysis lists the idea files, Solution lists the decisions in force and M tickets, and Details holds answered tool questions about the idea.
 
 ### Artifacts
 

@@ -3,6 +3,7 @@
 import re
 
 from fugue.core.flow.actions.action import Action
+from fugue.core.flow.actions.gather_builds_on import GatherBuildsOn
 from fugue.core.reporting import Message
 from fugue.errors import FlowError
 from fugue.models import Ticket
@@ -62,4 +63,4 @@ class ReadParent(Action):
     @classmethod
     def _builds_on(cls, body: str) -> list[int]:
         found = [int(n) for m in cls.BUILDS_ON.findall(body) for n in re.findall(r"#(\d+)", m)]
-        return list(dict.fromkeys(found))
+        return list(dict.fromkeys([*found, *GatherBuildsOn.numbers(body)]))

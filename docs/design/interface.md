@@ -101,7 +101,7 @@ The developer first found only the mouse worked to select a window, and asked fo
 
 The developer: "we need to give the agents tools to interact with the user", and the questions must be a window at the bottom, not a pop-up in the middle: "I dont want it in the middle of the screen, i want it to be like a separate window at the bottom. Remember this will also have other types of questions, so make the Body and text easy to be changed."
 
-**Built.** A question is a model with `text`, a Markdown `body` to read first, `tags` and `asked_by`. There are four kinds, and an answer is an `Answer` with `values`, whether the last value was typed into Other, and one answer per field for a form.
+**Built.** A question is a model with `text`, a Markdown `body` to read first, `tags` and `asked_by`. There are four kinds. An `Answer` contains `values`, an `other` flag for free text in an answer that can have choices, and one answer per field for a form. The `typed_message` flag marks text sent as a conversation message instead of entered through the question's controls.
 
 | Kind | Control | Keys |
 | --- | --- | --- |

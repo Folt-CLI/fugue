@@ -49,14 +49,19 @@ def work(
     messages = Messages()
     with messages.guard():
         config = WorkConfig.load()
-        if auto:
-            config = config.model_copy(update={"auto": True})
+        config = config.model_copy(
+            update={
+                "auto": auto or config.auto,
+                "headless": headless or config.headless,
+                "quiet": quiet or config.quiet,
+            }
+        )
         github_config = GithubConfig.load()
         if project is not None:
             github_config = github_config.model_copy(update={"project": project})
         flow = Work(Github(github_config), config)
-        if headless or quiet or not (sys.stdin.isatty() and sys.stdout.isatty()):
-            result = asyncio.run(flow.run(ticket, RichReporter(quiet=quiet)))
+        if config.headless or config.quiet or not (sys.stdin.isatty() and sys.stdout.isatty()):
+            result = asyncio.run(flow.run(ticket, RichReporter(quiet=config.quiet)))
         else:
             result = _in_screen(flow, ticket)
     WorkView().result(result.repository, result.ticket.number, result.status)

@@ -40,6 +40,7 @@ from fugue.errors import FlowError, FlowStopped, FugueError
 from fugue.models import PullRequest, Ticket
 
 if TYPE_CHECKING:
+    from fugue.core.work.question.experiments import QuestionExperiments
     from fugue.core.work.unit.commit import CommitMessage
 
 
@@ -105,7 +106,9 @@ class Run:
         self._conversation_lock = asyncio.Lock()
         self._conversations_closed = False
         self._flow_conversation = False
+        self.flow_conversation_agent: ConversationAgent | None = None
         self.conversation_tools: Callable[[QuestionReporter], tuple[Tool, ...]] | None = None
+        self.experiments: QuestionExperiments | None = None
         self.reporter = RunReporter(
             reporter, run_id=run_id, flow=flow, record=record, auto=auto, observe=self._observe
         )
@@ -198,10 +201,17 @@ class Run:
         async with self._conversation_lock:
             if self._conversations_closed:
                 raise FlowStopped("The screen has closed.")
+            if self.flow_conversation_agent is not None:
+                if self._conversation is not None and self._conversation.ended:
+                    raise FlowStopped("The conversation ended.")
+                if not self._flow_conversation:
+                    raise FlowStopped("The conversation opens after the ticket is read.")
             if self._conversation is None or self._conversation.ended:
-                self._conversation = await (agent or ConversationAgent()).open(
+                self._conversation = await (
+                    self.flow_conversation_agent or agent or ConversationAgent()
+                ).open(
                     self._worktree or self._github.repository.root,
-                    self._tools(),
+                    self._tools() if self.flow_conversation_agent is None else (),
                     self.reporter,
                     flow_owns_conversation=lambda: self._flow_conversation,
                     run_is_read_only=lambda: self.read_only,
@@ -211,7 +221,9 @@ class Run:
                 )
             return self._conversation
 
-    async def converse(self, purpose: str, *, agent: ConversationAgent | None = None) -> None:
+    async def converse(
+        self, purpose: str, *, agent: ConversationAgent | None = None, context: str = ""
+    ) -> None:
         """Open the run's conversation agent for a flow and wait for the developer to end it."""
         if not self.reporter.can_converse or self.read_only:
             raise FlowStopped("Stopped: no answer was given.")
@@ -225,9 +237,14 @@ class Run:
                 if self.reporter.conversation_input_is_direct
                 else self.reporter.read_conversation
             )
-            await thread.converse(purpose, read)
+            await thread.converse(purpose, read, context=context)
         finally:
             self._flow_conversation = False
+
+    def queue_conversation_reference(self, label: str, content: str) -> None:
+        """Supply reference material to the ongoing flow conversation."""
+        if self._flow_conversation and self._conversation is not None:
+            self._conversation.queue_reference(label, content)
 
     def prepare_conversation_writes(
         self,
