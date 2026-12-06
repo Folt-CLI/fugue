@@ -29,8 +29,8 @@ gitGraph
 
 **Built.**
 
-- The default is `<repository root>/.worktrees/<branch>`. `.worktrees/` is git-ignored.
-- `work.worktree_root` moves the root. The folder under it is still named after the branch.
+- The default is `<main checkout>/.worktrees/<branch>`, whichever worktree the command runs in. `.worktrees/` is git-ignored.
+- `work.worktree_root` moves the root. A relative value is relative to the main checkout. The folder under it is still named after the branch.
 - Git's internal name for the worktree is the whole branch with `/` turned into `-` (`feature-1-title`), so branches that end the same way never clash. Removing a worktree finds it by its path.
 - Running again reuses a worktree that already exists for the branch, so a run can resume.
 - **A finding.** If the branch is already checked out in a worktree somewhere else, that worktree is reused wherever it is. This is why a run in `fugue-tester` reused an old worktree in `fugue-tester-worktrees/`. **Open.** Say so on the screen when a worktree outside the configured root is reused. It was offered and has not been answered.
