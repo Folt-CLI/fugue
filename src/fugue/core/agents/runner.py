@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping
 from contextlib import suppress
 
+from fugue.config import AgentsConfig
 from fugue.core.agents.adapter import AgentAdapter, AgentSession
 from fugue.core.agents.job import Job
 from fugue.core.agents.prompts import Role
@@ -47,6 +48,20 @@ class AgentRunner:
     ) -> None:
         self._adapters = dict(adapters)
         self._providers = {**DEFAULT_PROVIDERS, **(providers or {})}
+
+    @classmethod
+    def configured(
+        cls, adapters: Mapping[str, AgentAdapter], config: AgentsConfig | None = None
+    ) -> "AgentRunner":
+        """A runner that follows the `agents.<role>_provider` settings."""
+        config = config or AgentsConfig.load()
+        chosen = {
+            Role.DELEGATOR: config.delegator_provider,
+            Role.PLAN: config.plan_provider,
+            Role.IMPLEMENTATION: config.implementation_provider,
+            Role.REVIEWER: config.reviewer_provider,
+        }
+        return cls(adapters, {role: kit for role, kit in chosen.items() if kit})
 
     def adapter_for(self, role: Role) -> AgentAdapter:
         """The adapter that takes this role."""
