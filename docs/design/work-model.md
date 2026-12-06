@@ -134,7 +134,7 @@ The agreed status values are `S0: To Do`, `S1: In Analysis`, `S2: Ready for Impl
 
 - **Built.** With a Project configured, a Question moves from To Do to In Analysis when Talk starts and to Ready for Implementation when the first M is created. On normal exit, Fugue restores To Do if this run moved the Question to In Analysis, neither an idea file nor an M was added and the Status is still In Analysis. The developer can work the Question again after it reaches Ready for Implementation. Fugue leaves the Question open when the run ends.
 - **Built.** A unit moves S1 while it is planned, S2 once its plan is written, S3 while it is implemented, S4 while it is reviewed (S only), and S5 when it is merged (the project's workflows set that). The checkpoint before each step makes S2 a real stop: the run waits there for a yes, so the plan can be read first. The values are settings (`work.analysis_status`, `work.ready_status`, `work.started_status`, `work.review_status`), and so is the field's name (`work.status_field`).
-- **Built.** The M and unit flows start only on a ticket that is `S0: To Do` (`work.todo_status`).
+- **Built.** The M and unit flows start only on a ticket that is `S0: To Do` (`work.todo_status`). A unit that is `S3: In Implementation` or `S4: In Review` can be continued when the developer says yes. Anything else is refused.
 - **Open.** A better flow based on the status, such as continuing a ticket that is S2, is for later.
 - **Built.** An M moves to S1 while its logic is worked, to S2 once its units exist, and to S3 on its first unit. Later M status and closure are separate from the Question flow.
 

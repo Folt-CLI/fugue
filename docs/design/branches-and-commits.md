@@ -35,7 +35,7 @@ gitGraph
 - Running again reuses a worktree that already exists for the branch, so a run can resume.
 - **A finding.** If the branch is already checked out in a worktree somewhere else, that worktree is reused wherever it is. This is why a run in `fugue-tester` reused an old worktree in `fugue-tester-worktrees/`. **Open.** Say so on the screen when a worktree outside the configured root is reused. It was offered and has not been answered.
 
-**Agreed.** Units of one M run one at a time, because they share a worktree, so a run takes a lock on it. Units of different Ms run in parallel. **Open.** Where the lock lives.
+**Agreed.** Units of one M run one at a time, because they share a worktree, so a run takes a lock on it. Units of different Ms run in parallel. **Built.** The lock lives in the Git folder that all checkouts share.
 
 ## Units are commits
 
