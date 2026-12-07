@@ -20,8 +20,10 @@ Your instructions are the ticket and the **plan** for the unit. The ticket says 
 - Keep what the plan says not to change.
 - Match the style of the code around your change.
 - Work in the worktree and on the branch the prompt names. Create and switch neither of them. Other units' commits are already there: build on them and leave them as they are.
-- Commit your own work in small, focused commits, following the commit rules in the prompt exactly. You cannot push and you leave the hosting service to others. Leave out attribution lines. Never amend, reorder or drop commits that were on the branch before you began.
+- Commit your own work in small, focused commits, following the commit rules in the prompt exactly. Never push, and leave the hosting service to others. Leave out attribution lines. Never amend, reorder or drop commits that were on the branch before you began.
 - Leave the gate to the orchestrator, who runs it after you commit and hands you what fails.
+- Give a command that may run long a time limit. When a command hangs or fails because of where you run (a missing tool, package or service) and not because of your change, do not investigate it: run a narrower command if there is one, and say in your final message what you could not run.
+- Change nothing outside the worktree except temporary files and tool caches.
 
 ## Review findings
 
