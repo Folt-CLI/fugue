@@ -1,4 +1,4 @@
-"""The screen `fugue work` runs in."""
+"""The screen `fugue work` and `fugue merge` run in."""
 
 import asyncio
 from pathlib import Path
@@ -62,14 +62,14 @@ from fugue.core.reporting import (
     TicketRead,
     WorktreeReady,
 )
-from fugue.core.work import Work, WorkResult
+from fugue.core.work import DeliveryFlow, Work, WorkResult
 from fugue.errors import FlowError, FlowStopped, FugueError
 
 PAGES: tuple[type[Window], ...] = (TicketWindow, StdoutWindow, StderrWindow, AiWindow, TalkWindow)
 
 
 class WorkApp(App[None]):
-    """Runs the work flow for one ticket and shows it live: the checklist of every step, the
+    """Runs work or delivery for one ticket and shows it live: the checklist of every step, the
     ticket, logs and Talk, with the run's activity under them.
     A window is shown or hidden with its key; Tab moves between them. A question from the flow
     opens where the developer is working, unless Talk is active.
@@ -95,7 +95,7 @@ class WorkApp(App[None]):
         Binding("q", "quit", "Quit"),
     ]
 
-    def __init__(self, work: Work, number: int) -> None:
+    def __init__(self, work: Work | DeliveryFlow, number: int) -> None:
         super().__init__()
         self._work = work
         self._number = number
@@ -130,7 +130,8 @@ class WorkApp(App[None]):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.title = f"fugue work #{self._number}"
+        command = "merge" if isinstance(self._work, DeliveryFlow) else "work"
+        self.title = f"fugue {command} #{self._number}"
         self.run_worker(self._run_until_closed(), exit_on_error=False)
 
     async def _run_until_closed(self) -> None:

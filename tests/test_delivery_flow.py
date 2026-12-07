@@ -1,4 +1,5 @@
 import asyncio
+import os
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +10,11 @@ import pygit2
 import pytest
 from githubkit.exception import RequestTimeout
 from httpx2 import ReadTimeout, Request
+from typer.testing import CliRunner
 
+from fugue.cli.app import app
+from fugue.cli.tui import WorkApp
+from fugue.cli.tui.action import ActionWindow
 from fugue.core.github import Github
 from fugue.core.gitops import BranchLock, Repository
 from fugue.core.gitops.lock import LockHolder
@@ -195,6 +200,128 @@ class Delivery:
 @pytest.fixture
 def delivery(tmp_path: Path) -> Delivery:
     return Delivery(tmp_path)
+
+
+@pytest.fixture
+def merge_cli(delivery: Delivery, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CliRunner:
+    for name in [name for name in os.environ if name.startswith("FUGUE_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("GITHUB_TOKEN", "token")
+    monkeypatch.setenv("FUGUE_WORK_BASE_BRANCH", "develop")
+    monkeypatch.setenv("FUGUE_WORK_RECORD_RUNS", "false")
+    monkeypatch.setenv("FUGUE_WORK_CI_GRACE", "0")
+    monkeypatch.setattr("fugue.cli.commands.merge.Github", lambda config: delivery.github)
+    return CliRunner()
+
+
+def test_merge_command_delivers_m(merge_cli: CliRunner, delivery: Delivery) -> None:
+    result = merge_cli.invoke(app, ["merge", str(M)], input="yes\n" * 20)
+
+    assert result.exit_code == 0, result.output
+    assert APPROVAL in result.output
+    assert f"Closed #{FIRST}, #{SECOND}, #{M}" in result.output
+    delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
+
+
+def test_merge_command_auto_asks_approval(merge_cli: CliRunner, delivery: Delivery) -> None:
+    result = merge_cli.invoke(app, ["merge", str(M), "--auto"], input="yes\n")
+
+    assert result.exit_code == 0, result.output
+    assert APPROVAL in result.output
+    delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
+
+
+def test_merge_command_without_input(merge_cli: CliRunner, delivery: Delivery) -> None:
+    result = merge_cli.invoke(app, ["merge", str(M), "--auto"], input="")
+
+    assert result.exit_code == 1, result.output
+    assert APPROVAL in result.output
+    assert "no answer was given" in result.output
+    delivery.github.pr.merge_at.assert_not_awaited()
+    assert delivery.pull.state == "open"
+
+
+def test_merge_command_refusal(merge_cli: CliRunner, delivery: Delivery) -> None:
+    delivery.parent = delivery.tickets[M]
+
+    result = merge_cli.invoke(app, ["merge", str(FIRST), "--auto"], input="")
+
+    assert result.exit_code == 1, result.output
+    assert f"#{FIRST} is a unit of Feature #{M}" in result.output
+    delivery.github.pr.merge_at.assert_not_awaited()
+    delivery.assert_no_ticket_writes()
+
+
+def test_only_delivery_merges() -> None:
+    core = Path(__file__).resolve().parents[1] / "src" / "fugue" / "core"
+    for path in core.rglob("*.py"):
+        if path.is_relative_to(core / "flow") or path.is_relative_to(core / "work" / "delivery"):
+            continue
+        assert "MergeApprovedHead" not in path.read_text(encoding="utf-8"), path
+
+
+def test_merge_command_without_input_or_auto(merge_cli: CliRunner, delivery: Delivery) -> None:
+    result = merge_cli.invoke(app, ["merge", str(M)], input="")
+
+    assert result.exit_code == 1, result.output
+    assert "Continue with “Lock the branch”?" in result.output
+    assert "no answer was given" in result.output
+    assert APPROVAL not in result.output
+    delivery.github.pr.merge_at.assert_not_awaited()
+    assert delivery.pull.state == "open"
+
+
+def test_merge_command_declined(merge_cli: CliRunner, delivery: Delivery) -> None:
+    result = merge_cli.invoke(app, ["merge", str(M), "--auto"], input="no\n")
+
+    assert result.exit_code == 1, result.output
+    assert f"Pull request #{PULL} was left open" in result.output
+    delivery.github.pr.merge_at.assert_not_awaited()
+    assert delivery.pull.state == "open"
+
+
+def test_merge_command_already_delivered(merge_cli: CliRunner, delivery: Delivery) -> None:
+    first = merge_cli.invoke(app, ["merge", str(M), "--auto"], input="yes\n")
+    assert first.exit_code == 0, first.output
+    previous_writes = list(delivery.writes)
+
+    result = merge_cli.invoke(app, ["merge", str(M), "--auto"], input="")
+
+    assert result.exit_code == 0, result.output
+    assert ALREADY_DELIVERED in result.output
+    assert delivery.writes == previous_writes
+    delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
+
+
+def test_merge_command_quiet(merge_cli: CliRunner, delivery: Delivery) -> None:
+    result = merge_cli.invoke(app, ["merge", str(M), "--quiet", "--auto"], input="yes\n")
+
+    assert result.exit_code == 0, result.output
+    assert APPROVAL in result.output
+    assert f"Closed #{FIRST}" not in result.output
+    assert f"✓ Folt-CLI/fugue#{M}" in result.output.splitlines()[-1]
+    delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
+
+
+def test_merge_screen_closed_at_approval(delivery: Delivery) -> None:
+    config = delivery.config.model_copy(update={"auto": True})
+    screen = WorkApp(DeliveryFlow(delivery.github, config), M)
+
+    async def close_at_approval() -> None:
+        async with screen.run_test() as pilot:
+            async with asyncio.timeout(5):
+                while not screen.query_one(ActionWindow).waiting:
+                    await pilot.pause()
+            assert screen.title == f"fugue merge #{M}"
+            assert delivery.lock.holder() is not None
+
+    asyncio.run(close_at_approval())
+
+    delivery.github.pr.merge_at.assert_not_awaited()
+    assert delivery.pull.state == "open"
+    assert delivery.lock.holder() is None
 
 
 def test_delivers_m(delivery: Delivery) -> None:

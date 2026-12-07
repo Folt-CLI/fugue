@@ -14,9 +14,9 @@ from fugue.core.agents import AgentRunner, Job, Prompts, Role
 from fugue.core.github import Github
 from fugue.core.gitops import Commits, Repository
 from fugue.core.reporting import Answer, Ask, Question, SilentReporter
+from fugue.core.work import Work
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
-from fugue.core.work.unit.flow import UnitFlow
 from fugue.core.work.unit.sdk_agents import SdkUnitAgents
 from fugue.errors import FlowError, FlowStopped, RepositoryError
 from fugue.models import (
@@ -136,13 +136,15 @@ class Project:
             create=AsyncMock(side_effect=self._create),
             edit=AsyncMock(side_effect=lambda number, body: self.pull),
             checks=AsyncMock(return_value=[]),
+            merge=AsyncMock(),
+            merge_at=AsyncMock(),
         )
         github.review = SimpleNamespace(threads=AsyncMock(side_effect=lambda number: self.threads))
         self.github = github
 
     def run(self, developer: Developer, **config: Any) -> WorkResult:
         runner = MagicMock(spec=AgentRunner, run=AsyncMock(side_effect=self._agent))
-        flow = UnitFlow(
+        flow = Work(
             self.github,
             self.config.model_copy(update=config),
             SdkUnitAgents(runner, Prompts(), self.github),
@@ -248,6 +250,17 @@ def stop_at_review(project: Project) -> None:
     with pytest.raises(FlowStopped):
         project.run(Developer())
     project.jobs.clear()
+
+
+def test_work_never_merges(project: Project) -> None:
+    project.steps = [add("first.txt")]
+
+    result = project.run(Developer())
+
+    assert result.status == project.config.done_status
+    assert project.pull is not None and project.pull.state == "open"
+    project.github.pr.merge.assert_not_awaited()
+    project.github.pr.merge_at.assert_not_awaited()
 
 
 def test_stopped_at_fix(project: Project) -> None:

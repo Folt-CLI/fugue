@@ -5,7 +5,7 @@ from typing import Annotated
 import typer
 
 from fugue import __version__
-from fugue.cli.commands import config, github, work
+from fugue.cli.commands import config, github, merge, work
 
 app = typer.Typer(
     help="Take GitHub tickets to reviewed pull requests.",
@@ -31,5 +31,6 @@ def root(
 
 
 app.command()(work.work)
+app.command()(merge.merge)
 app.add_typer(github.app, name="github")
 app.add_typer(config.app, name="config")
