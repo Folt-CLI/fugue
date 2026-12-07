@@ -26,6 +26,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [conversation thread](#conversation-thread)
 - [cool-down](#cool-down)
 - [custom step](#custom-step)
+- [delivery](#delivery)
 - [Disposition](#disposition)
 - [Epic](#epic)
 - [experiment](#experiment)
@@ -67,6 +68,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [Size](#size)
 - [stack](#stack)
 - [stage](#stage)
+- [standalone unit](#standalone-unit)
 - [stand-in](#stand-in)
 - [Status](#status)
 - [terminal layer](#terminal-layer)
@@ -319,6 +321,12 @@ A step the developer adds for one unit run. A custom agent step has a title, an 
 
 Status: decided.
 
+### delivery
+
+What reaches the base branch through one branch, worktree and pull request. A delivery is either an M with its units or a standalone unit.
+
+Status: decided.
+
 ### feature branch
 
 the branch `feature/<N>-<slug>` that a `fugue run` of a parent (Question or Epic) #N creates once from the current head of the base branch and pushes. Every child starts from its current head, targets it with its pull request and is merged into it by an integration merge.
@@ -492,6 +500,12 @@ Status: decided.
 ### stage
 
 a named step of a run (load, validate, analyse, select, prepare, implement, verify, deliver, monitor, review, repair, merge, close).
+
+Status: decided.
+
+### standalone unit
+
+An XS or S with no M parent. It has either no parent or a parent that only groups it (an Epic or L). It is its own delivery, with its own branch and pull request.
 
 Status: decided.
 
