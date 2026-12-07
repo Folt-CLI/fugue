@@ -8,7 +8,7 @@ from fugue.core.flow.actions.check_no_units import CheckNoUnits
 from fugue.core.flow.actions.check_ready_to_merge import CheckReadyToMerge, ReadyToMerge
 from fugue.core.flow.actions.check_unit_done import CheckUnitDone
 from fugue.core.flow.actions.check_units_done import CheckUnitsDone, UnitsCheck
-from fugue.core.flow.actions.close_developed import CloseDeveloped
+from fugue.core.flow.actions.close_delivered import CloseDelivered
 from fugue.core.flow.actions.create_tickets import CreateTickets, NewTicket
 from fugue.core.flow.actions.decide_delivery import DecideDelivery, DeliveryKind
 from fugue.core.flow.actions.gather_builds_on import GatherBuildsOn
@@ -37,7 +37,7 @@ __all__ = [
     "CheckReadyToMerge",
     "CheckUnitDone",
     "CheckUnitsDone",
-    "CloseDeveloped",
+    "CloseDelivered",
     "CreateTickets",
     "DecideDelivery",
     "DeliveryKind",

@@ -36,7 +36,7 @@ The unit flow starts with this default schedule. The developer can change pendin
    - **Going back.** A failed gate, a blocking review or failed checks all ask "Continue with fixing?" with Yes, No or a note for the agent. No stops the run with everything kept. There is no fixed number of rounds. The question is asked even with `--auto`, because it is a decision.
 6. Finish, and let go of the lock.
 
-**Open.** Merging the M's pull request, and closing the M and its units with their Disposition (`Developed` for a unit under an M, `Merged` for the M and for a unit that stands alone). The actions exist (`MergePullRequest`, `CloseDeveloped`, `UnitsLeft`) and are tried, but no flow uses them yet: it is not a unit's job.
+**Open.** Merging the M's pull request, and closing the M and its units with their Disposition (`Developed` for a unit under an M, `Merged` for the M and for a unit that stands alone). The actions exist (`MergePullRequest`, `CloseDelivered`, `UnitsLeft`) and are tried, but no flow uses them yet: it is not a unit's job.
 
 ## Before every step: the checkpoint
 
