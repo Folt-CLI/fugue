@@ -5,6 +5,7 @@ from fugue.core.flow.actions.ask_to_fix import AskToFix
 from fugue.core.flow.actions.check_no_units import CheckNoUnits
 from fugue.core.flow.actions.close_developed import CloseDeveloped
 from fugue.core.flow.actions.create_tickets import CreateTickets, NewTicket
+from fugue.core.flow.actions.decide_delivery import DecideDelivery, DeliveryKind
 from fugue.core.flow.actions.gather_builds_on import GatherBuildsOn
 from fugue.core.flow.actions.lock_branch import LockBranch
 from fugue.core.flow.actions.merge_pull_request import MergePullRequest
@@ -29,6 +30,8 @@ __all__ = [
     "CheckNoUnits",
     "CloseDeveloped",
     "CreateTickets",
+    "DecideDelivery",
+    "DeliveryKind",
     "GatherBuildsOn",
     "LockBranch",
     "MergePullRequest",
