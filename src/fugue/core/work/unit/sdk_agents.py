@@ -94,7 +94,7 @@ class SdkUnitAgents(UnitAgents):
     async def implement(self, state: "UnitState", feedback: str, reporter: Reporter) -> str:
         """Change the code in the worktree and commit it there. The agent reads the plan from the
         unit's ticket, and what it has to fix (a failed gate, a review, the checks, a wrong commit)
-        comes with the input. It cannot push: Fugue pushes after the gate."""
+        comes with the input. It must not push: Fugue pushes after the gate."""
         unit, parent, worktree = state.read_ticket, state.parent, state.worktree
         if worktree is None:
             raise FlowError("there is no worktree for the implementation agent to work in")

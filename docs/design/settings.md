@@ -73,7 +73,7 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `agents.conversation` | `FUGUE_AGENTS_CONVERSATION` | none | The same for the conversation agent. |
 | `agents.delegator_provider` | `FUGUE_AGENTS_DELEGATOR_PROVIDER` | `claude` | The agent kit of the Delegator: `claude` or `codex`. The analysis agent has no such setting, because only one kit gives it its question tools. |
 | `agents.plan_provider` | `FUGUE_AGENTS_PLAN_PROVIDER` | `claude` | The same for the plan agent. |
-| `agents.implementation_provider` | `FUGUE_AGENTS_IMPLEMENTATION_PROVIDER` | `codex` | The same for the implementation agent. With `claude` its commands are not sandboxed: they run with the developer's access and network. The GitHub tokens are left out of its environment and a plain `git push` or `gh` is refused, but this does not stop it from pushing or merging with credentials it finds on the machine. |
+| `agents.implementation_provider` | `FUGUE_AGENTS_IMPLEMENTATION_PROVIDER` | `codex` | The same for the implementation agent. With either kit its commands are not sandboxed: they run with the developer's access and network, with the GitHub tokens left out of their environment. With `claude` a plain `git push` or `gh` is also refused. Neither stops it from pushing or merging with credentials it finds on the machine. |
 | `agents.reviewer_provider` | `FUGUE_AGENTS_REVIEWER_PROVIDER` | `codex` | The same for the reviewer. |
 | `experiment.max_turns` | `FUGUE_EXPERIMENT_MAX_TURNS` | 30 | Maximum turns for one Question experiment. |
 | `experiment.max_budget_usd` | `FUGUE_EXPERIMENT_MAX_BUDGET_USD` | 2 | Per-experiment USD threshold for stopping further model calls. The last call can cross the threshold. |
