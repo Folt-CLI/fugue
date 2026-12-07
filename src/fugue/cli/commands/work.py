@@ -11,7 +11,7 @@ from fugue.cli.tui import WorkApp
 from fugue.cli.views import Messages, WorkView
 from fugue.config import GithubConfig
 from fugue.core.github import Github
-from fugue.core.work import Work, WorkConfig, WorkResult
+from fugue.core.work import DeliveryFlow, Work, WorkConfig, WorkResult
 from fugue.errors import FlowStopped
 
 
@@ -63,11 +63,11 @@ def work(
         if config.headless or config.quiet or not (sys.stdin.isatty() and sys.stdout.isatty()):
             result = asyncio.run(flow.run(ticket, RichReporter(quiet=config.quiet)))
         else:
-            result = _in_screen(flow, ticket)
+            result = in_screen(flow, ticket)
     WorkView().result(result.repository, result.ticket.number, result.status)
 
 
-def _in_screen(flow: Work, ticket: int) -> WorkResult:
+def in_screen(flow: Work | DeliveryFlow, ticket: int) -> WorkResult:
     """Run the flow in the Textual app. Its error is raised once the screen is closed, so
     it is shown in the terminal like any other."""
     app = WorkApp(flow, ticket)

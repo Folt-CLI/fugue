@@ -47,9 +47,9 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `work.started_status` | `FUGUE_WORK_STARTED_STATUS` | `S3: In Implementation` | The status while the unit is implemented. |
 | `work.review_status` | `FUGUE_WORK_REVIEW_STATUS` | `S4: In Review` | The status while the unit is reviewed. |
 | `work.done_status` | `FUGUE_WORK_DONE_STATUS` | `S5: Done` | The status once the checks have passed. |
-| `work.disposition_field` | `FUGUE_WORK_DISPOSITION_FIELD` | `Disposition` | The field set when an M is merged. |
-| `work.unit_disposition` | `FUGUE_WORK_UNIT_DISPOSITION` | `Developed` | Its value for the units of the M. |
-| `work.parent_disposition` | `FUGUE_WORK_PARENT_DISPOSITION` | `Merged` | Its value for the M. |
+| `work.disposition_field` | `FUGUE_WORK_DISPOSITION_FIELD` | `Disposition` | The field set when a ticket is delivered. |
+| `work.unit_disposition` | `FUGUE_WORK_UNIT_DISPOSITION` | `Developed` | Its value for the counted units of an M. |
+| `work.parent_disposition` | `FUGUE_WORK_PARENT_DISPOSITION` | `Merged` | Its value for an M or a standalone unit. |
 | `work.ci_timeout` | `FUGUE_WORK_CI_TIMEOUT` | `1800` | The longest to wait for the pull request's checks, in seconds. |
 | `work.ci_interval` | `FUGUE_WORK_CI_INTERVAL` | `15` | How often to look at them, in seconds. |
 | `work.ci_grace` | `FUGUE_WORK_CI_GRACE` | `60` | How long to wait for the first check before taking the repository to have none. |

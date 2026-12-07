@@ -51,6 +51,11 @@ class Github:
             base_url=self.config.api_url,
             auto_retry=auto_retry,
         )
+        self.single_attempt_client = _Client(
+            self.config.token.get_secret_value(),
+            base_url=self.config.api_url,
+            auto_retry=False,
+        )
         self.issue = Issues(self)
         self.field = IssueFields(self)
         self.artifact = Artifacts(self)

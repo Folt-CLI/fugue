@@ -19,10 +19,11 @@ from fugue.models import Comment, Review, ReviewComment, ReviewThread, ThreadCom
 type Event = Literal["COMMENT", "APPROVE", "REQUEST_CHANGES"]
 
 THREADS = """
-query($owner: String!, $name: String!, $number: Int!) {
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
+      reviewThreads(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
         nodes {
           id
           isResolved
@@ -103,15 +104,24 @@ class Reviews(Area):
 
     async def threads(self, number: int) -> Sequence[ReviewThread]:
         """The conversations on the lines of a pull request, resolved or not."""
-        data = await self._graphql(
-            THREADS,
-            f"the conversations of {self._slug}#{number}",
-            reviewer=True,
-            owner=self._owner,
-            name=self._name,
-            number=number,
-        )
-        nodes = data["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+        nodes: list[dict[str, Any]] = []
+        after: str | None = None
+        while True:
+            data = await self._graphql(
+                THREADS,
+                f"the conversations of {self._slug}#{number}",
+                reviewer=True,
+                owner=self._owner,
+                name=self._name,
+                number=number,
+                after=after,
+            )
+            page = data["repository"]["pullRequest"]["reviewThreads"]
+            nodes.extend(page["nodes"])
+            if not page["pageInfo"]["hasNextPage"]:
+                break
+            after = page["pageInfo"]["endCursor"]
+
         return [
             ReviewThread(
                 id=node["id"],

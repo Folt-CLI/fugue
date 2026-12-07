@@ -4,6 +4,7 @@ import re
 from collections.abc import Sequence
 from typing import Any, Literal
 
+from githubkit.exception import RequestFailed
 from githubkit.utils import UNSET
 
 from fugue.core.github.area import Area
@@ -44,6 +45,45 @@ class PullRequests(Area):
             )
         found = self._each(response.parsed_data)
         return self._to_pull_request(found[0]) if found else None
+
+    async def for_delivery(self, prefix: str) -> PullRequest:
+        """Find the newest open or most recently merged pull request for the branch prefix."""
+        open_pull = None
+        latest_merged = None
+        repository = self._slug.lower()
+        page = 1
+        while True:
+            with self._github.guard(f"pull requests of {self._slug}"):
+                response = await self._client.rest.pulls.async_list(
+                    self._owner, self._name, state="all", per_page=self.MAX_LIMIT, page=page
+                )
+            pulls = self._each(response.parsed_data)
+            for pull in pulls:
+                head = pull.head
+                if (
+                    not head.ref.startswith(prefix)
+                    or head.repo is None
+                    or head.repo.full_name.lower() != repository
+                ):
+                    continue
+                if pull.state == "open":
+                    if open_pull is None:
+                        open_pull = pull
+                elif pull.merged_at is not None and (
+                    latest_merged is None or pull.merged_at > latest_merged.merged_at
+                ):
+                    latest_merged = pull
+            if len(pulls) < self.MAX_LIMIT:
+                break
+            page += 1
+
+        chosen = open_pull if open_pull is not None else latest_merged
+        if chosen is None:
+            raise GitHubError(
+                f"no pull request to deliver: {self._slug} has none open or merged from a branch "
+                f"starting with {prefix} (one closed without merging does not count)"
+            )
+        return self._to_pull_request(chosen)
 
     async def resolve(self, head: str | None = None, base: str | None = None) -> tuple[str, str]:
         """The branches a pull request would use: (head, base).
@@ -128,6 +168,35 @@ class PullRequests(Area):
             )
         return await self.get(number)
 
+    async def merge_at(self, number: int, sha: str) -> None:
+        """Request a merge commit once, with GitHub checking the approved head SHA."""
+        try:
+            await self._github.single_attempt_client.rest.pulls.async_merge(
+                self._owner, self._name, number, merge_method="merge", sha=sha
+            )
+        except RequestFailed as error:
+            status = error.response.status_code
+            if status >= 500:
+                raise
+            try:
+                body = error.response.json()
+            except ValueError:
+                body = None
+            message = body.get("message") if isinstance(body, dict) else None
+            reason = f": {message}" if isinstance(message, str) and message else ""
+            raise GitHubError(
+                f"GitHub refused to merge {self._slug}#{number} (HTTP {status}){reason}"
+            ) from error
+
+    async def merged_head(self, merge_commit_sha: str) -> str | None:
+        """Read the head merged by a two-parent merge commit."""
+        with self._github.guard(f"commit {merge_commit_sha} in {self._slug}"):
+            response = await self._client.rest.git.async_get_commit(
+                self._owner, self._name, merge_commit_sha
+            )
+        parents = response.parsed_data.parents
+        return parents[1].sha if len(parents) == 2 else None
+
     async def checks(self, number: int, *, sha: str | None = None) -> Sequence[Check]:
         """The check runs on a commit of the pull request: `sha`, or its current head."""
         sha = sha or (await self.get(number)).sha
@@ -171,6 +240,7 @@ class PullRequests(Area):
         labels: Sequence[Any] = pull.labels
         merged = pull.merged_at is not None
         mergeable = getattr(pull, "mergeable", None)
+        merge_commit_sha = getattr(pull, "merge_commit_sha", None) if merged else None
         return PullRequest(
             number=pull.number,
             title=pull.title,
@@ -183,6 +253,7 @@ class PullRequests(Area):
             labels=tuple(label.name for label in labels if label.name),
             author=pull.user.login if pull.user else "",
             mergeable=mergeable if isinstance(mergeable, bool) else None,
+            merge_commit_sha=merge_commit_sha if isinstance(merge_commit_sha, str) else None,
             updated_at=pull.updated_at,
             url=pull.html_url,
         )

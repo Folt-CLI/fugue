@@ -16,7 +16,8 @@ Ticket 47 and run 1 are examples; replace them with actual ids.
 Reporting and setup commands use grouped names in 0.3.0. Use the new
 invocations below; arguments and options follow the new command name. The old
 invocations remain as deprecated aliases until 0.4.0, as do the earlier review,
-decision, approval and merge commands, which `run` now covers.
+decision and approval commands, which `run` now covers.
+See [Deliver with `fugue merge`](#deliver-with-fugue-merge) for delivery.
 
 | Old invocation | New invocation |
 | --- | --- |
@@ -256,6 +257,61 @@ Yes goes on from the implementation, without a new plan:
 - The commit check and the review cover all of the unit's commits, including those of earlier runs. Commits of other units on the same M branch are left out.
 - A local branch with commits that origin does not have is kept as it is, and the next push sends them. On an M branch this includes another unit's unpushed commits. A branch that has diverged from origin is refused, and so is a pushed branch whose worktree has uncommitted changes.
 
+## Deliver with `fugue merge`
+
+### Tickets and options
+
+```sh
+fugue merge N
+```
+
+Run this from the target repository for an M or a standalone unit. A standalone unit is an XS or S with no parent or with an Epic or L parent. If you give Fugue a unit of an M, it refuses and names the M to deliver.
+
+Use `--project N` (`-p N`) to select the Project for this invocation. Otherwise, Fugue uses `GITHUB_PROJECT` or the Project saved with `fugue config set github.project N`. Use `--headless` for line-by-line progress, `--quiet` (`-q`) for only the final line of progress, and `--auto` to continue past step checkpoints automatically.
+
+Fugue takes the branch lock. If a live run holds it, Fugue refuses delivery until that run finishes. If the lock was left by a run that is no longer running, Fugue asks whether to take it over, with Yes preselected. You answer this question even with `--auto`.
+
+### Done checks
+
+- For an M, Fugue checks the Status of its units. Open units and units closed as completed count and must have Status `S5: Done` on the Project. Units closed as not planned are skipped and stay as they are. An open unit you plan to drop still counts until you close it as not planned. Fugue refuses an M with no units to count.
+- For a standalone unit, Fugue checks only the unit's own Status for `S5: Done` and reports its Status or why it could not read it. Any sub-issues stay as they are.
+
+Closing a unit by hand does not mark it Done. If a counted unit is closed but lacks `S5: Done`, it still blocks delivery. Fugue reports `#N has units that are not S5: Done: ...` and lists each unfinished unit with its Status or why Fugue could not read it. Set the unit's Status on the Project and run the command again. Fugue also reports when no Project is set or when a ticket is missing from the Project.
+
+Fugue also checks the Project, membership of the tickets it plans to close, and the required Status and Disposition fields and values before merging or updating any ticket. The refusal names the missing membership, field or value.
+
+### Pull request
+
+Fugue finds the pull request by the ticket type and number in the branch name, so it still finds it after the ticket is renamed. It locks the pull request's head branch too if it differs from the branch name derived from the current title. It uses the newest open pull request, or the most recently merged one if none is open. A pull request closed without merging does not count. If there is no open or merged match, delivery stops before any ticket changes.
+
+An open pull request must be ready for review, free of conflicts and target `work.base_branch` or, if unset, the repository's default branch. If GitHub is still calculating whether it can merge, Fugue checks again a few times and leaves the final decision to GitHub at the merge attempt.
+
+Fugue waits for checks on the head commit using `work.ci_timeout` and `work.ci_interval`. Failed checks or a timeout stop delivery before approval. If no checks appear within `work.ci_grace`, Fugue says so in the approval question.
+
+### Approval, merge and closing
+
+Fugue always asks you `Approve the merge?` before it attempts a merge, with No preselected. The question shows the pull request, base branch, full head commit SHA, check results, unresolved review conversations, tickets and their Dispositions, and any units left out.
+
+`--auto`, `FUGUE_WORK_AUTO` and `work.auto` answer only the step checkpoints. You still have to answer the merge question yourself. Choose Yes to approve this head for this invocation. No or unavailable input leaves the pull request open.
+
+On Yes, Fugue records the approved head and base in a pull request comment. It checks that the work is still Done, the counted units are the same and the pull request is still open at the approved head and base. It then requests a merge commit for that head. If GitHub refuses, Fugue reports the reason and closes nothing. If the result is unclear, Fugue reads the pull request again and proceeds only if it can confirm the merge commit merged the approved head into the base branch.
+
+Before updating tickets, Fugue confirms the pull request merged into the base branch and rechecks that the work is still Done and the counted units are the same. It processes an M's counted units first with `Developed`, then the M with `Merged`. A standalone unit gets `Merged`.
+
+For an open ticket, Fugue sets the Disposition and `S5: Done`, then closes it as completed. If the ticket is already closed and has no Disposition, Fugue sets `S5: Done` first and the Disposition last. It keeps an existing Disposition on a closed ticket and leaves a standalone unit closed as not planned as it is. Branches, worktrees and Epic or L parents stay in place.
+
+Set `work.unit_disposition` or `work.parent_disposition` to change the Dispositions used when closing tickets. Set `work.disposition_field`, `work.done_status` or `work.status_field` to use the corresponding names from your Project.
+
+### Going on after a stop
+
+Running `fugue merge N` again is safe. Fugue checks the current state and asks for fresh approval if it will attempt a merge.
+
+- **Refusal.** Fix what the message names and run the command again. A refusal or answering No exits with code 1.
+- **Conflict.** Resolve it on the pull request's branch, push and run the command again.
+- **Merge made on GitHub.** Run the command again. The Done and closing checks still apply. Fugue then closes the tickets without a merge question.
+- **Closing stopped partway through.** Fugue reports `Closing stopped at #N: <reason>. Closed: ... Left: ...`. Completed updates stay in place. Fix the reported problem and run the command again to finish the remaining updates.
+- **Already delivered.** Fugue reports `#N is already delivered`.
+
 ## Work a Question
 
 ```sh
@@ -466,8 +522,10 @@ never answered this way: it keeps its interview and its confirmation.
 
 ## Review, approval and merge
 
-Review, repair, approval and merge are stages of the run, not commands you
-start. `fugue run N` reviews the pull request head, repairs accepted blocking
+`fugue run` handles review, repair, approval and merge as stages of its own
+workflow. For the separate delivery command, see
+[Deliver with `fugue merge`](#deliver-with-fugue-merge).
+`fugue run N` reviews the pull request head, repairs accepted blocking
 findings within the configured repair limit, waits for CI and then stops at the
 merge approval. A blocking finding blocks merge; a non-blocking finding does
 not. Changed code is verified and reviewed again on its new head.
@@ -483,9 +541,9 @@ decision you can substantiate; `--by` defaults to the OS user), then run the
 ticket again. The run merges the approved head and closes the ticket subject to
 workflow checks. Parents wait for closed children.
 
-The earlier review, decision, approval and merge commands remain only as
+The earlier review, decision and approval commands remain only as
 deprecated aliases until 0.4.0. Do not use them as the normal way to review,
-approve or merge.
+decide or approve.
 
 ## Run a Question or Epic on a feature branch
 
@@ -586,8 +644,8 @@ comments on it, and removes the worktrees and the child and feature branches.
 Children stay open until then, because GitHub closes issues only for merges
 into the default branch; the run store records which children are merged into
 the feature branch. The parent closes under the existing rules once its
-children are closed; the run does not close it. `fugue merge` and
-`fugue resume` on a child or feature pull request run point back to
+children are closed; the run does not close it. `fugue resume` on a child or
+feature pull request run points back to
 `fugue run 32`.
 
 ## Recover and measure
