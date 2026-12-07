@@ -1,10 +1,12 @@
 import asyncio
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from io import StringIO
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 import typer
+from rich.console import Console
 
 from fugue.cli.reporter import RichReporter
 from fugue.core.flow import ApproveMerge, ReadyToMerge, RunReporter
@@ -12,7 +14,15 @@ from fugue.core.github import Github
 from fugue.core.github.reviews import Reviews
 from fugue.core.reporting import Answer, Ask, Reporter
 from fugue.errors import FlowStopped, GitHubError
-from fugue.models import Check, ChecksResult, ProjectItem, PullRequest, Ticket
+from fugue.models import (
+    Check,
+    ChecksResult,
+    ProjectItem,
+    PullRequest,
+    ReviewThread,
+    ThreadComment,
+    Ticket,
+)
 
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 OLD_HEAD = "f" * 40
@@ -268,9 +278,39 @@ def test_conversations_include_later_pages(
     assert "a reply" not in body
     excerpt = next(line for line in body.splitlines() if "later.py" in line)
     assert "None" not in excerpt
-    assert "reviewer" in excerpt and "```python" in excerpt
+    assert "reviewer" in excerpt and r"\`\`\`python" in excerpt
     assert any("inline.py" in line and "42" in line for line in body.splitlines())
-    assert body.index("#306") > body.index("```python")
+    assert body.index("#306") > body.index(excerpt)
+
+
+@pytest.mark.parametrize(
+    "excerpt",
+    ["</kbd> belongs on the previous line.", "```python", "Use *name* &amp; `[x]`."],
+)
+def test_conversations_render_excerpts_as_text(
+    github: MagicMock, pull: PullRequest, monkeypatch: pytest.MonkeyPatch, excerpt: str
+) -> None:
+    github.review.threads.return_value = [
+        ReviewThread(
+            id="thread",
+            resolved=False,
+            path="example.py",
+            comments=(ThreadComment(id=1, author="reviewer", body=f"{excerpt}\nsecond line"),),
+        )
+    ]
+    prompt = MagicMock(return_value="no")
+    monkeypatch.setattr(typer, "prompt", prompt)
+    output = StringIO()
+    reporter = RichReporter(Console(file=output, width=120), quiet=True)
+
+    with pytest.raises(FlowStopped, match="left open"):
+        approve(github, reporter, pull, tickets=[(ticket(306), "Merged")])
+
+    prompt.assert_called_once_with("Approve the merge? [yes/no]", default="no")
+    rendered = output.getvalue()
+    assert f"example.py — reviewer — {excerpt}" in rendered
+    assert "second line" not in rendered
+    assert "#306" in rendered
 
 
 def test_disposition_for_closed_tickets(

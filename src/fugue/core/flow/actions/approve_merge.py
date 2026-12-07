@@ -1,12 +1,15 @@
 """Ask the developer to approve the head of a pull request and record the decision."""
 
 from collections.abc import Sequence
+from string import punctuation
 
 from fugue.core.flow.actions.action import Action
 from fugue.core.flow.actions.check_ready_to_merge import ReadyToMerge
 from fugue.core.reporting import Ask
 from fugue.errors import FlowStopped
 from fugue.models import PullRequest, Ticket
+
+MARKDOWN_ESCAPES = str.maketrans({character: f"\\{character}" for character in punctuation})
 
 
 class ApproveMerge(Action):
@@ -49,7 +52,7 @@ class ApproveMerge(Action):
                 if thread.comments:
                     comment = thread.comments[0]
                     excerpt = "".join(comment.body.splitlines()[:1])
-                    entry += f" — {comment.author} — {excerpt}"
+                    entry += f" — {comment.author} — {excerpt.translate(MARKDOWN_ESCAPES)}"
                 body.append(entry)
         else:
             body.extend(("", "No unresolved review conversations."))
