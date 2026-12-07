@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, MagicMock, call
 
 import pytest
+from githubkit import GitHub as Client
 from githubkit.exception import GraphQLFailed, RequestError, RequestFailed, RequestTimeout
 from githubkit.graphql import GraphQLResponse
 from githubkit.response import Response
@@ -367,4 +368,24 @@ def test_unconfirmed_when_graphql_returns_errors(github: MagicMock, pull: PullRe
     with pytest.raises(
         FlowError, match=r"could not be confirmed.*Cannot read the merge commit.*Access denied"
     ):
+        merge(github, pull)
+
+
+def test_unconfirmed_when_graphql_is_rate_limited(
+    github: MagicMock, pull: PullRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = Request("POST", "https://api.github.com/graphql")
+    response = HTTPResponse(
+        200,
+        request=request,
+        json={"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]},
+    )
+    client = Client()
+    monkeypatch.setattr(
+        client, "arequest", AsyncMock(return_value=Response(response, GraphQLResponse))
+    )
+    github.client = client
+    github.guard.side_effect = lambda subject: Github.guard(github, subject)
+
+    with pytest.raises(FlowError, match=r"could not be confirmed.*API rate limit exceeded"):
         merge(github, pull)

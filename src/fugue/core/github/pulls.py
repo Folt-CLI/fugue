@@ -4,7 +4,7 @@ import re
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from githubkit.exception import GraphQLFailed, RequestFailed
+from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RequestFailed
 from githubkit.utils import UNSET
 
 from fugue.core.github.area import Area
@@ -205,14 +205,20 @@ class PullRequests(Area):
     async def merged_head(self, number: int) -> str | None:
         """Read the head merged by the pull request's two-parent merge commit."""
         subject = f"merge commit of {self._slug}#{number}"
-        try:
-            with self._github.guard(subject):
+        with self._github.guard(subject):
+            try:
                 data = await self._client.async_graphql(
                     MERGE_COMMIT, {"owner": self._owner, "name": self._name, "number": number}
                 )
-        except GraphQLFailed as error:
-            messages = ", ".join(item.message for item in error.response.errors or [])
-            raise GitHubError(f"{subject}: {messages}") from error
+            except (GraphQLFailed, PrimaryRateLimitExceeded) as error:
+                if isinstance(error, PrimaryRateLimitExceeded):
+                    if not error.response.is_success:
+                        raise
+                    response = error.response.parsed_data
+                else:
+                    response = error.response
+                messages = ", ".join(item.message for item in response.errors or [])
+                raise GitHubError(f"{subject}: {messages}") from error
         commit = data["repository"]["pullRequest"]["mergeCommit"]
         if commit is None:
             return None
