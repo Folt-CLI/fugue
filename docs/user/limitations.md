@@ -33,9 +33,8 @@ GitHub Projects or repository process metadata. See
   For a Question or Epic, `fugue run --authorise` lets the run approve and
   merge each child into the feature branch at its exact head SHA, for that
   invocation only; the feature pull request to `develop` always waits for your
-  approval. The earlier review,
-  decision, approval and merge commands are deprecated aliases until 0.4.0; the
-  run covers them.
+  approval. The earlier review, decision and approval commands are deprecated
+  aliases until 0.4.0; the run covers them.
 - In single-account GitHub use, reviews use COMMENT because the author cannot
   approve their own pull request. A clean required review and Fugue approval
   still have distinct purposes. See [reviewer identity setup](reviewer-identity.md)
@@ -91,7 +90,7 @@ GitHub Projects or repository process metadata. See
   cool-down is not shared across processes or kept across restarts, and there is
   no throttle or backoff. A run whose providers are all unavailable ends
   provider-limited (exit code 5) while others go on.
-- `resume`, `review start`, `review decide`, `approval record` and `merge` do not
+- `resume`, `review start`, `review decide` and `approval record` do not
   take the ticket lock.
 
 ## Question run limitations
