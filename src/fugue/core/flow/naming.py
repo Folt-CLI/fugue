@@ -25,7 +25,11 @@ class Naming:
         """`246-start-the-ready-children-of-a-parent`."""
         return f"{ticket.number}-{self.slug(ticket.title)}"
 
+    def prefix(self, ticket: Ticket) -> str:
+        """The branch prefix shared by every title of a ticket, such as `feature/246-`."""
+        kind = re.sub(r"[^a-z0-9]+", "-", ticket.issue_type.lower()).strip("-")
+        return f"{kind or self.FALLBACK_TYPE}/{ticket.number}-"
+
     def branch(self, ticket: Ticket) -> str:
         """`feature/246-start-the-ready-children-of-a-parent`."""
-        kind = re.sub(r"[^a-z0-9]+", "-", ticket.issue_type.lower()).strip("-")
-        return f"{kind or self.FALLBACK_TYPE}/{self.folder(ticket)}"
+        return f"{self.prefix(ticket)}{self.slug(ticket.title)}"

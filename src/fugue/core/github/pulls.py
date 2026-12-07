@@ -45,6 +45,45 @@ class PullRequests(Area):
         found = self._each(response.parsed_data)
         return self._to_pull_request(found[0]) if found else None
 
+    async def for_delivery(self, prefix: str) -> PullRequest:
+        """Find the newest open or most recently merged pull request for the branch prefix."""
+        open_pull = None
+        latest_merged = None
+        repository = self._slug.lower()
+        page = 1
+        while True:
+            with self._github.guard(f"pull requests of {self._slug}"):
+                response = await self._client.rest.pulls.async_list(
+                    self._owner, self._name, state="all", per_page=self.MAX_LIMIT, page=page
+                )
+            pulls = self._each(response.parsed_data)
+            for pull in pulls:
+                head = pull.head
+                if (
+                    not head.ref.startswith(prefix)
+                    or head.repo is None
+                    or head.repo.full_name.lower() != repository
+                ):
+                    continue
+                if pull.state == "open":
+                    if open_pull is None:
+                        open_pull = pull
+                elif pull.merged_at is not None and (
+                    latest_merged is None or pull.merged_at > latest_merged.merged_at
+                ):
+                    latest_merged = pull
+            if len(pulls) < self.MAX_LIMIT:
+                break
+            page += 1
+
+        chosen = open_pull if open_pull is not None else latest_merged
+        if chosen is None:
+            raise GitHubError(
+                f"no pull request to deliver: {self._slug} has none open or merged from a branch "
+                f"starting with {prefix} (one closed without merging does not count)"
+            )
+        return self._to_pull_request(chosen)
+
     async def resolve(self, head: str | None = None, base: str | None = None) -> tuple[str, str]:
         """The branches a pull request would use: (head, base).
 
