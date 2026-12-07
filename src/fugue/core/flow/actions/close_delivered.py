@@ -57,16 +57,19 @@ class CloseDelivered(Action):
                     )
                     fields = {key.casefold(): value for key, value in item.fields.items()}
                     current_disposition = fields.get(disposition_field.casefold(), "")
-                    needs_disposition = current_disposition.casefold() != disposition.casefold()
-                    if not is_open and current_disposition and needs_disposition:
+                    if not is_open and current_disposition:
                         continue
 
+                    needs_disposition = current_disposition.casefold() != disposition.casefold()
                     current_status = fields.get(status_field.casefold(), "")
                     needs_status = current_status.casefold() != done.casefold()
-                    if needs_disposition:
+                    if is_open and needs_disposition:
                         await self.github.project.set(number, disposition_field, disposition)
                     if needs_status:
                         await self.github.project.set(number, status_field, done)
+                    # For a closed ticket, retries depend on Disposition being written last.
+                    if not is_open and needs_disposition:
+                        await self.github.project.set(number, disposition_field, disposition)
                     if is_open:
                         await self.github.issue.close(number)
                     if needs_disposition or needs_status or is_open:
