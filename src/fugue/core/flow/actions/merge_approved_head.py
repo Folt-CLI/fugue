@@ -72,11 +72,7 @@ class MergeApprovedHead(Action):
                     raise FlowError(
                         f"{reference} merge into {target} is not confirmed{merge_detail}"
                     )
-                merged_head = (
-                    await self.github.pr.merged_head(merged.merge_commit_sha)
-                    if merged.merge_commit_sha
-                    else None
-                )
+                merged_head = await self.github.pr.merged_head(number)
             except (GitHubError, RequestError) as error:
                 reason = str(error) or type(error).__name__
                 raise FlowError(

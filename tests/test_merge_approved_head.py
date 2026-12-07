@@ -2,10 +2,12 @@ import asyncio
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import ANY, AsyncMock, MagicMock, call
 
 import pytest
-from githubkit.exception import RequestError, RequestFailed, RequestTimeout
+from githubkit import GitHub as Client
+from githubkit.exception import GraphQLFailed, RequestError, RequestFailed, RequestTimeout
+from githubkit.graphql import GraphQLResponse
 from githubkit.response import Response
 from httpx2 import ReadTimeout, Request
 from httpx2 import Response as HTTPResponse
@@ -20,7 +22,6 @@ from fugue.models import PullRequest, Ticket
 HEAD = "0123456789abcdef"
 MOVED_HEAD = "abcdef0123456789"
 BASE_HEAD = "23456789abcdef01"
-MERGE_COMMIT = "456789abcdef0123"
 DONE = "S5: Done"
 IN_IMPLEMENTATION = "S4: In Implementation"
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
@@ -66,22 +67,22 @@ def github(pull: PullRequest) -> MagicMock:
     github.pr.get = AsyncMock(side_effect=[pull, merged_pull(pull)])
     github.guard = MagicMock(side_effect=lambda subject: nullcontext())
     github.client = MagicMock()
-    github.client.rest.git.async_get_commit = AsyncMock(
-        return_value=commit_with_parents(BASE_HEAD, HEAD)
-    )
+    github.client.async_graphql = AsyncMock(return_value=merge_commit_with_parents(BASE_HEAD, HEAD))
     github.single_attempt_client = MagicMock()
     github.single_attempt_client.rest.pulls.async_merge = AsyncMock()
     return github
 
 
 def merged_pull(pull: PullRequest) -> PullRequest:
-    return pull.model_copy(update={"state": "merged", "merge_commit_sha": MERGE_COMMIT})
+    return pull.model_copy(update={"state": "merged"})
 
 
-def commit_with_parents(*shas: str) -> SimpleNamespace:
-    return SimpleNamespace(
-        parsed_data=SimpleNamespace(parents=[SimpleNamespace(sha=sha) for sha in shas])
-    )
+def merge_commit_with_parents(*shas: str) -> dict[str, object]:
+    return {
+        "repository": {
+            "pullRequest": {"mergeCommit": {"parents": {"nodes": [{"oid": sha} for sha in shas]}}}
+        }
+    }
 
 
 def merge(
@@ -116,9 +117,7 @@ def test_moved_head(github: MagicMock, pull: PullRequest) -> None:
     moved = pull.model_copy(update={"sha": MOVED_HEAD})
     merged = merged_pull(moved)
     github.pr.get.side_effect = [moved, moved, merged]
-    github.client.rest.git.async_get_commit.return_value = commit_with_parents(
-        BASE_HEAD, MOVED_HEAD
-    )
+    github.client.async_graphql.return_value = merge_commit_with_parents(BASE_HEAD, MOVED_HEAD)
     request = github.single_attempt_client.rest.pulls.async_merge
 
     with pytest.raises(FlowError, match="head"):
@@ -193,26 +192,27 @@ def test_unclear_merged(github: MagicMock, pull: PullRequest) -> None:
 
     assert merge(github, pull).state == "merged"
     assert github.pr.get.await_args_list == [call(pull.number)] * 2
-    github.client.rest.git.async_get_commit.assert_awaited_once_with(
-        "Folt-CLI", "fugue", MERGE_COMMIT
+    github.client.async_graphql.assert_awaited_once_with(
+        ANY, {"owner": "Folt-CLI", "name": "fugue", "number": pull.number}
     )
+    assert "parents(first: 3)" in github.client.async_graphql.await_args.args[0]
 
 
-@pytest.mark.parametrize("parents", [(BASE_HEAD, MOVED_HEAD), (HEAD, MOVED_HEAD), (HEAD,)])
+@pytest.mark.parametrize(
+    "parents", [(BASE_HEAD, MOVED_HEAD), (HEAD, MOVED_HEAD), (HEAD,), (BASE_HEAD, HEAD, MOVED_HEAD)]
+)
 def test_unclear_merged_without_approved_head(
     github: MagicMock, pull: PullRequest, parents: tuple[str, ...]
 ) -> None:
     github.single_attempt_client.rest.pulls.async_merge.side_effect = RequestTimeout(
         ReadTimeout("timed out")
     )
-    github.client.rest.git.async_get_commit.return_value = commit_with_parents(*parents)
+    github.client.async_graphql.return_value = merge_commit_with_parents(*parents)
 
     with pytest.raises(FlowError, match=r"not confirmed.*approved head.*timed out"):
         merge(github, pull)
 
-    github.client.rest.git.async_get_commit.assert_awaited_once_with(
-        "Folt-CLI", "fugue", MERGE_COMMIT
-    )
+    github.client.async_graphql.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -322,7 +322,6 @@ def test_server_error(github: MagicMock, pull: PullRequest) -> None:
     [
         {"state": "open"},
         {"state": "merged", "base": "main"},
-        {"state": "merged"},
         GitHubError("Cannot read the pull request"),
         RequestError(ConnectionError("Connection closed")),
     ],
@@ -338,12 +337,55 @@ def test_unconfirmed(
 
     github.single_attempt_client.rest.pulls.async_merge.assert_awaited_once()
     assert github.pr.get.await_args_list == [call(pull.number)] * 2
+    github.client.async_graphql.assert_not_awaited()
+
+
+def test_unconfirmed_without_merge_commit(github: MagicMock, pull: PullRequest) -> None:
+    github.client.async_graphql.return_value = {
+        "repository": {"pullRequest": {"mergeCommit": None}}
+    }
+
+    with pytest.raises(FlowError, match=r"not confirmed.*approved head"):
+        merge(github, pull)
+
+    github.client.async_graphql.assert_awaited_once()
 
 
 def test_unconfirmed_when_merge_commit_cannot_be_read(github: MagicMock, pull: PullRequest) -> None:
-    github.client.rest.git.async_get_commit.side_effect = RequestError(
-        ConnectionError("Connection closed")
-    )
+    github.client.async_graphql.side_effect = RequestError(ConnectionError("Connection closed"))
 
     with pytest.raises(FlowError, match=r"could not be confirmed.*Connection closed"):
+        merge(github, pull)
+
+
+def test_unconfirmed_when_graphql_returns_errors(github: MagicMock, pull: PullRequest) -> None:
+    github.client.async_graphql.side_effect = GraphQLFailed(
+        GraphQLResponse.model_validate(
+            {"errors": [{"message": "Cannot read the merge commit"}, {"message": "Access denied"}]}
+        )
+    )
+
+    with pytest.raises(
+        FlowError, match=r"could not be confirmed.*Cannot read the merge commit.*Access denied"
+    ):
+        merge(github, pull)
+
+
+def test_unconfirmed_when_graphql_is_rate_limited(
+    github: MagicMock, pull: PullRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    request = Request("POST", "https://api.github.com/graphql")
+    response = HTTPResponse(
+        200,
+        request=request,
+        json={"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]},
+    )
+    client = Client()
+    monkeypatch.setattr(
+        client, "arequest", AsyncMock(return_value=Response(response, GraphQLResponse))
+    )
+    github.client = client
+    github.guard.side_effect = lambda subject: Github.guard(github, subject)
+
+    with pytest.raises(FlowError, match=r"could not be confirmed.*API rate limit exceeded"):
         merge(github, pull)

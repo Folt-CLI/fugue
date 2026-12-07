@@ -4,12 +4,26 @@ import re
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from githubkit.exception import RequestFailed
+from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RequestFailed
 from githubkit.utils import UNSET
 
 from fugue.core.github.area import Area
 from fugue.errors import GitHubError
 from fugue.models import Check, Comment, PullRequest
+
+MERGE_COMMIT = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      mergeCommit {
+        parents(first: 3) {
+          nodes { oid }
+        }
+      }
+    }
+  }
+}
+"""
 
 
 class PullRequests(Area):
@@ -188,14 +202,28 @@ class PullRequests(Area):
                 f"GitHub refused to merge {self._slug}#{number} (HTTP {status}){reason}"
             ) from error
 
-    async def merged_head(self, merge_commit_sha: str) -> str | None:
-        """Read the head merged by a two-parent merge commit."""
-        with self._github.guard(f"commit {merge_commit_sha} in {self._slug}"):
-            response = await self._client.rest.git.async_get_commit(
-                self._owner, self._name, merge_commit_sha
-            )
-        parents = response.parsed_data.parents
-        return parents[1].sha if len(parents) == 2 else None
+    async def merged_head(self, number: int) -> str | None:
+        """Read the head merged by the pull request's two-parent merge commit."""
+        subject = f"merge commit of {self._slug}#{number}"
+        with self._github.guard(subject):
+            try:
+                data = await self._client.async_graphql(
+                    MERGE_COMMIT, {"owner": self._owner, "name": self._name, "number": number}
+                )
+            except (GraphQLFailed, PrimaryRateLimitExceeded) as error:
+                if isinstance(error, PrimaryRateLimitExceeded):
+                    if not error.response.is_success:
+                        raise
+                    response = error.response.parsed_data
+                else:
+                    response = error.response
+                messages = ", ".join(item.message for item in response.errors or [])
+                raise GitHubError(f"{subject}: {messages}") from error
+        commit = data["repository"]["pullRequest"]["mergeCommit"]
+        if commit is None:
+            return None
+        parents = commit["parents"]["nodes"]
+        return parents[1]["oid"] if len(parents) == 2 else None
 
     async def checks(self, number: int, *, sha: str | None = None) -> Sequence[Check]:
         """The check runs on a commit of the pull request: `sha`, or its current head."""
@@ -240,7 +268,6 @@ class PullRequests(Area):
         labels: Sequence[Any] = pull.labels
         merged = pull.merged_at is not None
         mergeable = getattr(pull, "mergeable", None)
-        merge_commit_sha = getattr(pull, "merge_commit_sha", None) if merged else None
         return PullRequest(
             number=pull.number,
             title=pull.title,
@@ -253,7 +280,6 @@ class PullRequests(Area):
             labels=tuple(label.name for label in labels if label.name),
             author=pull.user.login if pull.user else "",
             mergeable=mergeable if isinstance(mergeable, bool) else None,
-            merge_commit_sha=merge_commit_sha if isinstance(merge_commit_sha, str) else None,
             updated_at=pull.updated_at,
             url=pull.html_url,
         )
