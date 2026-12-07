@@ -2,6 +2,7 @@
 
 from fugue.core.flow.actions.action import Action
 from fugue.core.flow.actions.ask_to_fix import AskToFix
+from fugue.core.flow.actions.check_closable import CheckClosable
 from fugue.core.flow.actions.check_no_units import CheckNoUnits
 from fugue.core.flow.actions.check_unit_done import CheckUnitDone
 from fugue.core.flow.actions.check_units_done import CheckUnitsDone, UnitsCheck
@@ -28,6 +29,7 @@ from fugue.core.flow.actions.write_section import WriteSection
 __all__ = [
     "Action",
     "AskToFix",
+    "CheckClosable",
     "CheckNoUnits",
     "CheckUnitDone",
     "CheckUnitsDone",
