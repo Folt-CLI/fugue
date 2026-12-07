@@ -49,6 +49,10 @@ class MergeApprovedHead(Action):
                 raise FlowError(f"{reference} is no longer open ({current.state})")
             if current.sha != sha:
                 raise FlowError(f"{reference} head changed from {sha} to {current.sha}")
+            if current.base != pull.base:
+                raise FlowError(
+                    f"{reference} targets {current.base}, approved base was {pull.base}"
+                )
             if current.base != target:
                 raise FlowError(f"{reference} targets {current.base}, expected {target}")
 
@@ -64,11 +68,23 @@ class MergeApprovedHead(Action):
         async with self.part(self.PARTS[2]):
             try:
                 merged = await self.github.pr.get(number)
+                if merged.state != "merged" or merged.base != target:
+                    raise FlowError(
+                        f"{reference} merge into {target} is not confirmed{merge_detail}"
+                    )
+                merged_head = (
+                    await self.github.pr.merged_head(merged.merge_commit_sha)
+                    if merged.merge_commit_sha
+                    else None
+                )
             except (GitHubError, RequestError) as error:
                 reason = str(error) or type(error).__name__
                 raise FlowError(
                     f"{reference} merge could not be confirmed: {reason}{merge_detail}"
                 ) from error
-            if merged.state != "merged" or merged.base != target:
-                raise FlowError(f"{reference} merge into {target} is not confirmed{merge_detail}")
+            if merged_head != sha:
+                raise FlowError(
+                    f"{reference} merge into {target} is not confirmed for the approved head "
+                    f"{sha}{merge_detail}"
+                )
         return merged
