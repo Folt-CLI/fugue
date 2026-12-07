@@ -251,10 +251,24 @@ class CloseDeliveredNode(DeliveryStep):
             status_field=config.status_field,
             done=config.done_status,
         )
-        if not updated:
+        if not updated and await self._already_delivered(state, deps):
             await deps.reporter.report(Message(text=f"#{state.number} is already delivered"))
             return "already delivered"
         return ""
+
+    async def _already_delivered(self, state: DeliveryState, deps: Deps) -> bool:
+        field = deps.config.disposition_field
+        for ticket, disposition in state.closing:
+            current = await deps.github.issue.get(ticket.number)
+            is_m = state.kind is DeliveryKind.M and ticket.number == state.number
+            if current.state != "closed" or (current.state_reason == "not_planned" and not is_m):
+                return False
+
+            item = await deps.github.project.item(ticket.number, columns=(field,))
+            fields = {key.casefold(): value for key, value in item.fields.items()}
+            if fields.get(field.casefold(), "").casefold() != disposition.casefold():
+                return False
+        return True
 
     async def run(self, ctx: Context) -> End[WorkResult]:
         await self.execute(ctx)

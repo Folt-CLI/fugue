@@ -391,6 +391,46 @@ def test_rerun_after_delivery_changes_nothing(delivery: Delivery) -> None:
     delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
 
 
+@pytest.mark.parametrize(
+    ("state_reason", "disposition", "already_delivered"),
+    [
+        ("not_planned", "", False),
+        ("not_planned", "Merged", False),
+        ("completed", "Withdrawn", False),
+        ("completed", "Merged", True),
+    ],
+)
+def test_reports_delivery_of_closed_standalone_unit(
+    delivery: Delivery, state_reason: str, disposition: str, already_delivered: bool
+) -> None:
+    delivery.pull = delivery.pull.model_copy(update={"head": f"task/{FIRST}-ticket-{FIRST}"})
+    delivery.merge(PULL, HEAD)
+    delivery.tickets[FIRST] = delivery.tickets[FIRST].model_copy(
+        update={"state": "closed", "state_reason": state_reason}
+    )
+    delivery.dispositions[FIRST] = disposition
+    developer = Developer()
+
+    delivery.run(developer, number=FIRST, auto=True)
+
+    delivery.assert_no_ticket_writes()
+    assert (f"#{FIRST} is already delivered" in developer.messages) == already_delivered
+
+
+def test_closed_counted_unit_with_other_disposition_is_not_reported_delivered(
+    delivery: Delivery,
+) -> None:
+    delivery.run(Developer(), auto=True)
+    delivery.dispositions[FIRST] = "Withdrawn"
+    previous_writes = list(delivery.writes)
+    developer = Developer()
+
+    delivery.run(developer, auto=True)
+
+    assert delivery.writes == previous_writes
+    assert ALREADY_DELIVERED not in developer.messages
+
+
 def test_merged_into_other_branch_refused(delivery: Delivery) -> None:
     delivery.pull = delivery.pull.model_copy(update={"base": "main"})
     delivery.merge(PULL, HEAD)
