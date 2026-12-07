@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from pydantic import Field
 from pydantic_settings import SettingsConfigDict
 
 from fugue.core.flow import FlowConfig
@@ -16,9 +15,7 @@ class WorkConfig(FlowConfig):
     main checkout.
     FUGUE_WORK_BASE_BRANCH: the branch work starts from; default the repository's default.
     FUGUE_WORK_SLUG_LENGTH: the longest slug in a branch or folder name.
-    FUGUE_WORK_GATE: the gate: a name and a command for each check, run in the worktree in
-    order, as a table (`[work.gate]` in a settings file, or JSON in the variable).
-    FUGUE_WORK_GATE_TIMEOUT: the longest a single check may run, in seconds.
+    FUGUE_WORK_COMMAND_TIMEOUT: the longest a custom command may run, in seconds.
     FUGUE_WORK_CI_TIMEOUT: the longest to wait for the pull request's checks, in seconds.
     FUGUE_WORK_CI_INTERVAL: how often to look at them, in seconds.
     FUGUE_WORK_CI_GRACE: how long to wait for the first check to appear before taking the
@@ -50,8 +47,7 @@ class WorkConfig(FlowConfig):
     worktree_root: Path | None = None
     base_branch: str | None = None
     slug_length: int = 40
-    gate: dict[str, str] = Field(default_factory=dict)
-    gate_timeout: float = 1800.0
+    command_timeout: float = 1800.0
     ci_timeout: float = 1800.0
     ci_interval: float = 15.0
     ci_grace: float = 60.0

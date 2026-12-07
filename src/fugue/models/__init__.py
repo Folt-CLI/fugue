@@ -1,8 +1,8 @@
 """Core data models."""
 
 from fugue.models.branch import Branch
+from fugue.models.check_result import CheckResult
 from fugue.models.comment import Comment
-from fugue.models.gate import CheckResult, GateResult
 from fugue.models.label import Label
 from fugue.models.project import (
     FieldChange,
@@ -32,7 +32,6 @@ __all__ = [
     "ChecksResult",
     "Comment",
     "FieldChange",
-    "GateResult",
     "Label",
     "Project",
     "ProjectField",

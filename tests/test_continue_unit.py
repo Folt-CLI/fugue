@@ -21,6 +21,7 @@ from fugue.core.work.unit.sdk_agents import SdkUnitAgents
 from fugue.errors import FlowError, FlowStopped, RepositoryError
 from fugue.models import (
     Artifact,
+    Check,
     FieldChange,
     ProjectItem,
     PullRequest,
@@ -32,6 +33,7 @@ from fugue.models import (
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 UNIT = 5
 FINDING = "**Blocking** the table is never closed"
+PUSH_QUESTION = "Continue with “Push and open the pull request”?"
 
 
 def ticket(number: int, issue_type: str) -> Ticket:
@@ -66,9 +68,10 @@ def push(path: Path, branch: str) -> None:
 class Developer(SilentReporter):
     """Answers the questions of a run: whether to continue it, and whether to fix."""
 
-    def __init__(self, *, resume: str = "yes", fix: str = "no") -> None:
+    def __init__(self, *, resume: str = "yes", fix: str = "no", push: str = "yes") -> None:
         self.resume = resume
         self.fix = fix
+        self.push = push
         self.asked: list[Ask] = []
 
     async def ask(self, question: Question) -> Answer:
@@ -78,6 +81,8 @@ class Developer(SilentReporter):
             return Answer(values=(self.resume,))
         if question.text.endswith("Continue with fixing?"):
             return Answer(values=(self.fix,))
+        if question.text == PUSH_QUESTION:
+            return Answer(values=(self.push,))
         return Answer(values=("yes",))
 
 
@@ -336,17 +341,61 @@ def test_answer_no(project: Project) -> None:
     assert project.jobs == []
 
 
-def stop_at_gate(project: Project) -> None:
-    """A first run that commits and stops at a failed gate, before any push."""
-    project.config = project.config.model_copy(update={"gate": {"fixed": "test -f fixed.txt"}})
+def test_commit_check_to_push(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    developer = Developer()
+
+    project.run(developer)
+
+    questions = [question.text for question in developer.asked]
+    commit_check = questions.index("Continue with “Check the commits”?")
+    assert questions[commit_check + 1] == PUSH_QUESTION
+
+
+def test_old_gate_settings(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = project.root / ".fugue"
+    folder.mkdir()
+    (folder / "config.toml").write_text(
+        '[work]\nbase_branch = "develop"\nrecord_runs = false\nci_grace = 0\n'
+        'gate_timeout = 0.01\n[work.gate]\nold = "false"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(project.root)
+    monkeypatch.setenv("FUGUE_WORK_GATE", '{"old": "false"}')
+    project.config = WorkConfig()
+    project.steps = [add("first.txt")]
+
+    project.run(Developer())
+
+    assert project.status == project.config.done_status
+
+
+def test_failed_checks(project: Project) -> None:
+    project.steps = [add("first.txt"), add("fix.txt")]
+    failed = Check(name="CI", status="completed", conclusion="failure")
+    passed = failed.model_copy(update={"conclusion": "success"})
+    project.github.pr.checks.side_effect = [[failed], [passed]]
+
+    project.run(Developer(fix="yes"))
+
+    first, fix = project.inputs(Role.IMPLEMENTATION)
+    assert "# Fix this" not in first
+    assert "# Fix this\n\n## CI: failure" in fix
+    assert project.status == project.config.done_status
+
+
+def stop_before_push(project: Project) -> None:
+    """A first run that commits and stops before any push."""
     project.steps = [add("first.txt")]
     with pytest.raises(FlowStopped):
-        project.run(Developer())
+        project.run(Developer(push="no"))
     project.jobs.clear()
 
 
 def test_never_pushed(project: Project) -> None:
-    stop_at_gate(project)
+    stop_before_push(project)
+    earlier = project.local_head()
+    assert project.pull is None
     project.steps = [add("fixed.txt")]
 
     project.run(Developer())
@@ -356,6 +405,9 @@ def test_never_pushed(project: Project) -> None:
     assert "# Fix this" not in implementation
     assert project.status == project.config.done_status
     assert project.remote_head() == project.local_head()
+    assert project.origin.descendant_of(
+        pygit2.Oid(hex=project.remote_head()), pygit2.Oid(hex=earlier)
+    )
 
 
 def test_no_new_commit(project: Project) -> None:
