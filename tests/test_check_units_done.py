@@ -7,7 +7,8 @@ from typing import Literal
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
-from githubkit.exception import RequestError
+from githubkit.exception import RequestError, RequestTimeout
+from httpx import ReadTimeout
 
 from fugue.core.flow import CheckUnitsDone, UnitsCheck
 from fugue.core.github import Github
@@ -54,9 +55,9 @@ def github() -> MagicMock:
     return github
 
 
-def check(github: Github, *, field: str = "Status") -> UnitsCheck:
+def check(github: Github, *, field: str = "Status", done: str = DONE) -> UnitsCheck:
     return asyncio.run(
-        CheckUnitsDone(github, SilentReporter()).perform(ticket(273), field=field, done=DONE)
+        CheckUnitsDone(github, SilentReporter()).perform(ticket(273), field=field, done=done)
     )
 
 
@@ -259,18 +260,25 @@ def test_field_name_case(github: MagicMock) -> None:
 
 
 @pytest.mark.parametrize("fields", [{"Status": ""}, {}])
-def test_empty_status(github: MagicMock, fields: dict[str, str]) -> None:
+@pytest.mark.parametrize("done", [DONE, ""])
+def test_empty_status(github: MagicMock, fields: dict[str, str], done: str) -> None:
     github.issue.sub_issues.return_value = [ticket(301)]
     github.project.item.return_value = project_item(301, fields)
 
     with pytest.raises(FlowError) as raised:
-        check(github)
+        check(github, done=done)
 
-    assert str(raised.value) == "#273 has units that are not S5: Done: #301 (no status)"
+    assert str(raised.value) == f"#273 has units that are not {done}: #301 (no status)"
 
 
-def test_network_error(github: MagicMock) -> None:
-    error = RequestError(ConnectionError("connection refused"))
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (RequestError(ConnectionError("connection refused")), "connection refused"),
+        (RequestTimeout(ReadTimeout("")), "RequestTimeout"),
+    ],
+)
+def test_network_error(github: MagicMock, error: RequestError, reason: str) -> None:
     github.issue.sub_issues.return_value = [ticket(301), ticket(302)]
     github.project.item.side_effect = [error, project_item(302, {"Status": "S0: To Do"})]
 
@@ -278,7 +286,7 @@ def test_network_error(github: MagicMock) -> None:
         check(github)
 
     assert str(raised.value) == (
-        f"#273 has units that are not S5: Done: #301 (cannot be read: {error}), #302 (S0: To Do)"
+        f"#273 has units that are not S5: Done: #301 (cannot be read: {reason}), #302 (S0: To Do)"
     )
     assert github.project.item.await_count == 2
 

@@ -53,7 +53,8 @@ class CheckUnitsDone(Action):
                 try:
                     item = await self.github.project.item(unit.number, columns=(field,))
                 except (GitHubError, RequestError) as error:
-                    not_done.append(f"{reference} (cannot be read: {error})")
+                    reason = str(error) or type(error).__name__
+                    not_done.append(f"{reference} (cannot be read: {reason})")
                     continue
                 status = next(
                     (
@@ -63,7 +64,7 @@ class CheckUnitsDone(Action):
                     ),
                     None,
                 )
-                if status != done:
+                if not status or status != done:
                     not_done.append(f"{reference} ({status or 'no status'})")
             part.detail = f"{len(counted) - len(not_done)} of {len(counted)} are {done}"
 
