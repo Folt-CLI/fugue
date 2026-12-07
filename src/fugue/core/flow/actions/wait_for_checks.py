@@ -30,7 +30,7 @@ class WaitForChecks(Action):
         while True:
             checks = await self.github.pr.checks(number, sha=sha)
             waited = time.monotonic() - started
-            if not checks and waited >= grace:
+            if not checks and grace <= timeout and waited >= grace:
                 await self.reporter.report(
                     Message(
                         text=f"No checks appeared on {sha[:7]}: nothing to wait for",

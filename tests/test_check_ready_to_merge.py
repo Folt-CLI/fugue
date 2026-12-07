@@ -1,10 +1,12 @@
 import asyncio
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
 from fugue.core.flow import CheckReadyToMerge, ReadyToMerge
+from fugue.core.flow.actions import wait_for_checks
 from fugue.core.github import Github
 from fugue.core.reporting import SilentReporter
 from fugue.errors import FlowError
@@ -175,13 +177,19 @@ def test_head_moves(github: MagicMock, pull: PullRequest) -> None:
     assert github.pr.checks.await_args_list == [call(pull.number, sha=MOVED_HEAD)] * 2
 
 
-def test_early_deadline(github: MagicMock, pull: PullRequest) -> None:
+@pytest.mark.parametrize("second_poll", [6.0, 15.0])
+def test_early_deadline(
+    github: MagicMock, pull: PullRequest, monkeypatch: pytest.MonkeyPatch, second_poll: float
+) -> None:
+    clock = SimpleNamespace(monotonic=MagicMock(side_effect=[0.0, 0.0, second_poll]))
+    monkeypatch.setattr(wait_for_checks, "time", clock)
     github.pr.checks.return_value = []
 
     with pytest.raises(FlowError) as raised:
-        check(github, pull, timeout=0)
+        check(github, pull, timeout=5, grace=10)
 
-    assert str(raised.value) == f"the checks on {HEAD[:7]} did not finish in 0 seconds"
+    assert str(raised.value) == f"the checks on {HEAD[:7]} did not finish in 5 seconds"
+    assert github.pr.checks.await_args_list == [call(pull.number, sha=HEAD)] * 2
 
 
 def test_default_branch(github: MagicMock, pull: PullRequest) -> None:
