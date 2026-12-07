@@ -1,6 +1,7 @@
 """The reusable pieces of a flow."""
 
 from fugue.core.flow.actions.action import Action
+from fugue.core.flow.actions.approve_merge import ApproveMerge
 from fugue.core.flow.actions.ask_to_fix import AskToFix
 from fugue.core.flow.actions.check_closable import CheckClosable
 from fugue.core.flow.actions.check_no_units import CheckNoUnits
@@ -12,7 +13,6 @@ from fugue.core.flow.actions.create_tickets import CreateTickets, NewTicket
 from fugue.core.flow.actions.decide_delivery import DecideDelivery, DeliveryKind
 from fugue.core.flow.actions.gather_builds_on import GatherBuildsOn
 from fugue.core.flow.actions.lock_branch import LockBranch
-from fugue.core.flow.actions.merge_pull_request import MergePullRequest
 from fugue.core.flow.actions.move_status import MoveStatus
 from fugue.core.flow.actions.open_pull_request import OpenPullRequest
 from fugue.core.flow.actions.prepare_branch import PrepareBranch
@@ -29,6 +29,7 @@ from fugue.core.flow.actions.write_section import WriteSection
 
 __all__ = [
     "Action",
+    "ApproveMerge",
     "AskToFix",
     "CheckClosable",
     "CheckNoUnits",
@@ -41,7 +42,6 @@ __all__ = [
     "DeliveryKind",
     "GatherBuildsOn",
     "LockBranch",
-    "MergePullRequest",
     "MoveStatus",
     "NewTicket",
     "OpenPullRequest",

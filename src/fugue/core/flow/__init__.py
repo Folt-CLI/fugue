@@ -3,6 +3,7 @@ shapes of state, dependencies and configuration."""
 
 from fugue.core.flow.actions import (
     Action,
+    ApproveMerge,
     AskToFix,
     CheckClosable,
     CheckNoUnits,
@@ -15,7 +16,6 @@ from fugue.core.flow.actions import (
     DeliveryKind,
     GatherBuildsOn,
     LockBranch,
-    MergePullRequest,
     MoveStatus,
     NewTicket,
     OpenPullRequest,
@@ -46,6 +46,7 @@ from fugue.core.flow.step import Step, StepOutline
 
 __all__ = [
     "Action",
+    "ApproveMerge",
     "AskToFix",
     "CheckClosable",
     "CheckNoUnits",
@@ -62,7 +63,6 @@ __all__ = [
     "FlowDeps",
     "GatherBuildsOn",
     "LockBranch",
-    "MergePullRequest",
     "MoveStatus",
     "Naming",
     "NewTicket",
