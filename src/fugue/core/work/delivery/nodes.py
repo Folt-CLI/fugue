@@ -22,7 +22,7 @@ from fugue.core.flow import (
     ReadTicket,
     Step,
 )
-from fugue.core.reporting import PullRequestReady
+from fugue.core.reporting import Message, PullRequestReady
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.delivery.state import DeliveryState
 from fugue.core.work.result import WorkResult
@@ -139,8 +139,11 @@ class CheckClosableNode(DeliveryStep):
         )
         return ""
 
-    async def run(self, ctx: Context) -> CheckReadyToMergeNode:
+    async def run(self, ctx: Context) -> CheckReadyToMergeNode | CloseDeliveredNode:
         await self.execute(ctx)
+        assert ctx.state.pull is not None
+        if ctx.state.pull.state == "merged":
+            return CloseDeliveredNode()
         return CheckReadyToMergeNode()
 
 
@@ -236,7 +239,7 @@ class CloseDeliveredNode(DeliveryStep):
     async def act(self, state: DeliveryState, deps: Deps) -> str:
         config = deps.config
         assert state.pull is not None and state.kind is not None
-        await CloseDelivered(deps.github, deps.reporter).perform(
+        updated = await CloseDelivered(deps.github, deps.reporter).perform(
             state.pull,
             state.read_ticket,
             kind=state.kind,
@@ -248,6 +251,9 @@ class CloseDeliveredNode(DeliveryStep):
             status_field=config.status_field,
             done=config.done_status,
         )
+        if not updated:
+            await deps.reporter.report(Message(text=f"#{state.number} is already delivered"))
+            return "already delivered"
         return ""
 
     async def run(self, ctx: Context) -> End[WorkResult]:

@@ -1,9 +1,19 @@
-"""The delivery flow for an open pull request."""
+"""The delivery flow for an open or merged pull request."""
 
-from fugue.core.flow import Flow
+from fugue.core.flow import Flow, StepOutline
 from fugue.core.reporting import Reporter
 from fugue.core.work.config import WorkConfig
-from fugue.core.work.delivery.nodes import ReadTicketNode
+from fugue.core.work.delivery.nodes import (
+    ApproveMergeNode,
+    CheckClosableNode,
+    CheckDoneNode,
+    CheckReadyToMergeNode,
+    CloseDeliveredNode,
+    FindPullRequestNode,
+    LockBranchNode,
+    MergeApprovedHeadNode,
+    ReadTicketNode,
+)
 from fugue.core.work.delivery.state import DeliveryState
 from fugue.core.work.result import WorkResult
 
@@ -16,6 +26,21 @@ class DeliveryFlow(Flow[WorkConfig, DeliveryState, WorkResult]):
     state_type = DeliveryState
     result_type = WorkResult
     start = ReadTicketNode
+
+    def steps(self) -> list[StepOutline]:
+        """List the checklist in the order used for an open pull request."""
+        nodes = (
+            ReadTicketNode,
+            LockBranchNode,
+            FindPullRequestNode,
+            CheckDoneNode,
+            CheckClosableNode,
+            CheckReadyToMergeNode,
+            ApproveMergeNode,
+            MergeApprovedHeadNode,
+            CloseDeliveredNode,
+        )
+        return [StepOutline(node.name, node.parts(self.config)) for node in nodes]
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
         state = DeliveryState(number=number)
