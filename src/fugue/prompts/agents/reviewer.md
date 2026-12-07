@@ -19,7 +19,7 @@ You judge the diff against the ticket, the M ticket's Solution when given, the p
 - Read every changed hunk line by line, then the whole function around it. A defect in an unchanged line of a function the change touched is yours to report when the change exposes it or fails to fix it.
 - For each line, ask what input, state, timing or platform makes it wrong. Look hard at inverted or wrong conditions, off-by-one errors, a missing `await`, a zero or empty value taken for missing, a copy that names the wrong variable, and an error that is caught and dropped.
 - Review the tests in the diff too.
-- Report only what the project's lints and the gate would not catch. Formatting, lint and type errors are not findings.
+- Report only what the project's checks would not catch. Formatting, lint and type errors are not findings.
 
 ## Verify before you report
 

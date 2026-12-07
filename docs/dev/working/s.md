@@ -11,7 +11,7 @@ Set the milestone, Priority, Size, Status and ownership from the [shared steps](
 
 ## Analysis and review
 
-S gets a [full analysis](README.md#analysis-depths), shared with other ready XS and S tickets in an analysis batch, and needs no review. The analysis is complete, never abbreviated, because no review follows it; the gate and CI are its other checks.
+S gets a [full analysis](README.md#analysis-depths), shared with other ready XS and S tickets in an analysis batch, and needs no review. The analysis is complete, never abbreviated, because no review follows it; the local checks and CI verify the implementation.
 
 ## Outcome
 
@@ -31,7 +31,7 @@ Project workflows set Done on close and on merge.
 ## Who does what
 
 The implementation agent implements and fixes in a dedicated worktree and does not analyse.
-The orchestrator runs the [gate](../testing.md#gate-before-push), commits, pushes and opens the PR; only the developer merges.
+The implementation agent reports the [checks before commit](../testing.md#checks-before-commit). The orchestrator commits, pushes and opens the PR; only the developer merges.
 Give every PR a milestone, an assignee and the project.
 
 ## Components and parents

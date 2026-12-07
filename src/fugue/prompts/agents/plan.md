@@ -22,7 +22,7 @@ The plan is the technical details of the ticket. The ticket is the contract and 
 - Add Backwards compatibility when the M ticket, or the L ticket above it calls for it, and say what keeps working and how. When none of them does, leave the section out.
 - Name what must not change when a public interface or a format depends on it.
 - Verification names the test and its expected result for every item of the ticket's Expected Behavior Example, every edge case and every backwards compatibility item. The last column names what the test proves.
-- After the table, give one command per test file that runs all the listed tests in that file. Leave the project's full gate out: the orchestrator runs it.
+- After the table, give one command per test file that runs all the listed tests in that file. Leave out the project's full set of checks. The implementation agent runs them as required by the project's agent instructions.
 - For an XS ticket, write the changes, the edge cases when there are any, and the verification. Leave out any section that would only repeat the ticket.
 - A point you cannot settle from the ticket, the M ticket and the code goes to the next section, never into the plan.
 

@@ -41,7 +41,7 @@ approval are the defaults.
 
 ## Development
 
-The gate consists of these five commands:
+The implementation agent runs these checks before committing.
 
 ```sh
 uv run ruff format --check .

@@ -9,8 +9,8 @@ For developing Fugue under `prompt.md` only:
   as an **autonomous orchestrator decision**.
 - The implementation agent implements and fixes; a separate reviewer session
   reviews read-only. The orchestrator does not write application code.
-- The orchestrator may authorize and execute merges after the gate, CI and clean required
-  review. Record authorization against the exact head SHA; any new commit
+- The orchestrator may authorize and execute merges after the local checks and CI pass and the required
+  review is clean. Record authorization against the exact head SHA; any new commit
   invalidates it. No blanket auto-merge is enabled.
 - Real consent, missing credentials, billing and provider restrictions remain
   genuine blockers.
@@ -40,6 +40,5 @@ details into public issues. No repository license has been selected yet.
 
 ## Local checks
 
-The orchestrator runs the Python gate in [Testing](docs/dev/testing.md) before
-any push. The commands become runnable when the scaffold ticket lands; CI will
-mirror them. Every PR runs the full required CI check.
+The implementation agent runs and reports the [local checks](docs/dev/testing.md#checks-before-commit)
+before committing. Every PR runs the full required CI check.

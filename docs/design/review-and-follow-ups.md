@@ -4,7 +4,7 @@
 
 **Agreed.** The developer switched to blocking and non-blocking: "we have 2 discoveries, BLOCKING, NON_BLOCKING. Blocking means an issue that is very obvious and breaking, non-blocking means that its a very thin edge case and it can be handled at a later date, this doesn't mean we forget it, it has to be made into a ticket." There is no limit on review rounds: "Review doesn't have strict limits".
 
-**Blocking.** A defect in code the unit touched blocks if it causes a wrong result that matters in ordinary use or breaks an item of the ticket's expected behavior example. An odd setting, rare timing or an unlikely chain of events keeps a defect from blocking even when the plan lists the case. A defect that can lose data, open a security hole, or merge or close the wrong thing blocks however unlikely it is. After the first review, only defects introduced by the fix that meet this rule and defects with those severe consequences can block as new findings. The reviewer gives the steps and inputs that trigger each defect. At most three per round, ranked. Blocking findings go back to the implementer. Then the gate runs, then the review runs again.
+**Blocking.** A defect in code the unit touched blocks if it causes a wrong result that matters in ordinary use or breaks an item of the ticket's expected behavior example. An odd setting, rare timing or an unlikely chain of events keeps a defect from blocking even when the plan lists the case. A defect that can lose data, open a security hole, or merge or close the wrong thing blocks however unlikely it is. After the first review, only defects introduced by the fix that meet this rule and defects with those severe consequences can block as new findings. The reviewer gives the steps and inputs that trigger each defect. At most three per round, ranked. Blocking findings go back to the implementer, who runs the project's checks before committing the fix. Fugue checks the commits and pushes before the next review.
 
 **Non-blocking.** A thin issue that can wait, possibly for a later release. At most five per round. They never stop a unit, and they are never forgotten.
 
@@ -12,7 +12,7 @@
 
 - Only an S is reviewed. An XS is not, so it never produces findings.
 - The reviewer reads the unit's commits with the ticket, the M ticket's Solution when available, the plan and the diff. It leaves out anything another unit guarantees under the M's constraints. The review input marks a later review when the run has already reviewed the unit or an open blocking conversation belongs to it. It reads the code with read-only commands and posts its blocking findings on the pull request through Fugue's tools. The checks have not run yet when it reviews, so it leaves them out; a failed check goes back to the implementation with its log.
-- It reports only what the project's lints and the gate would not catch.
+- It reports only what the project's checks would not catch.
 - It verifies each finding before reporting it. For a confirmed defect, it names the inputs and quotes the line. A real mechanism with an uncertain trigger is plausible and non-blocking unless it can lose data, open a security hole, or merge or close the wrong thing. It drops refuted findings.
 - It does not repeat a finding that was rejected, unless it can show the reason does not hold.
 - A change that no scenario needs, in files the plan did not name, is reported as scope creep. It blocks only under the blocking rule.

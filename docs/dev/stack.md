@@ -22,7 +22,7 @@
 - Provider adapters drive the unmodified Claude and Codex command-line tools as
   child processes, with no credential handling and no silent API fallback
   ([#7](https://github.com/Folt-CLI/fugue/issues/7)).
-- Package layout: `src/fugue/{config,models,workflow,store,artifacts,process,gitops,github,gate,agents,cli,engine}`
+- Package layout: `src/fugue/{config,models,workflow,store,artifacts,process,gitops,github,agents,cli,engine}`
   ([#8](https://github.com/Folt-CLI/fugue/issues/8)).
 
 ## Pending decisions

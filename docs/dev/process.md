@@ -9,8 +9,8 @@ For developing Fugue under `prompt.md` only:
   as an **autonomous orchestrator decision**.
 - The implementation agent implements and fixes; a separate reviewer session
   reviews read-only. The orchestrator does not write application code.
-- The orchestrator may authorize and execute merges after the gate, CI and clean required
-  review. Record authorization against the exact head SHA; any new commit
+- The orchestrator may authorize and execute merges after the local checks and CI pass and the required
+  review is clean. Record authorization against the exact head SHA; any new commit
   invalidates it. No blanket auto-merge is enabled.
 - Real consent, missing credentials, billing and provider restrictions remain
   genuine blockers.
@@ -50,7 +50,7 @@ parent in its description.
 | [Workflow](workflow.md) | Issue stages, branches, commits, issue types and fields, and PRs |
 | [Stacked pull requests](stacked-prs.md) | Creating, updating and merging native PR stacks |
 | [Review](review.md) | Read-only agent reviews and posting findings |
-| [Testing](testing.md) | Test rule, push gate, CI review, roles |
+| [Testing](testing.md) | Test rule, checks before commit, CI review, roles |
 | [Issue format](issue-format.md) | Work-item and release-epic format and analysis attachments |
 | [Ticket planning](ticket-planning.md) | Issue types and fields, assignment, priority, relationships, milestones |
 | [Incidents](incidents.md) | Reports, evidence, linked response work and resolution |

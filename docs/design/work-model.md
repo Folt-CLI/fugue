@@ -65,16 +65,15 @@ flowchart LR
     end
     subgraph S["S: Task, Test, Documentation"]
         direction LR
-        S1[Plan] --> S2[Implement] --> S3[Gate] --> S4[Review] --> S5[Commit and push]
+        S1[Plan] --> S2[Implement and commit] --> S3[Check commits] --> S4[Push] --> S5[Review] --> S6[Wait for pull request checks]
     end
     subgraph XS["XS: Task, Test, Documentation"]
         direction LR
-        X1[Plan] --> X2[Implement] --> X3[Gate] --> X4[Commit and push]
+        X1[Plan] --> X2[Implement and commit] --> X3[Check commits] --> X4[Push] --> X5[Wait for pull request checks]
     end
 ```
 
-- **Agreed.** S: plan, implement, review. XS: plan, implement. The developer: "S gets -> analysis -> implementation -> review, xs gets -> analysis -> implementation". The gate runs before the commit in both, as in the earlier design.
-- **Built.** The pipelines in `core/work/nodes.py` are still the older table (XS: implement, gate. S: analyse, implement, gate. M: analyse, implement, gate, review) and route by the old types. They are to be replaced. See [status](status-and-open-points.md).
+- **Agreed.** S: plan, implement, review. XS: plan, implement. The developer: "S gets -> analysis -> implementation -> review, xs gets -> analysis -> implementation". The implementation agent runs the checks in the project's agent instructions before committing.
 
 ## Promotion
 

@@ -32,7 +32,7 @@ Project workflows set Done on close and on merge.
 ## Who does what
 
 The implementation agent implements and fixes in a dedicated worktree and does not analyse.
-The orchestrator runs the [gate](../testing.md#gate-before-push), commits, pushes and opens the PR; only the developer merges.
+The implementation agent reports the [checks before commit](../testing.md#checks-before-commit). The orchestrator commits, pushes and opens the PR; only the developer merges.
 Give every PR a milestone, an assignee and the project.
 
 ## Components and parents

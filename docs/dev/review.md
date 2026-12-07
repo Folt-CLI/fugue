@@ -49,8 +49,8 @@ GitHub code review is a mandatory part of the contract, not an optional step.
   `side`), so each finding is its own thread. A finding with no changed line goes
   in the review body. The reviewer therefore gives `file:line` for every finding
   that has a location.
-- After an agent fixes an accepted finding, the gate passes and the fix is
-  pushed, the orchestrator replies on the finding's thread with
+- After the implementation agent fixes an accepted finding and reports that
+  the local checks passed, the orchestrator pushes the fix and replies on the finding's thread with
   `Fixed in <sha>: <what changed>` and resolves the thread through GraphQL
   `resolveReviewThread`. The implementing agent does not use `gh`; the
   orchestrator does this, so no fixed finding leaves an open thread.
@@ -82,8 +82,8 @@ what goes wrong, the trigger, reproduction steps with inputs, the fix when clear
 and `file:line`; each Non-blocking finding is one line. Keep findings tied to the
 changed diff where possible.
 
-The read-only sandbox has no network or `gh` access and runs no builds or checks. The orchestrator posts reviews and runs the gate in
-[Testing](testing.md#gate-before-push). Implementation runs use
+The read-only sandbox has no network or `gh` access and runs no builds or checks. The orchestrator posts reviews. The implementation agent runs the
+[checks before commit](testing.md#checks-before-commit). Implementation runs use
 `-s workspace-write` in the issue's worktree and leave an uncommitted diff for
 the orchestrator to review and deliver through [Workflow](workflow.md#stages).
 
@@ -142,7 +142,7 @@ For example, `review.json` may contain:
 Use `gh pr review --repo Folt-CLI/fugue` for body-only reviews. Record requested changes on the
 ticket. An implementation agent fixes accepted findings on the same branch as
 further commits, and the review cycle repeats until a round has no Blocking findings.
-Once a fix is pushed and the gate has passed, the orchestrator replies
+Once the implementation agent reports passing local checks and the fix is pushed, the orchestrator replies
 `Fixed in <sha>: <what changed>` on the finding's thread and resolves it through
 GraphQL `resolveReviewThread`. If the orchestrator rejects a finding, reply on
 its thread with the reason, resolve the thread and do not fix it. Reply

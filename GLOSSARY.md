@@ -31,7 +31,6 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [experiment](#experiment)
 - [feature branch](#feature-branch)
 - [feature pull request](#feature-pull-request)
-- [gate](#gate)
 - [handoff](#handoff)
 - [idea file](#idea-file)
 - [incident](#incident)
@@ -126,12 +125,6 @@ A release grouping issue of Size XL. Its title is <version> - Fugue and its body
 
 Status: decided.
 
-### gate
-
-The required local verification the orchestrator runs in the worktree before a push, with every command passing. CI separately requires the full required check. The Testing guide defines the commands.
-
-Status: decided.
-
 ### incident
 
 A report of an observed problem and its impact, with evidence and separate linked response work. The report is not the fix.
@@ -158,7 +151,7 @@ Status: decided.
 
 ### orchestrator
 
-The role that investigates, publishes decisions and scopes, runs the gate, interprets CI, and delivers changes. Implementation and independent read-only review remain separate roles.
+The role that investigates, publishes decisions and scopes, interprets CI, and delivers changes. Implementation and independent read-only review remain separate roles.
 
 Status: decided.
 
@@ -346,7 +339,7 @@ Status: decided.
 
 ### integration merge
 
-the merge of a child's pull request into its parent's feature branch with a merge commit, at the exact head that passed the gate, CI and its required review. It does not close the child's issue.
+the merge of a child's pull request into its parent's feature branch with a merge commit, at the exact head that passed CI and its required review. It does not close the child's issue.
 
 Status: decided.
 
