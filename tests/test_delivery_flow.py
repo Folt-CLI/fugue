@@ -324,11 +324,56 @@ def test_merged_pull_request_refused(delivery: Delivery) -> None:
 def test_renamed_m_found_by_prefix(delivery: Delivery) -> None:
     delivery.tickets[M] = delivery.tickets[M].model_copy(update={"title": "New title"})
 
-    result = delivery.run(Developer())
+    def check_lock() -> None:
+        assert delivery.lock.holder() is not None
+
+    result = delivery.run(Developer(on_approval=check_lock))
 
     delivery.github.pr.for_delivery.assert_awaited_once_with(f"feature/{M}-")
     assert result.pull is not None and result.pull.state == "merged"
     assert list(delivery.dispositions) == [FIRST, SECOND, M]
+    assert delivery.lock.holder() is None
+    assert not list((delivery.github.repository.shared_git_dir / "fugue" / "locks").glob("*.lock"))
+
+
+def test_renamed_m_refuses_live_lock_on_pull_request_branch(delivery: Delivery) -> None:
+    delivery.lock.take("unit-run")
+    holder = delivery.lock.holder()
+    delivery.tickets[M] = delivery.tickets[M].model_copy(update={"title": "New title"})
+    developer = Developer()
+
+    with pytest.raises(FlowError, match=rf"{delivery.pull.head} is being worked by run unit-run"):
+        delivery.run(developer)
+
+    assert holder is not None
+    assert delivery.lock.holder() == holder
+    renamed_lock = BranchLock(delivery.github.repository, f"feature/{M}-new-title")
+    assert renamed_lock.holder() is None
+    assert APPROVAL not in developer.questions
+    delivery.github.pr.merge_at.assert_not_awaited()
+    delivery.assert_no_ticket_writes()
+
+
+def test_approval_uses_base_validated_during_readiness(delivery: Delivery) -> None:
+    delivery.pull = delivery.pull.model_copy(update={"base": "main"})
+
+    def find_pull(prefix: str) -> PullRequest:
+        found = delivery.pull
+        delivery.pull = found.model_copy(update={"base": "develop"})
+        return found
+
+    delivery.github.pr.for_delivery.side_effect = find_pull
+    developer = Developer()
+
+    result = delivery.run(developer)
+
+    approval = next(question for question in developer.asked if question.text == APPROVAL)
+    assert "Base branch develop" in approval.body
+    delivery.github.pr.comment.assert_awaited_once_with(
+        PULL, f"The developer approved the merge of head `{HEAD}` into `develop`."
+    )
+    delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
+    assert result.pull is not None and result.pull.state == "merged"
 
 
 def test_unit_not_done_after_approval(delivery: Delivery) -> None:

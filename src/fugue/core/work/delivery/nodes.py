@@ -80,9 +80,14 @@ class FindPullRequestNode(DeliveryStep):
         return ("Find the pull request on GitHub",)
 
     async def act(self, state: DeliveryState, deps: Deps) -> str:
-        prefix = Naming().prefix(state.read_ticket)
+        naming = Naming(deps.config.slug_length)
+        ticket = state.read_ticket
         async with self.part(deps, self.parts(deps.config)[0]):
-            state.pull = await deps.github.pr.for_delivery(prefix)
+            state.pull = await deps.github.pr.for_delivery(naming.prefix(ticket))
+        if state.pull.head != naming.branch(ticket):
+            state.pull_lock = await LockBranch(deps.github, deps.reporter).perform(
+                state.pull.head, run_id=deps.run_id
+            )
         await deps.reporter.report(PullRequestReady(pull=state.pull))
         return f"#{state.pull.number}"
 
@@ -150,13 +155,15 @@ class CheckReadyToMergeNode(DeliveryStep):
     async def act(self, state: DeliveryState, deps: Deps) -> str:
         config = deps.config
         assert state.pull is not None
+        base = config.base_branch or await deps.github.branch.default()
         state.ready = await CheckReadyToMerge(deps.github, deps.reporter).perform(
             state.pull,
-            base=config.base_branch,
+            base=base,
             timeout=config.ci_timeout,
             interval=config.ci_interval,
             grace=config.ci_grace,
         )
+        state.pull = state.pull.model_copy(update={"base": base})
         return state.ready.sha
 
     async def run(self, ctx: Context) -> ApproveMergeNode:

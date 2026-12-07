@@ -22,5 +22,9 @@ class DeliveryFlow(Flow[WorkConfig, DeliveryState, WorkResult]):
         try:
             return await self.execute(state, reporter, f"#{number}")
         finally:
-            if state.lock is not None:
-                state.lock.release()
+            try:
+                if state.pull_lock is not None:
+                    state.pull_lock.release()
+            finally:
+                if state.lock is not None:
+                    state.lock.release()

@@ -11,6 +11,7 @@ from fugue.models import PullRequest, Ticket
 class DeliveryState(TicketState):
     kind: DeliveryKind | None = None
     lock: BranchLock | None = None
+    pull_lock: BranchLock | None = None
     pull: PullRequest | None = None
     units: UnitsCheck | None = None
     closing: list[tuple[Ticket, str]] = field(default_factory=list)
