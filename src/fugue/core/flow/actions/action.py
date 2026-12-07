@@ -2,8 +2,11 @@
 
 import re
 
+from githubkit.exception import RequestError
+
 from fugue.core.github import Github
 from fugue.core.reporting import Part, Reporter
+from fugue.errors import GitHubError
 from fugue.models import Ticket
 
 
@@ -31,3 +34,18 @@ class Action:
         if match is None or match.group(1).casefold() == self.github.slug.casefold():
             return f"#{ticket.number}"
         return f"{match.group(1)}#{ticket.number}"
+
+    async def _not_done(self, number: int, *, field: str, done: str) -> str | None:
+        try:
+            item = await self.github.project.item(number, columns=(field,))
+        except (GitHubError, RequestError) as error:
+            reason = str(error) or type(error).__name__
+            return f"cannot be read: {reason}"
+
+        status = next(
+            (value for key, value in item.fields.items() if key.casefold() == field.casefold()),
+            None,
+        )
+        if not status:
+            return "no status"
+        return None if status == done else status

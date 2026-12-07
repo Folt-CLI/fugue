@@ -2,10 +2,8 @@
 
 from dataclasses import dataclass
 
-from githubkit.exception import RequestError
-
 from fugue.core.flow.actions.action import Action
-from fugue.errors import FlowError, GitHubError
+from fugue.errors import FlowError
 from fugue.models import Ticket
 
 
@@ -50,22 +48,9 @@ class CheckUnitsDone(Action):
                 if not reference.startswith("#"):
                     not_done.append(f"{reference} (cannot be read: it is in another repository)")
                     continue
-                try:
-                    item = await self.github.project.item(unit.number, columns=(field,))
-                except (GitHubError, RequestError) as error:
-                    reason = str(error) or type(error).__name__
-                    not_done.append(f"{reference} (cannot be read: {reason})")
-                    continue
-                status = next(
-                    (
-                        value
-                        for key, value in item.fields.items()
-                        if key.casefold() == field.casefold()
-                    ),
-                    None,
-                )
-                if not status or status != done:
-                    not_done.append(f"{reference} ({status or 'no status'})")
+                reason = await self._not_done(unit.number, field=field, done=done)
+                if reason is not None:
+                    not_done.append(f"{reference} ({reason})")
             part.detail = f"{len(counted) - len(not_done)} of {len(counted)} are {done}"
 
         if not_done:
