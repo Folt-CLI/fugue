@@ -189,7 +189,7 @@ def test_left_out(github: MagicMock, reporter: MagicMock, pull: PullRequest) -> 
 
     body = question(reporter).body
     assert "left out" in body.lower()
-    assert "Folt-CLI/other#307" in body
+    assert r"Folt\-CLI\/other\#307" in body
     assert any("#306" in line and "Merged" in line for line in body.splitlines())
     github.project.item.assert_not_awaited()
 
@@ -273,13 +273,13 @@ def test_conversations_include_later_pages(
     assert first.args[1]["after"] is None
     assert second.args[1]["after"] == "next"
     body = question(reporter).body
-    assert "resolved.py" not in body
+    assert r"resolved\.py" not in body
     assert "second line" not in body
     assert "a reply" not in body
-    excerpt = next(line for line in body.splitlines() if "later.py" in line)
+    excerpt = next(line for line in body.splitlines() if r"later\.py" in line)
     assert "None" not in excerpt
     assert "reviewer" in excerpt and r"\`\`\`python" in excerpt
-    assert any("inline.py" in line and "42" in line for line in body.splitlines())
+    assert any(r"inline\.py\:42" in line for line in body.splitlines())
     assert body.index("#306") > body.index(excerpt)
 
 
@@ -287,30 +287,59 @@ def test_conversations_include_later_pages(
     "excerpt",
     ["</kbd> belongs on the previous line.", "```python", "Use *name* &amp; `[x]`."],
 )
-def test_conversations_render_excerpts_as_text(
+def test_conversations_and_other_github_text_render_literally(
     github: MagicMock, pull: PullRequest, monkeypatch: pytest.MonkeyPatch, excerpt: str
 ) -> None:
+    title = "Document </kbd> behavior"
+    base = "release/`candidate`_1"
+    url = pull.url
+    pull = pull.model_copy(update={"title": title, "base": base, "url": f"{url}#review)"})
+    check = Check(name="Check </kbd> *name*", status="completed", conclusion="success")
+    path = "src/`</kbd>`.py"
+    author = "reviewer[bot] </kbd>"
+    kept = "Released </kbd>"
+    disposition = "_Merged_"
     github.review.threads.return_value = [
         ReviewThread(
             id="thread",
             resolved=False,
-            path="example.py",
-            comments=(ThreadComment(id=1, author="reviewer", body=f"{excerpt}\nsecond line"),),
+            path=path,
+            line=42,
+            comments=(ThreadComment(id=1, author=author, body=f"{excerpt}\nsecond line"),),
         )
     ]
+    github.project.item.return_value = ProjectItem(
+        id=1, kind="issue", title="Closed", fields={"Disposition": kept}
+    )
     prompt = MagicMock(return_value="no")
     monkeypatch.setattr(typer, "prompt", prompt)
     output = StringIO()
-    reporter = RichReporter(Console(file=output, width=120), quiet=True)
+    console = Console(file=output, width=120, record=True)
+    reporter = RichReporter(console, quiet=True)
 
     with pytest.raises(FlowStopped, match="left open"):
-        approve(github, reporter, pull, tickets=[(ticket(306), "Merged")])
+        approve(
+            github,
+            reporter,
+            pull,
+            checks=ChecksResult(checks=(check,)),
+            tickets=[(ticket(305, closed=True), "Merged"), (ticket(306), disposition)],
+            left_out=[ticket(307, repository="Folt-CLI/other_repo", closed=True)],
+        )
 
     prompt.assert_called_once_with("Approve the merge? [yes/no]", default="no")
     rendered = output.getvalue()
-    assert f"example.py — reviewer — {excerpt}" in rendered
+    assert f'href="{url}#review%29"' in console.export_html()
+    assert f"Pull request #{pull.number} {title}" in rendered
+    assert f"Base branch {base}" in rendered
+    assert f"Head commit {HEAD}" in rendered
+    assert f"{check.name} — passed" in rendered
+    assert f"{path}:42 — {author} — {excerpt}" in rendered
     assert "second line" not in rendered
-    assert "#306" in rendered
+    assert f"#305 — {kept} (kept)" in rendered
+    assert f"#306 — {disposition}" in rendered
+    assert "Folt-CLI/other_repo#307" in rendered
+    github.pr.comment.assert_not_awaited()
 
 
 def test_disposition_for_closed_tickets(
