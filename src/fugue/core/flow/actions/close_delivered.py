@@ -57,10 +57,10 @@ class CloseDelivered(Action):
                     )
                     fields = {key.casefold(): value for key, value in item.fields.items()}
                     current_disposition = fields.get(disposition_field.casefold(), "")
-                    if not is_open and current_disposition:
+                    needs_disposition = current_disposition.casefold() != disposition.casefold()
+                    if not is_open and current_disposition and needs_disposition:
                         continue
 
-                    needs_disposition = current_disposition != disposition
                     needs_status = fields.get(status_field.casefold(), "") != done
                     if needs_disposition:
                         await self.github.project.set(number, disposition_field, disposition)

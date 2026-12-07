@@ -89,6 +89,7 @@ def close_delivered(
     kind: DeliveryKind = DeliveryKind.STANDALONE_UNIT,
     units: UnitsCheck | None = None,
     base: str | None = "develop",
+    parent_disposition: str = "Merged",
     reporter: Reporter | None = None,
 ) -> list[int]:
     action = CloseDelivered(github, reporter if reporter is not None else MagicMock(spec=Reporter))
@@ -101,7 +102,7 @@ def close_delivered(
             base=base,
             disposition_field="Disposition",
             unit_disposition="Developed",
-            parent_disposition="Merged",
+            parent_disposition=parent_disposition,
             status_field="Status",
             done=DONE,
         )
@@ -287,11 +288,39 @@ def test_closed_parent_without_disposition(
     ]
 
 
-def test_only_close_missing(github: MagicMock, pull: PullRequest) -> None:
+@pytest.mark.parametrize("parent_disposition", ["Merged", "merged"])
+def test_only_close_missing(github: MagicMock, pull: PullRequest, parent_disposition: str) -> None:
     github.project.fields_by_ticket[10] = {"disposition": "Merged", "status": DONE}
 
-    assert close_delivered(github, pull) == [10]
+    assert close_delivered(github, pull, parent_disposition=parent_disposition) == [10]
     assert github.writes.mock_calls == [call.close(10)]
+
+
+@pytest.mark.parametrize("kind", [DeliveryKind.M, DeliveryKind.STANDALONE_UNIT])
+def test_failure_then_rerun_on_closed_ticket(
+    github: MagicMock, pull: PullRequest, kind: DeliveryKind
+) -> None:
+    github.issue.tickets[10] = ticket(10).model_copy(
+        update={"state": "closed", "state_reason": "completed"}
+    )
+    units = UnitsCheck(counted=(), left_out=()) if kind is DeliveryKind.M else None
+    set_field: Callable[[int, str, str], None] = github.project.set.side_effect
+
+    def fail_status(number: int, field: str, value: str) -> None:
+        if field == "Status":
+            raise GitHubError("Cannot set Status")
+        set_field(number, field, value)
+
+    github.project.set.side_effect = fail_status
+    with pytest.raises(FlowError, match="Closing stopped at #10: Cannot set Status"):
+        close_delivered(github, pull, kind=kind, units=units)
+    assert github.project.fields_by_ticket[10] == {"disposition": "Merged"}
+
+    github.project.set.side_effect = set_field
+    github.writes.reset_mock()
+
+    assert close_delivered(github, pull, kind=kind, units=units) == [10]
+    assert github.writes.mock_calls == [call.set(10, "Status", DONE)]
 
 
 def test_not_planned_standalone(github: MagicMock, pull: PullRequest) -> None:
