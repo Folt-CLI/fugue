@@ -61,7 +61,8 @@ class CloseDelivered(Action):
                     if not is_open and current_disposition and needs_disposition:
                         continue
 
-                    needs_status = fields.get(status_field.casefold(), "") != done
+                    current_status = fields.get(status_field.casefold(), "")
+                    needs_status = current_status.casefold() != done.casefold()
                     if needs_disposition:
                         await self.github.project.set(number, disposition_field, disposition)
                     if needs_status:

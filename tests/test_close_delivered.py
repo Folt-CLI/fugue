@@ -90,6 +90,7 @@ def close_delivered(
     units: UnitsCheck | None = None,
     base: str | None = "develop",
     parent_disposition: str = "Merged",
+    done: str = DONE,
     reporter: Reporter | None = None,
 ) -> list[int]:
     action = CloseDelivered(github, reporter if reporter is not None else MagicMock(spec=Reporter))
@@ -104,7 +105,7 @@ def close_delivered(
             unit_disposition="Developed",
             parent_disposition=parent_disposition,
             status_field="Status",
-            done=DONE,
+            done=done,
         )
     )
 
@@ -288,11 +289,15 @@ def test_closed_parent_without_disposition(
     ]
 
 
-@pytest.mark.parametrize("parent_disposition", ["Merged", "merged"])
-def test_only_close_missing(github: MagicMock, pull: PullRequest, parent_disposition: str) -> None:
+@pytest.mark.parametrize(
+    ("parent_disposition", "done"), [("Merged", DONE), ("merged", DONE), ("Merged", "s5: done")]
+)
+def test_only_close_missing(
+    github: MagicMock, pull: PullRequest, parent_disposition: str, done: str
+) -> None:
     github.project.fields_by_ticket[10] = {"disposition": "Merged", "status": DONE}
 
-    assert close_delivered(github, pull, parent_disposition=parent_disposition) == [10]
+    assert close_delivered(github, pull, parent_disposition=parent_disposition, done=done) == [10]
     assert github.writes.mock_calls == [call.close(10)]
 
 
