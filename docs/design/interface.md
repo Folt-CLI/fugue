@@ -25,9 +25,8 @@ The developer's first brief: a Github Ticket window, an AI log window ("this can
 | Checklist (c)      | Ticket | STDOUT | STDERR | AI | Talk                 |
 |  v Read the ticket |-----------------------------------------------------|
 |  v Move the status |  the page in front, one at a time                   |
-|  * Prepare ...     |                                                     |
-|  o Run the gate    |                                                     |
-|     o ruff check   |                                                     |
+|  * Push and open PR|                                                     |
+|     o Push branch  |                                                     |
 +--------------------+-----------------------------------------------------+
 | Action needed: the question, its body, and its answers                   |
 +--------------------------------------------------------------------------+
@@ -43,11 +42,11 @@ The developer's first brief: a Github Ticket window, an AI log window ("this can
 
 ### Checklist
 
-Shows every step of the flow from the start: pending, running with a spinner, done or failed, with the step's detail. A step made of parts, such as a gate's checks, lists them indented under it. The developer asked for this: "Speaking of gates, they need to also be shown in the check list".
+Shows every step of the flow from the start: pending, running with a spinner, done or failed, with the step's detail. A step made of parts, such as the operations needed to open a pull request, lists them indented under it.
 
 - **Built.** The checklist starts with the steps every ticket has and takes the ticket's pipeline when its Size is known (`OutlineChanged`). Confirmed unit step changes and added verification update the same checklist through `UnitStepsChanged`, which carries the revised outline and preserves the state of steps that already ran.
 - The position in the status bar ("step 3 of 5") follows the checklist.
-- **Built.** Sub-steps. A step lists the real operations it is made of (an API call, a git command, a gate check, an agent job) as parts, before it runs. A step with one operation has none, so nothing is listed only to look busy. Collapsed, the checklist shows the parts of the step that is running and of a step that failed; `s` expands it to show the parts of every step. A step that runs again, because a fix goes back to the implementation, says which round it is in and starts its parts over. The parts are events (`PartStarted`, `PartFinished`) so the run record has them too.
+- **Built.** Sub-steps. A step lists the real operations it is made of (an API call, a git command, a custom command, an agent job) as parts, before it runs. A custom command step lists the command by name to show its result. Collapsed, the checklist shows the parts of the step that is running and of a step that failed; `s` expands it to show the parts of every step. A step that runs again, because a fix goes back to the implementation, says which round it is in and starts its parts over. The parts are events (`PartStarted`, `PartFinished`) so the run record has them too.
 
 ### Ticket window
 

@@ -174,7 +174,7 @@ class Projects(Area):
 
     def _is_here(self, item: ProjectItem) -> bool:
         """Whether the item belongs to this repository, by its address."""
-        return not item.url or f"/{self._owner}/{self._name}/" in item.url
+        return not item.url or f"/{self._owner}/{self._name}/".casefold() in item.url.casefold()
 
     async def _is_org(self) -> bool:
         if self._org is None:

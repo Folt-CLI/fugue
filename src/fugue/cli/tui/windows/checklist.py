@@ -32,7 +32,7 @@ class Row:
 
 class ChecklistWindow(Window):
     """Every step of the flow, from the start: waiting, running with a spinner, done or failed.
-    A step that is made of parts, such as a gate and its checks, lists them under it. Collapsed,
+    A step that is made of parts, such as a push and its operations, lists them under it. Collapsed,
     only the step that is running and a step that failed show their parts; expanded, every step
     does. A step that runs again (a fix goes back to the implementation) says which round it is
     in and starts its parts over.

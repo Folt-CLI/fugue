@@ -26,8 +26,8 @@ GitHub Projects or repository process metadata. See
 - Workflow commands require a GitHub repository and Project configuration,
   ticket metadata and suitable permissions. A non-GitHub origin cannot be used
   to infer the repository; set `github.repo` explicitly when needed.
-- The default gate assumes uv, Ruff, mypy and pytest. Other repositories need
-  their own configured gate. Passing a local gate does not establish green CI.
+- Each project specifies its checks in its agent instructions. Fugue also waits
+  for the pull request's checks.
 - Default policy keeps solution selection and merge approval with the developer.
   A waiting state is not consent. Any new head commit invalidates approval.
   For a Question or Epic, `fugue run --authorise` lets the run approve and
@@ -148,8 +148,8 @@ For configuration errors, inspect the file with `setup config`; correct unknown
 keys, malformed TOML, non-positive limits or missing GitHub Project settings.
 For provider-limited outcomes, address the provider's sign-in or quota condition
 before retrying. For interruption, preserve the worktree and local state.
-For a failed gate or CI, inspect the failing output and fix the cause; raising
-the repair limit does not repair the failure. When approval is stale, review the
+For a failed custom command or pull request check, inspect the failing output
+and fix the cause. When approval is stale, review the
 new head and request fresh approval through the [workflow](workflow.md).
 
 These examples describe real workflow commands. Starting, reviewing, resuming,

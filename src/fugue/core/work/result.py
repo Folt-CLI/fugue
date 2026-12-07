@@ -3,7 +3,7 @@
 from pydantic import BaseModel, ConfigDict
 
 from fugue.core.gitops import Worktree
-from fugue.models import GateResult, PullRequest, Ticket
+from fugue.models import PullRequest, Ticket
 
 
 class WorkResult(BaseModel):
@@ -14,5 +14,4 @@ class WorkResult(BaseModel):
     parent: Ticket | None = None
     status: str | None = None
     worktree: Worktree | None = None
-    gate: GateResult | None = None
     pull: PullRequest | None = None

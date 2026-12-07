@@ -73,7 +73,7 @@ class StepFinished(Event):
 
 
 class PartStarted(Event):
-    """A part of a step began: one check of a gate, say. A step names its parts up front
+    """A part of a step began: a custom command, for example. A step names its parts up front
     (`Step.parts`), so an interface can list them before they run."""
 
     kind: Literal["part_started"] = "part_started"
@@ -103,8 +103,8 @@ class Message(Event):
 
 class Output(Event):
     """A line a process or an agent wrote. `stdout` and `stderr` are what the commands a flow
-    runs print (git, the gate); `ai` is what an agent says as it works, and `agent` names which
-    one, since several can run at once."""
+    runs print (git, custom commands). `ai` is what an agent says as it works, and `agent`
+    identifies the agent, since several can run at once."""
 
     kind: Literal["output"] = "output"
     stream: Literal["stdout", "stderr", "ai"]

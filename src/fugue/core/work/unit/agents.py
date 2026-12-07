@@ -35,8 +35,8 @@ class UnitAgents(ABC):
     async def implement(self, state: "UnitState", feedback: str, reporter: Reporter) -> str:
         """Change the code in the worktree and commit it there, with the subject and body the
         unit's commits must have. Returns a short note. `feedback` is what has to be fixed (a
-        failed gate, a blocking finding, a failed CI, a bad commit, a note from the developer)
-        and is empty the first time. The agent never pushes."""
+        failed custom command, a blocking finding, a failed CI check, a bad commit or a note
+        from the developer) and is empty the first time. The agent never pushes."""
 
     @abstractmethod
     async def review(self, state: "UnitState", reporter: Reporter) -> Review:

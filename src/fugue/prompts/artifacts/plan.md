@@ -16,7 +16,7 @@
 
 <!-- optional -->
 
-<!-- Only when there are edge cases to note. They come from the M ticket's edge cases and from reading the code: empty or missing input, restarts, repeated runs, concurrency, boundaries, failures half way. -->
+<!-- Only when there are edge cases to note. Start from the M ticket's edge cases and check the code for others. Include unlikely cases that can happen. Leave out cases that need a nonsense setting or several unrelated coincidences. When the work writes more than once and can run again, say what happens when each write fails. -->
 
 1. **Given** <the state>, **when** <the action>, **then** <the observable result>.
 
@@ -38,8 +38,12 @@
 
 ## Verification
 
-<!-- One row for every item of the ticket's Expected Behavior Example, every edge case and every backwards compatibility item, each named in the last column. -->
+<!-- One row for every item of the ticket's Expected Behavior Example, every edge case and every backwards compatibility item. Name the test, its expected result and the item it proves. After the table, give one command per test file that runs all the listed tests in that file. -->
 
-| Command | Expected output | Proves |
+| Test | Expected result | Proves |
 | --- | --- | --- |
-| `<command>` | <what it prints or returns> | <expected behavior example N, edge case N, or compatibility item N> |
+| `<test>` | <what happens or what the test asserts> | <expected behavior example N, edge case N, or compatibility item N> |
+
+```bash
+<command per test file>
+```

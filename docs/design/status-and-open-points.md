@@ -19,7 +19,7 @@
 | Worktrees under `.worktrees`, per M, brought up to date with origin, refused when dirty or ahead | Built | `core/gitops/worktrees.py` |
 | A lock on an M's branch, with takeover of a dead run | Built | `core/gitops/lock.py` |
 | Parent and sub-issue reads | Built | `core/github/issues.py` |
-| The gate, with its checks listed in the checklist | Built | `core/flow/actions/run_gate.py` |
+| Custom command steps, with command results in the checklist | Built | `core/flow/actions/run_command.py` |
 | The project's fields under the ticket | Built | `core/flow/actions/read_details.py` |
 | Mermaid diagrams drawn as text in the terminal | Built | `cli/views/markdown.py`, with `termaid` |
 | Agent prompts, templates, the loader and `Template.missing` | Built | `src/fugue/prompts/`, `core/agents/prompts.py` |
@@ -44,7 +44,7 @@ In the order the developer's decisions suggest building them.
 2. **The unit's parent check.** Read a ticket's parent. An S or XS with no parent is its own delivery.
 3. **One worktree and one branch per M**, a lock per M, units as commits with the tag rules, a ready pull request after the first push.
 4. **The agent layer.** Jobs, adapters for the Claude SDK and the Codex SDK, the hook that refuses commits, structured output, the template check with a retry.
-5. **The unit flow end to end.** Plan, implement, gate with repair, review for an S, commit and push.
+5. **The unit flow end to end.** Plan, implement, check the commits, push, review for an S and wait for pull request checks.
 6. **Review follow-ups.** The reviewer's typed output, filing nits and gaps in the backlog, dedupe, the comment on the unit.
 9. **GitHub additions.** Create with a type and milestone, parent and blocked-by links, search, apply an analysis to a ticket, attach a file.
 10. **Run records read back.** List runs with their state, resume from the step where a run stopped.
@@ -101,7 +101,7 @@ Everything the developer decided, in order. A quotation is the developer's own w
 33. Settings: easy to set the project in a workflow. A `.fugue/config.toml`, `fugue config set/get/list`, global and local layers. Some settings cannot be global.
 34. Run states: Running, Stopped, Finished. `r` brings the question back. No as often as wanted. More ways to stop will exist.
 35. The old `fugue.toml` is no longer read.
-36. A gate's checks are shown in the checklist.
+36. Custom command results are shown in the checklist.
 37. The project's fields under the ticket: status, size, type, priority, component, disposition, milestone, assignee.
 
 ### The work model
@@ -170,7 +170,6 @@ Each is a question that is still to be settled, or a disagreement between the co
 7. **Closure and Disposition for the M and its units.** The Question's Status rules are covered in the [work model](work-model.md#statuses). Fugue never closes a Question.
 8. **When the M's branch is pushed,** and when its pull request is marked ready. Who merges stays the developer.
 9. **Where the lock of an M lives,** and what happens to a stale one.
-10. **The repair limit of the gate,** and whether reaching it re-sizes an S to an M, as the old process said.
 12. **How nit fixes are batched.** One XS per review round per file type was proposed and neither confirmed nor rejected.
 13. **How the unit's number goes in a commit** when the unit's ticket is promoted or split mid-run.
 15. **What Components change.**

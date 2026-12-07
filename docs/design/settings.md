@@ -23,7 +23,7 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 
 - **Local-only settings** belong to one repository and are never taken from the global file, and `fugue config set --global` refuses them. The developer: "certain things CANT be set to the global one, i do not want a global setting for github.project since its local only." Today these are `github.project` and `work.base_branch`.
 - **Secrets are never read from a file**, and cannot be written to one. The GitHub token is an environment variable only.
-- A value is checked against the setting's type when it is written. A table, such as the gate, is given as JSON.
+- A value is checked against the setting's type when it is written. Table values are given as JSON.
 - Writing keeps the rest of the file, comments included.
 - An empty environment variable counts as unset.
 
@@ -57,8 +57,7 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 | `work.worktree_root` | `FUGUE_WORK_WORKTREE_ROOT` | `.worktrees` in the main checkout | One folder per branch under it. A relative value is relative to the main checkout. |
 | `work.base_branch` | `FUGUE_WORK_BASE_BRANCH` | the repository's default | Local-only. |
 | `work.slug_length` | `FUGUE_WORK_SLUG_LENGTH` | 40 | The longest slug in a branch name. |
-| `work.gate` | `FUGUE_WORK_GATE` | none | A table of check name to command, run in order. |
-| `work.gate_timeout` | `FUGUE_WORK_GATE_TIMEOUT` | 1800 | Seconds one check may run. |
+| `work.command_timeout` | `FUGUE_WORK_COMMAND_TIMEOUT` | 1800 | Seconds one custom command may run. |
 | `work.auto` | `FUGUE_WORK_AUTO` | false | Answer the permission questions. Also `--auto`. |
 | `work.headless` | `FUGUE_WORK_HEADLESS` | false | Print progress as lines. Also `--headless` and `FUGUE_HEADLESS`. |
 | `work.quiet` | `FUGUE_WORK_QUIET` | false | Show only the final line. Also `--quiet`. |
@@ -82,11 +81,11 @@ The old `fugue.toml` is no longer read. The developer: "REMOVE THIS NO NEED TO B
 ## Not decided
 
 - **Open.** Which model serves each role, and the model tier for each ticket size. There is no setting for it yet; the agent kit of a work role has one. The developer said to stay on mid tiers for now.
-- **Open.** The limits for gate repairs and review rounds.
+- **Open.** The limit for review rounds.
 - **Open.** The Backlog milestone's name and the Priority value used for follow-ups are fixed in the design but are not settings.
 
 ## Where the project is set, in practice
 
 `GITHUB_PROJECT` was awkward to export for each workflow. The answer is the file layer: `fugue config set github.project 2` in the repository writes `.fugue/config.toml`, so nothing has to be exported. In this repository it is set to 2, the Folt-CLI project.
 
-In this repository the local file sets `github.project` to 2 and a gate of four checks (the formatter, the linter, the type checker on `src`, and the build). The tests are left out of that gate because the old tests do not run against the new code. The file is not committed yet.
+This repository's project number is 2. Its agent instructions specify the local checks the implementation agent runs before committing.

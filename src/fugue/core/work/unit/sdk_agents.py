@@ -17,6 +17,7 @@ from fugue.core.agents.claude import ClaudeAdapter
 from fugue.core.agents.codex import CodexAdapter
 from fugue.core.agents.mcp import McpServer
 from fugue.core.agents.toolsets import BLOCKING, PullTools
+from fugue.core.flow.sections import Sections
 from fugue.core.github import Github
 from fugue.core.gitops import Commits
 from fugue.core.reporting import Message, Reporter
@@ -93,8 +94,8 @@ class SdkUnitAgents(UnitAgents):
 
     async def implement(self, state: "UnitState", feedback: str, reporter: Reporter) -> str:
         """Change the code in the worktree and commit it there. The agent reads the plan from the
-        unit's ticket, and what it has to fix (a failed gate, a review, the checks, a wrong commit)
-        comes with the input. It must not push: Fugue pushes after the gate."""
+        unit's ticket. Its input includes any failed custom command, review finding, failed
+        pull request check or wrong commit to fix. Fugue pushes after checking the commits."""
         unit, parent, worktree = state.read_ticket, state.parent, state.worktree
         if worktree is None:
             raise FlowError("there is no worktree for the implementation agent to work in")
@@ -141,6 +142,10 @@ class SdkUnitAgents(UnitAgents):
             else await commits.diff_since(state.base_head)
         )
         state.reviews += 1
+        own_files = await self._own_files(state)
+        reviewed_before = state.reviews > 1 or bool(
+            await self._open_blocking(pull.number, own_files)
+        )
         template = self._prompts.review_response()
         job = Job(
             role=Role.REVIEWER,
@@ -148,7 +153,9 @@ class SdkUnitAgents(UnitAgents):
             instructions=(
                 f"{self._prompts.agent(Role.REVIEWER)}\n\n## The review template\n\n{template.text}"
             ),
-            input=self._review_input(unit, plan.body if plan else "", pull.number, diff),
+            input=self._review_input(
+                unit, plan.body if plan else "", pull.number, diff, state.parent, reviewed_before
+            ),
             cwd=worktree.path,
             access=Access.READ_ONLY,
             template=template,
@@ -156,7 +163,7 @@ class SdkUnitAgents(UnitAgents):
             servers=(PullTools.server(self._github.repository.root, pull.number, reviewer=True),),
         )
         answer = await self._runner.run(job, reporter)
-        blocking = await self._open_blocking(pull.number, await self._own_files(state))
+        blocking = await self._open_blocking(pull.number, own_files)
         return Review(blocking=blocking, non_blocking=self._non_blocking(answer))
 
     async def open_findings(self, state: "UnitState") -> tuple[str, ...]:
@@ -233,7 +240,7 @@ class SdkUnitAgents(UnitAgents):
 
     def _author_tools(self, state: "UnitState") -> tuple[McpServer, ...]:
         """The author's tools on the pull request, once there is one, so the implementation can
-        say that a finding is not valid and why."""
+        explain why a finding is invalid or does not qualify as blocking."""
         if state.pull is None:
             return ()
         root = self._github.repository.root
@@ -269,7 +276,22 @@ class SdkUnitAgents(UnitAgents):
         )
 
     @staticmethod
-    def _review_input(unit: Ticket, plan: str, number: int, diff: str) -> str:
+    def _review_input(
+        unit: Ticket,
+        plan: str,
+        number: int,
+        diff: str,
+        parent: Ticket | None,
+        reviewed_before: bool,
+    ) -> str:
+        solution_section = ""
+        if parent is not None:
+            solution = Sections.get(parent.body, "Solution")
+            if solution and solution.strip():
+                solution_section = (
+                    f"# The Solution of the M ticket #{parent.number}\n\n{solution}\n\n"
+                )
+        prior_review = "This unit has been reviewed before.\n\n" if reviewed_before else ""
         shown = (
             diff
             if len(diff) <= SdkUnitAgents.LONGEST_DIFF
@@ -279,8 +301,9 @@ class SdkUnitAgents(UnitAgents):
             )
         )
         return (
-            f"Review the unit's commits on pull request #{number}.\n\n"
+            f"Review the unit's commits on pull request #{number}.\n\n{prior_review}"
             f"# Ticket #{unit.number}: {unit.title}\n\n{unit.body}\n\n"
+            f"{solution_section}"
             f"# The plan\n\n{plan or 'There is no plan.'}\n\n"
             f"# The unit's changes\n\n```diff\n{shown}\n```\n\n"
             f"The checks have not run yet. Start with `list_threads`.\n"
@@ -329,6 +352,7 @@ class SdkUnitAgents(UnitAgents):
             if pull:
                 text += (
                     f"\nThe findings are conversations on pull request #{pull}: read them "
-                    f"with `list_threads` and reply with `reply` to one that is not valid.\n"
+                    "with `list_threads` and use `reply` to explain why any finding is invalid "
+                    "or does not qualify as blocking.\n"
                 )
         return text

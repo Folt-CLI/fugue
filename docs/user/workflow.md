@@ -235,9 +235,9 @@ The conversation agent cannot run shell commands, push, contact GitHub directly,
 Tell the conversation agent what to change. Fugue checks the proposed list, shows the before and after, and asks for your confirmation even with `--auto`. If an affected step starts before you confirm, Fugue refuses the change. Confirmed changes update the checklist and apply only to this run.
 
 - Only steps that have yet to start can change. The first four steps stay in order, and **Implement the change**, **Check the commits** and **Fix what failed** are required. You can repeat an existing step if its prerequisites come earlier. Removing the plan step requires a plan already on the ticket.
-- You can remove a pending gate, review, checks or status step. The preview explains which verification or status update you are dropping. Removing the push requires removing any pending review and checks as well.
-- After the worktree is prepared, you can add a custom agent step with a title, instructions and read-only or write access. It appears on the AI page and you can steer it like other work agents. A custom command step takes a name and the full command, runs in the worktree with the gate's timeout, and offers the usual fix if it fails. A command or a writing agent must come after implementation. The confirmation shows the full command and is required even with `--auto`.
-- After the conversation agent commits changes, or after an added step that can write files, Fugue schedules another commit check and reruns the gate if the run still has one. These checks come before the next push. If pushes are enabled, Fugue adds another push when changes come after the final push or when a review or wait for pull request checks needs the new head sooner.
+- You can remove a pending review, checks or status step. The preview explains which verification or status update you are dropping. Removing the push requires removing any pending review and checks as well.
+- After the worktree is prepared, you can add a custom agent step with a title, instructions and read-only or write access. It appears on the AI page and you can steer it like other work agents. A custom command step takes a name and the full command, runs in the worktree with `work.command_timeout` (1800 seconds by default), and offers the usual fix if it fails. A command or a writing agent must come after implementation. The confirmation shows the full command and is required even with `--auto`.
+- After the conversation agent commits changes, or after an added step that can write files, Fugue schedules another commit check before the next push. If pushes are enabled, Fugue adds another push when changes come after the final push or when a review or wait for pull request checks needs the new head sooner.
 
 ### Line-by-line mode and closing the screen
 
@@ -252,7 +252,7 @@ Run `fugue work N` again on a unit that is `S3: In Implementation` or `S4: In Re
 Yes goes on from the implementation, without a new plan:
 
 - The implementation agent works from the plan already on the ticket, and the run stops when there is none.
-- The review findings still open on the pull request go to the implementation agent. On an M's pull request, only findings on files this unit's commits touch count for it, both here and after its review. A branch that was never pushed has no pull request and so no findings. A failed gate or failed checks are not stored: the run finds them again when it repeats those steps.
+- The review findings still open on the pull request go to the implementation agent. On an M's pull request, only findings on files this unit's commits touch count for it, both here and after its review. A branch that was never pushed has no pull request and so no findings. The run checks the pull request again when it repeats the step that waits for its checks.
 - The commit check and the review cover all of the unit's commits, including those of earlier runs. Commits of other units on the same M branch are left out.
 - A local branch with commits that origin does not have is kept as it is, and the next push sends them. On an M branch this includes another unit's unpushed commits. A branch that has diverged from origin is refused, and so is a pushed branch whose worktree has uncommitted changes.
 
@@ -504,8 +504,8 @@ When ticket 32 is a Question or an Epic, `run` works its open children on one
    existing branch of that name on `origin` is reused too.
 2. Each child gets its own worktree and branch, started from the current head
    of the feature branch, so it already holds every child merged before it. Its
-   pull request targets the feature branch, not `develop`. It is implemented,
-   gated, reviewed and checked by CI as a single ticket is.
+   pull request targets the feature branch, not `develop`. The implementation follows the project's
+   agent instructions, and the review and CI checks follow the single-ticket flow.
 3. When a child is green and reviewed (every finding decided), its pull request
    is merged into the feature branch with a merge commit: an
    [integration merge](../../GLOSSARY.md#integration-merge). Only then do the
@@ -519,8 +519,7 @@ When ticket 32 is a Question or an Epic, `run` works its open children on one
    feature branch to `develop`, titled in the parent's commit subject format
    (for example `Question[#32]: Deliver the feature`), listing each merged
    child and its pull request, with `Closes #N` for each child. It waits for
-   green CI, runs the gate on the feature head and stops at
-   `waiting_for_merge_approval`.
+   green CI on the feature head and stops at `waiting_for_merge_approval`.
 
 For example, child 33 has no blocker and children 34 and 45 are both blocked
 only by 33. Child 33 runs first and is merged into the feature branch; then 34
@@ -537,7 +536,7 @@ for it. With 2 in the example, 34 and 45 run together. Integration merges are
 made one at a time. When a sibling was merged first, the later child's branch
 is no longer up to date with the feature branch: the run merges the feature
 branch into it with a merge commit (not a rebase, so the reviewed commits keep
-their identity), runs the gate, pushes, and then reviews and checks CI again on
+their identity), pushes, and then reviews and checks CI again on
 the new head before it merges that child. A merge conflict stops that child at
 `blocked` with a problem naming the branch and its worktree; resolve the merge
 there, commit it and run the parent again. The other children continue.
@@ -577,8 +576,8 @@ child is green and reviewed, each at its exact head SHA. The approvals record
 the authorising identity (`--by`, default the OS user) and the reason
 `authorised for this run`.
 
-The feature pull request is never covered by `--authorise`. When it is green
-and gated the run stops at `waiting_for_merge_approval` with the run id of the
+The feature pull request is never covered by `--authorise`. When its checks pass,
+the run stops at `waiting_for_merge_approval` with the run id of the
 feature pull request. Record your approval of its exact head with
 `fugue approval record RUN --reason 'reason text'` and run `fugue run 32`
 again: the run merges the feature pull request into `develop` with a merge

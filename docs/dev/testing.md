@@ -18,15 +18,17 @@ in that change's ticket. Test ticket commits use `Test[#N]:`.
 ## Roles
 
 The implementation agent implements and fixes in the ticket's dedicated worktree. It does not
-analyse code, reviews or CI. The orchestrator investigates, runs the gate,
-reads CI and supplies findings and failing output to fix. With no review on XS
-and S, the gate and CI are the checks of those tickets. A separate read-only
+analyse code, reviews or CI. It runs the local checks and reports each result.
+The orchestrator investigates, reads CI and supplies findings and failing
+output to fix. With no review on XS and S, the local checks and CI verify
+those tickets. A separate read-only
 reviewer reviews the diff, changed tests and supplied CI results; it does
 not run builds or checks. See the [campaign exceptions](process.md#autonomous-development-campaign-exceptions).
 
-## Gate before push
+## Checks before commit
 
-The orchestrator runs these commands in the worktree before any push:
+The implementation agent runs `uv sync` in a new worktree. It runs these
+commands in the worktree before committing and reports each result.
 
 ```sh
 uv run ruff format --check .
@@ -40,8 +42,8 @@ These commands exist and are mirrored by the `CI` workflow job.
 Every PR runs the full required CI check; there is no PR-build skip
 mechanism. This document records policy, not evidence of an executed check.
 
-Commit and push only when all commands pass. Return failures and their output
-to the implementation agent. Never push a failing gate.
+Commit and push only when all commands pass. The implementation agent reports
+any failure with its output.
 
 ## CI result in the review
 
@@ -82,5 +84,6 @@ this policy.
 > request. A bug fix adds a regression case that fails before the fix. Write the
 > tests and run `uv run pytest` (once the scaffold exists). Do not add dependencies
 > without the ticket's selected solution. Do not analyse code, reviews or CI;
-> implement and fix only. The orchestrator runs the gate before committing or
-> pushing and hands you findings and failing output to fix.
+> implement and fix only. Run the commands in the plan and the project's
+> agent instructions before committing and report each result. The orchestrator
+> hands you review findings and failing CI output to fix.

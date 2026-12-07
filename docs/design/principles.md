@@ -20,7 +20,7 @@ The first target was the smallest end to end: one ticket, one command, `fugue wo
 
 ### Core holds all the logic
 
-`src/fugue/core/` contains the whole workflow: the flows, the GitHub layer, the git operations, the process runner, the agents and the gate. It is not a thin wrapper and not a facade class. The developer's words: the core is "the pure logic of the Workflow, and handling of exceptions".
+`src/fugue/core/` contains the whole workflow: the flows, the GitHub layer, the git operations, the process runner and the agents. It is not a thin wrapper and not a facade class. The developer's words: the core is "the pure logic of the Workflow, and handling of exceptions".
 
 Core never prints and never prompts. It raises exceptions and sends events.
 
@@ -67,7 +67,7 @@ The token for GitHub comes from the `GITHUB_TOKEN` environment variable. The dev
 
 ## Process runner (Built)
 
-`core/process/runner.py` was copied as it was, because it is tested. It runs a command with bounded capture, kills the whole process group, and streams lines of stdout and, since the gate, stderr to callbacks.
+`core/process/runner.py` was copied as it was, because it is tested. It runs a command with bounded capture, kills the whole process group, and streams lines of stdout and stderr to callbacks.
 
 ## The package map (Built)
 

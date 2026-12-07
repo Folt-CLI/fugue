@@ -17,7 +17,7 @@ from fugue.core.flow.actions.read_details import ReadDetails
 from fugue.core.flow.actions.read_parent import ReadParent
 from fugue.core.flow.actions.read_ticket import ReadTicket
 from fugue.core.flow.actions.record_answer import RecordAnswer
-from fugue.core.flow.actions.run_gate import RunGate
+from fugue.core.flow.actions.run_command import RunCommand
 from fugue.core.flow.actions.start_parent import StartParent
 from fugue.core.flow.actions.units_left import UnitsLeft
 from fugue.core.flow.actions.wait_for_checks import WaitForChecks
@@ -42,7 +42,7 @@ __all__ = [
     "ReadParent",
     "ReadTicket",
     "RecordAnswer",
-    "RunGate",
+    "RunCommand",
     "StartParent",
     "UnitsLeft",
     "WaitForChecks",
