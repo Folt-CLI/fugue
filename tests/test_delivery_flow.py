@@ -1,0 +1,383 @@
+import asyncio
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, call
+
+import pygit2
+import pytest
+
+from fugue.core.github import Github
+from fugue.core.gitops import BranchLock, Repository
+from fugue.core.gitops.lock import LockHolder
+from fugue.core.reporting import Answer, Ask, Question, SilentReporter
+from fugue.core.work import DeliveryFlow, WorkConfig, WorkResult
+from fugue.errors import FlowError, FlowStopped, GitHubError
+from fugue.models import ProjectField, ProjectItem, ProjectOption, PullRequest, Ticket
+
+M = 273
+FIRST = 308
+SECOND = 309
+LEFT_OUT = 310
+PULL = 311
+HEAD = "a" * 40
+MERGE_COMMIT = "b" * 40
+NOW = datetime(2026, 12, 1, tzinfo=UTC)
+URL = "https://github.com/Folt-CLI/fugue"
+APPROVAL = "Approve the merge?"
+MERGE_CHECKPOINT = "Continue with “Merge the pull request”?"
+
+
+class Developer(SilentReporter):
+    def __init__(
+        self, *, decline: str | None = None, on_approval: Callable[[], None] | None = None
+    ) -> None:
+        self.asked: list[Ask] = []
+        self.decline = decline
+        self.on_approval = on_approval
+
+    async def ask(self, question: Question) -> Answer:
+        assert isinstance(question, Ask)
+        self.asked.append(question)
+        if question.text == APPROVAL and self.on_approval is not None:
+            self.on_approval()
+        decline = self.decline is not None and question.text.endswith(self.decline)
+        return Answer(values=("no" if decline else "yes",))
+
+    @property
+    def questions(self) -> list[str]:
+        return [question.text for question in self.asked]
+
+
+def ticket(number: int, issue_type: str) -> Ticket:
+    return Ticket(
+        number=number,
+        title=f"Ticket {number}",
+        issue_type=issue_type,
+        state="open",
+        updated_at=NOW,
+        url=f"{URL}/issues/{number}",
+    )
+
+
+def project_field(id: int, name: str, *values: str) -> ProjectField:
+    return ProjectField(
+        id=id,
+        name=name,
+        type="single_select",
+        options=tuple(
+            ProjectOption(id=str(index), name=value) for index, value in enumerate(values)
+        ),
+    )
+
+
+class Delivery:
+    def __init__(self, root: Path) -> None:
+        pygit2.init_repository(str(root), initial_head="develop")
+        self.config = WorkConfig(base_branch="develop", record_runs=False, ci_grace=0)
+        self.tickets = {number: ticket(number, "Task") for number in (FIRST, SECOND, LEFT_OUT)}
+        self.tickets[M] = ticket(M, "Feature")
+        self.tickets[LEFT_OUT] = self.tickets[LEFT_OUT].model_copy(
+            update={"state": "closed", "state_reason": "not_planned"}
+        )
+        self.status = {number: self.config.done_status for number in self.tickets}
+        self.dispositions: dict[int, str] = {}
+        self.writes: list[tuple[int] | tuple[int, str, str]] = []
+        self.parent: Ticket | None = None
+        self.pull = PullRequest(
+            number=PULL,
+            title="Deliver the M",
+            state="open",
+            head=f"feature/{M}-ticket-{M}",
+            base="develop",
+            sha=HEAD,
+            mergeable=True,
+            updated_at=NOW,
+            url=f"{URL}/pull/{PULL}",
+        )
+        github = MagicMock(spec=Github)
+        github.repository = Repository(root=root, owner="Folt-CLI", name="fugue")
+        github.slug = github.repository.slug
+        github.config = SimpleNamespace(project=2)
+        github.issue = SimpleNamespace(
+            get=AsyncMock(side_effect=self.tickets.__getitem__),
+            parent=AsyncMock(side_effect=lambda number: self.parent),
+            sub_issues=AsyncMock(
+                side_effect=lambda number, *, limit: [
+                    self.tickets[n] for n in (FIRST, SECOND, LEFT_OUT)
+                ]
+            ),
+            close=AsyncMock(side_effect=self.close),
+        )
+        github.pr = SimpleNamespace(
+            for_delivery=AsyncMock(side_effect=lambda prefix: self.pull),
+            get=AsyncMock(side_effect=lambda number: self.pull),
+            checks=AsyncMock(return_value=[]),
+            comment=AsyncMock(),
+            merge_at=AsyncMock(side_effect=self.merge),
+            merged_head=AsyncMock(return_value=HEAD),
+        )
+        github.review = SimpleNamespace(threads=AsyncMock(return_value=[]))
+        github.field = SimpleNamespace(find=AsyncMock(return_value=None))
+        github.project = SimpleNamespace(
+            fields=AsyncMock(
+                return_value=[
+                    project_field(1, "Disposition", "Developed", "Merged"),
+                    project_field(2, "Status", self.config.done_status),
+                ]
+            ),
+            item=AsyncMock(side_effect=self.item),
+            set=AsyncMock(side_effect=self.set_field),
+        )
+        self.github = github
+
+    def item(self, number: int, *, columns: tuple[str, ...]) -> ProjectItem:
+        fields = {"Status": self.status[number], "Disposition": self.dispositions.get(number, "")}
+        return ProjectItem(
+            id=number,
+            kind="issue",
+            number=number,
+            title=self.tickets[number].title,
+            fields={column: fields[column] for column in columns},
+        )
+
+    def set_field(self, number: int, field: str, value: str) -> None:
+        assert self.pull.state == "merged"
+        self.writes.append((number, field, value))
+        assert field == "Disposition"
+        self.dispositions[number] = value
+
+    def close(self, number: int) -> None:
+        assert self.pull.state == "merged"
+        self.writes.append((number,))
+        self.tickets[number] = self.tickets[number].model_copy(update={"state": "closed"})
+
+    def merge(self, number: int, sha: str) -> None:
+        assert (number, sha) == (self.pull.number, self.pull.sha)
+        self.pull = self.pull.model_copy(
+            update={"state": "merged", "merge_commit_sha": MERGE_COMMIT}
+        )
+
+    @property
+    def lock(self) -> BranchLock:
+        return BranchLock(self.github.repository, f"feature/{M}-ticket-{M}")
+
+    def run(self, developer: Developer, *, number: int = M, auto: bool = False) -> WorkResult:
+        config = self.config.model_copy(update={"auto": auto})
+        return asyncio.run(DeliveryFlow(self.github, config).run(number, developer))
+
+    def assert_no_ticket_writes(self) -> None:
+        self.github.project.set.assert_not_awaited()
+        self.github.issue.close.assert_not_awaited()
+
+
+@pytest.fixture
+def delivery(tmp_path: Path) -> Delivery:
+    return Delivery(tmp_path)
+
+
+def test_delivers_m(delivery: Delivery) -> None:
+    developer = Developer()
+
+    result = delivery.run(developer)
+
+    assert result.ticket.number == M
+    assert result.pull is not None
+    assert result.pull == delivery.pull
+    assert result.pull.state == "merged"
+    assert developer.questions.count(APPROVAL) == 1
+    approval = next(question for question in developer.asked if question.text == APPROVAL)
+    assert f"\\#{LEFT_OUT}" in approval.body
+    delivery.github.pr.comment.assert_awaited_once_with(
+        PULL, f"The developer approved the merge of head `{HEAD}` into `develop`."
+    )
+    delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
+    delivery.github.pr.merged_head.assert_awaited_once_with(MERGE_COMMIT)
+    assert delivery.writes == [
+        (FIRST, "Disposition", "Developed"),
+        (FIRST,),
+        (SECOND, "Disposition", "Developed"),
+        (SECOND,),
+        (M, "Disposition", "Merged"),
+        (M,),
+    ]
+    assert delivery.lock.holder() is None
+
+
+def test_delivers_standalone_unit(delivery: Delivery) -> None:
+    delivery.pull = delivery.pull.model_copy(update={"head": f"task/{FIRST}-ticket-{FIRST}"})
+
+    result = delivery.run(Developer(), number=FIRST)
+
+    assert result.ticket.number == FIRST
+    assert result.pull == delivery.pull
+    delivery.github.pr.for_delivery.assert_awaited_once_with(f"task/{FIRST}-")
+    delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
+    delivery.github.issue.sub_issues.assert_not_awaited()
+    assert delivery.writes == [(FIRST, "Disposition", "Merged"), (FIRST,)]
+
+
+def test_unfinished_unit_refused_before_question(delivery: Delivery) -> None:
+    delivery.status[SECOND] = delivery.config.started_status
+    developer = Developer()
+
+    with pytest.raises(FlowError, match=rf"units that are not .*#{SECOND}"):
+        delivery.run(developer)
+
+    assert APPROVAL not in developer.questions
+    delivery.github.pr.merge_at.assert_not_awaited()
+    delivery.assert_no_ticket_writes()
+    assert delivery.lock.holder() is None
+
+
+def test_live_lock_refused(delivery: Delivery) -> None:
+    delivery.lock.take("unit-run")
+    holder = delivery.lock.holder()
+
+    with pytest.raises(FlowError, match="being worked by run unit-run"):
+        delivery.run(Developer())
+
+    assert holder is not None
+    assert delivery.lock.holder() == holder
+    delivery.github.pr.for_delivery.assert_not_awaited()
+
+
+def test_dead_lock_taken_only_on_yes(delivery: Delivery, monkeypatch: pytest.MonkeyPatch) -> None:
+    delivery.lock.take("dead-run")
+    holder = delivery.lock.holder()
+    monkeypatch.setattr(LockHolder, "alive", property(lambda self: False))
+
+    with pytest.raises(FlowStopped, match="locked by a run that is gone"):
+        delivery.run(Developer(decline="Take the lock over?"))
+
+    assert holder is not None
+    assert delivery.lock.holder() == holder
+    delivery.github.pr.for_delivery.assert_not_awaited()
+
+    def check_lock() -> None:
+        new_holder = delivery.lock.holder()
+        assert new_holder is not None
+        assert new_holder.run_id != holder.run_id
+
+    result = delivery.run(Developer(on_approval=check_lock))
+    assert result.pull is not None and result.pull.state == "merged"
+    assert delivery.lock.holder() is None
+
+
+def test_auto_still_asks_approval(delivery: Delivery) -> None:
+    developer = Developer()
+
+    delivery.run(developer, auto=True)
+
+    assert developer.questions == [APPROVAL]
+
+
+@pytest.mark.parametrize("decline", [APPROVAL, MERGE_CHECKPOINT], ids=["approval", "checkpoint"])
+def test_stop_before_merge_changes_nothing(delivery: Delivery, decline: str) -> None:
+    with pytest.raises(FlowStopped):
+        delivery.run(Developer(decline=decline))
+
+    assert delivery.pull.state == "open"
+    delivery.github.pr.merge_at.assert_not_awaited()
+    delivery.assert_no_ticket_writes()
+    assert delivery.lock.holder() is None
+
+
+@pytest.mark.parametrize("number", [FIRST, M], ids=["unit-of-m", "other-type"])
+def test_refused_kind_takes_no_lock(delivery: Delivery, number: int) -> None:
+    delivery.parent = delivery.tickets[M]
+    delivery.tickets[M] = ticket(M, "Epic")
+    reason = "is a unit of Feature" if number == FIRST else "is of type Epic"
+
+    with pytest.raises(FlowError, match=reason):
+        delivery.run(Developer(), number=number)
+
+    assert not (delivery.github.repository.shared_git_dir / "fugue" / "locks").exists()
+    delivery.github.pr.for_delivery.assert_not_awaited()
+
+
+def test_no_pull_request(delivery: Delivery) -> None:
+    delivery.github.pr.for_delivery.side_effect = GitHubError("no pull request to deliver")
+
+    with pytest.raises(GitHubError, match="no pull request to deliver"):
+        delivery.run(Developer())
+
+    delivery.github.pr.merge_at.assert_not_awaited()
+    delivery.assert_no_ticket_writes()
+    assert delivery.lock.holder() is None
+
+
+def test_merged_pull_request_refused(delivery: Delivery) -> None:
+    delivery.pull = delivery.pull.model_copy(update={"state": "merged"})
+    developer = Developer()
+
+    with pytest.raises(FlowError, match="is no longer open"):
+        delivery.run(developer)
+
+    assert APPROVAL not in developer.questions
+    delivery.github.pr.merge_at.assert_not_awaited()
+    delivery.assert_no_ticket_writes()
+    assert delivery.lock.holder() is None
+
+
+def test_renamed_m_found_by_prefix(delivery: Delivery) -> None:
+    delivery.tickets[M] = delivery.tickets[M].model_copy(update={"title": "New title"})
+
+    result = delivery.run(Developer())
+
+    delivery.github.pr.for_delivery.assert_awaited_once_with(f"feature/{M}-")
+    assert result.pull is not None and result.pull.state == "merged"
+    assert list(delivery.dispositions) == [FIRST, SECOND, M]
+
+
+def test_unit_not_done_after_approval(delivery: Delivery) -> None:
+    def change_status() -> None:
+        delivery.status[SECOND] = delivery.config.started_status
+
+    with pytest.raises(FlowError, match=rf"units that are not .*#{SECOND}"):
+        delivery.run(Developer(on_approval=change_status))
+
+    delivery.github.pr.merge_at.assert_not_awaited()
+    delivery.assert_no_ticket_writes()
+    assert delivery.lock.holder() is None
+
+
+@pytest.mark.parametrize("write", ["comment", "merge", "close"])
+def test_failed_write_releases_lock(delivery: Delivery, write: str) -> None:
+    failure = GitHubError(f"{write} failed")
+    error: type[FlowError] | type[GitHubError]
+    if write == "close":
+
+        def close(number: int) -> None:
+            if number == SECOND:
+                raise failure
+            delivery.close(number)
+
+        delivery.github.issue.close.side_effect = close
+        error = FlowError
+        reason = (
+            rf"Closing stopped at #{SECOND}: close failed\. "
+            rf"Closed: #{FIRST}\. Left: #{SECOND}, #{M}"
+        )
+    else:
+        operation = (
+            delivery.github.pr.comment if write == "comment" else delivery.github.pr.merge_at
+        )
+        operation.side_effect = failure
+        error = GitHubError
+        reason = str(failure)
+
+    with pytest.raises(error, match=reason):
+        delivery.run(Developer())
+
+    if write == "close":
+        assert delivery.pull.state == "merged"
+        assert delivery.github.issue.close.await_args_list == [call(FIRST), call(SECOND)]
+        assert delivery.tickets[FIRST].state == "closed"
+        assert delivery.tickets[SECOND].state == delivery.tickets[M].state == "open"
+        assert M not in delivery.dispositions
+    else:
+        assert delivery.pull.state == "open"
+        delivery.assert_no_ticket_writes()
+    assert delivery.lock.holder() is None

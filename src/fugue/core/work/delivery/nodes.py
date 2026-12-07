@@ -1,0 +1,254 @@
+"""The steps of a delivery run."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from pydantic_graph import End, GraphRunContext
+
+from fugue.core.flow import (
+    ApproveMerge,
+    CheckClosable,
+    CheckReadyToMerge,
+    CheckUnitDone,
+    CheckUnitsDone,
+    CloseDelivered,
+    DecideDelivery,
+    DeliveryKind,
+    FlowDeps,
+    LockBranch,
+    MergeApprovedHead,
+    Naming,
+    ReadTicket,
+    Step,
+)
+from fugue.core.reporting import PullRequestReady
+from fugue.core.work.config import WorkConfig
+from fugue.core.work.delivery.state import DeliveryState
+from fugue.core.work.result import WorkResult
+
+Deps = FlowDeps[WorkConfig]
+Context = GraphRunContext[DeliveryState, Deps]
+
+
+class DeliveryStep(Step[DeliveryState, Deps, WorkResult]):
+    """A step that adapts a delivery action to the run's state."""
+
+
+@dataclass
+class ReadTicketNode(DeliveryStep):
+    name = "Decide what to deliver"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return ReadTicket.PARTS + DecideDelivery.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        state.ticket = await ReadTicket(deps.github, deps.reporter).perform(
+            state.number, allow_closed=True
+        )
+        state.kind = await DecideDelivery(deps.github, deps.reporter).perform(state.ticket)
+        return "M" if state.kind is DeliveryKind.M else "standalone unit"
+
+    async def run(self, ctx: Context) -> LockBranchNode:
+        await self.execute(ctx)
+        return LockBranchNode()
+
+
+@dataclass
+class LockBranchNode(DeliveryStep):
+    name = "Lock the branch"
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        branch = Naming(deps.config.slug_length).branch(state.read_ticket)
+        state.lock = await LockBranch(deps.github, deps.reporter).perform(
+            branch, run_id=deps.run_id
+        )
+        return branch
+
+    async def run(self, ctx: Context) -> FindPullRequestNode:
+        await self.execute(ctx)
+        return FindPullRequestNode()
+
+
+@dataclass
+class FindPullRequestNode(DeliveryStep):
+    name = "Find the pull request"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return ("Find the pull request on GitHub",)
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        prefix = Naming().prefix(state.read_ticket)
+        async with self.part(deps, self.parts(deps.config)[0]):
+            state.pull = await deps.github.pr.for_delivery(prefix)
+        await deps.reporter.report(PullRequestReady(pull=state.pull))
+        return f"#{state.pull.number}"
+
+    async def run(self, ctx: Context) -> CheckDoneNode:
+        await self.execute(ctx)
+        return CheckDoneNode()
+
+
+@dataclass
+class CheckDoneNode(DeliveryStep):
+    name = "Check the work is Done"
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        config = deps.config
+        ticket = state.read_ticket
+        if state.kind is DeliveryKind.M:
+            state.units = await CheckUnitsDone(deps.github, deps.reporter).perform(
+                ticket, field=config.status_field, done=config.done_status
+            )
+            state.closing = [(unit, config.unit_disposition) for unit in state.units.counted]
+        else:
+            await CheckUnitDone(deps.github, deps.reporter).perform(
+                ticket, field=config.status_field, done=config.done_status
+            )
+            state.closing = []
+        state.closing.append((ticket, config.parent_disposition))
+        return config.done_status
+
+    async def run(self, ctx: Context) -> CheckClosableNode:
+        await self.execute(ctx)
+        return CheckClosableNode()
+
+
+@dataclass
+class CheckClosableNode(DeliveryStep):
+    name = "Check that the tickets can close"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return CheckClosable.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        config = deps.config
+        await CheckClosable(deps.github, deps.reporter).perform(
+            state.closing,
+            disposition_field=config.disposition_field,
+            status_field=config.status_field,
+            done=config.done_status,
+        )
+        return ""
+
+    async def run(self, ctx: Context) -> CheckReadyToMergeNode:
+        await self.execute(ctx)
+        return CheckReadyToMergeNode()
+
+
+@dataclass
+class CheckReadyToMergeNode(DeliveryStep):
+    name = "Check that the pull request is ready"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return CheckReadyToMerge.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        config = deps.config
+        assert state.pull is not None
+        state.ready = await CheckReadyToMerge(deps.github, deps.reporter).perform(
+            state.pull,
+            base=config.base_branch,
+            timeout=config.ci_timeout,
+            interval=config.ci_interval,
+            grace=config.ci_grace,
+        )
+        return state.ready.sha
+
+    async def run(self, ctx: Context) -> ApproveMergeNode:
+        await self.execute(ctx)
+        return ApproveMergeNode()
+
+
+@dataclass
+class ApproveMergeNode(DeliveryStep):
+    name = "Ask for merge approval"
+    checkpoint = False
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return ApproveMerge.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        assert state.pull is not None and state.ready is not None
+        state.approved_sha = await ApproveMerge(deps.github, deps.reporter).perform(
+            state.pull,
+            state.ready,
+            state.closing,
+            left_out=state.units.left_out if state.units is not None else (),
+            disposition_field=deps.config.disposition_field,
+        )
+        return state.approved_sha
+
+    async def run(self, ctx: Context) -> MergeApprovedHeadNode:
+        await self.execute(ctx)
+        return MergeApprovedHeadNode()
+
+
+@dataclass
+class MergeApprovedHeadNode(DeliveryStep):
+    name = "Merge the pull request"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return MergeApprovedHead.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        config = deps.config
+        assert state.pull is not None and state.approved_sha is not None
+        assert state.kind is not None
+        state.pull = await MergeApprovedHead(deps.github, deps.reporter).perform(
+            state.pull,
+            state.approved_sha,
+            state.read_ticket,
+            kind=state.kind,
+            units=state.units,
+            base=config.base_branch,
+            field=config.status_field,
+            done=config.done_status,
+        )
+        return f"#{state.pull.number}"
+
+    async def run(self, ctx: Context) -> CloseDeliveredNode:
+        await self.execute(ctx)
+        return CloseDeliveredNode()
+
+
+@dataclass
+class CloseDeliveredNode(DeliveryStep):
+    name = "Close the delivered tickets"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return CloseDelivered.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        config = deps.config
+        assert state.pull is not None and state.kind is not None
+        await CloseDelivered(deps.github, deps.reporter).perform(
+            state.pull,
+            state.read_ticket,
+            kind=state.kind,
+            units=state.units,
+            base=config.base_branch,
+            disposition_field=config.disposition_field,
+            unit_disposition=config.unit_disposition,
+            parent_disposition=config.parent_disposition,
+            status_field=config.status_field,
+            done=config.done_status,
+        )
+        return ""
+
+    async def run(self, ctx: Context) -> End[WorkResult]:
+        await self.execute(ctx)
+        return End(
+            WorkResult(
+                repository=ctx.deps.github.slug,
+                ticket=ctx.state.read_ticket,
+                pull=ctx.state.pull,
+            )
+        )
