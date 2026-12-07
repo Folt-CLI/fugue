@@ -265,6 +265,60 @@ def test_stopped_at_fix(project: Project) -> None:
     assert project.remote_head() == project.local_head()
 
 
+def test_review_solution(project: Project) -> None:
+    solution = "Selected approach.\n\n### Constraints\n\n1. Keep the output stable."
+    project.parent = ticket(4, "Feature").model_copy(
+        update={"body": f"## Analysis\n\nEarlier options.\n\n## Solution\n\n{solution}"}
+    )
+    project.steps = [add("first.txt", tag="Feature")]
+
+    project.run(Developer())
+
+    (review,) = project.inputs(Role.REVIEWER)
+    assert f"# The Solution of the M ticket #4\n\n{solution}\n\n# The plan" in review
+    assert "Earlier options." not in review
+
+
+@pytest.mark.parametrize(
+    "body",
+    [None, "## Analysis\n\nEarlier options.", "## Solution\n\n"],
+    ids=["no-parent", "missing-solution", "empty-solution"],
+)
+def test_review_no_solution(project: Project, body: str | None) -> None:
+    if body is not None:
+        project.parent = ticket(4, "Feature").model_copy(update={"body": body})
+    project.steps = [add("first.txt", tag="Feature" if project.parent else "Task")]
+
+    project.run(Developer())
+
+    (review,) = project.inputs(Role.REVIEWER)
+    assert "# The Solution of the M ticket" not in review
+
+
+def test_review_disputed(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    project.verdicts = [True, False]
+
+    project.run(Developer(fix="yes"))
+
+    first, second = project.inputs(Role.REVIEWER)
+    assert "This unit has been reviewed before." not in first
+    assert "This unit has been reviewed before." in second
+    _, fix = project.inputs(Role.IMPLEMENTATION)
+    assert "does not qualify as blocking" in fix
+    assert project.status == project.config.done_status
+
+
+def test_review_continued(project: Project) -> None:
+    stop_at_review(project)
+    project.steps = [add("second.txt")]
+
+    project.run(Developer())
+
+    (review,) = project.inputs(Role.REVIEWER)
+    assert "This unit has been reviewed before." in review
+
+
 def test_answer_no(project: Project) -> None:
     project.status = project.config.started_status
     developer = Developer(resume="no")
@@ -311,6 +365,8 @@ def test_no_new_commit(project: Project) -> None:
 
     project.run(Developer())
 
+    (review,) = project.inputs(Role.REVIEWER)
+    assert "This unit has been reviewed before." not in review
     assert project.local_head() == head
     assert project.status == project.config.done_status
 
