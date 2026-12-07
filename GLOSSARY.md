@@ -117,7 +117,7 @@ Status: decided.
 
 ### Disposition
 
-The issue field recording the outcome before closure: Abandoned, Answered, Duplicate, Invalid, Merged, Obsolete, Out of Scope, Released, Superseded, Withdrawn or Won't Do. It is distinct from Status.
+The issue field recording the outcome before closure: Abandoned, Answered, Developed, Duplicate, Invalid, Merged, Obsolete, Out of Scope, Released, Superseded, Withdrawn or Won't Do. It is distinct from Status.
 
 Status: decided.
 

@@ -33,6 +33,7 @@
 | `fugue work` routes by type. The unit flow reads, checks the parent, locks, prepares the branch and moves the status. | Built | `core/work/` |
 | The Question flow keeps one Talk conversation open while the developer saves ideas, creates or revisits M sub-issues and runs experiments. | Built for Questions | [Question flow](flows.md#the-question-flow), `core/work/question/` |
 | The M flow reads Builds on tickets and, for a native parent Question, its body and current idea. The analysis agent writes logic versions, the developer selects one and the Delegator proposes units for confirmation. | Built | `core/work/logic/` |
+| `fugue merge` delivers an M with its units or a standalone unit. | Built | [The delivery flow](flows.md#the-delivery-flow), `core/work/delivery/` |
 
 The unit flow starts with the ticket, parent, branch lock and worktree. See [Flows](flows.md) for the default stages and the rules that govern changes during a run.
 
@@ -167,7 +168,6 @@ Each is a question that is still to be settled, or a disagreement between the co
 
 5. **Does an M still promote to an L?** It was agreed in the first design. The new model makes M a logic ticket.
 6. **Is the analysis preview approval a permission in other flows,** so `--auto` approves it? Question writes require explicit confirmation.
-7. **Closure and Disposition for the M and its units.** The Question's Status rules are covered in the [work model](work-model.md#statuses). Fugue never closes a Question.
 8. **When the M's branch is pushed,** and when its pull request is marked ready. Who merges stays the developer.
 9. **Where the lock of an M lives,** and what happens to a stale one.
 12. **How nit fixes are batched.** One XS per review round per file type was proposed and neither confirmed nor rejected.
