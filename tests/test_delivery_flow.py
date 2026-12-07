@@ -30,7 +30,6 @@ LEFT_OUT = 310
 PULL = 311
 NEW_UNIT = 312
 HEAD = "a" * 40
-MERGE_COMMIT = "b" * 40
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 URL = "https://github.com/Folt-CLI/fugue"
 APPROVAL = "Approve the merge?"
@@ -180,9 +179,7 @@ class Delivery:
 
     def merge(self, number: int, sha: str) -> None:
         assert (number, sha) == (self.pull.number, self.pull.sha)
-        self.pull = self.pull.model_copy(
-            update={"state": "merged", "merge_commit_sha": MERGE_COMMIT}
-        )
+        self.pull = self.pull.model_copy(update={"state": "merged"})
 
     @property
     def lock(self) -> BranchLock:
@@ -340,7 +337,7 @@ def test_delivers_m(delivery: Delivery) -> None:
         PULL, f"The developer approved the merge of head `{HEAD}` into `develop`."
     )
     delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
-    delivery.github.pr.merged_head.assert_awaited_once_with(MERGE_COMMIT)
+    delivery.github.pr.merged_head.assert_awaited_once_with(PULL)
     assert delivery.writes == [
         (FIRST, "Disposition", "Developed"),
         (FIRST,),

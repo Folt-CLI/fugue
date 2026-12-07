@@ -20,7 +20,6 @@ class PullRequest(BaseModel):
     labels: tuple[str, ...] = Field(default_factory=tuple)
     author: str = ""
     mergeable: bool | None = None
-    merge_commit_sha: str | None = None
     updated_at: datetime
     url: str
 
