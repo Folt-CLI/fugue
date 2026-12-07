@@ -22,6 +22,7 @@ from fugue.core.flow import (
     Naming,
     ReadTicket,
     Step,
+    UnitsCheck,
 )
 from fugue.core.reporting import Message, PullRequestReady
 from fugue.core.work.config import WorkConfig
@@ -33,20 +34,17 @@ Deps = FlowDeps[WorkConfig]
 Context = GraphRunContext[DeliveryState, Deps]
 
 
-async def _check_done(state: DeliveryState, deps: Deps) -> None:
+async def _check_done(state: DeliveryState, deps: Deps) -> UnitsCheck | None:
     config = deps.config
     ticket = state.read_ticket
     if state.kind is DeliveryKind.M:
-        state.units = await CheckUnitsDone(deps.github, deps.reporter).perform(
+        return await CheckUnitsDone(deps.github, deps.reporter).perform(
             ticket, field=config.status_field, done=config.done_status
         )
-        state.closing = [(unit, config.unit_disposition) for unit in state.units.counted]
-    else:
-        await CheckUnitDone(deps.github, deps.reporter).perform(
-            ticket, field=config.status_field, done=config.done_status
-        )
-        state.closing = []
-    state.closing.append((ticket, config.parent_disposition))
+    await CheckUnitDone(deps.github, deps.reporter).perform(
+        ticket, field=config.status_field, done=config.done_status
+    )
+    return None
 
 
 class DeliveryStep(Step[DeliveryState, Deps, WorkResult]):
@@ -119,8 +117,12 @@ class CheckDoneNode(DeliveryStep):
     name = "Check the work is Done"
 
     async def act(self, state: DeliveryState, deps: Deps) -> str:
-        await _check_done(state, deps)
-        return deps.config.done_status
+        config = deps.config
+        state.units = await _check_done(state, deps)
+        if state.units is not None:
+            state.closing = [(unit, config.unit_disposition) for unit in state.units.counted]
+        state.closing.append((state.read_ticket, config.parent_disposition))
+        return config.done_status
 
     async def run(self, ctx: Context) -> CheckClosableNode:
         await self.execute(ctx)
@@ -245,7 +247,13 @@ class CloseDeliveredNode(DeliveryStep):
     async def act(self, state: DeliveryState, deps: Deps) -> str:
         config = deps.config
         assert state.pull is not None and state.kind is not None
-        await _check_done(state, deps)
+        current_units = await _check_done(state, deps)
+        if current_units is not None:
+            assert state.units is not None
+            if {unit.url for unit in current_units.counted} != {
+                unit.url for unit in state.units.counted
+            }:
+                raise FlowError(f"The counted units of #{state.number} changed before closing")
         updated = await CloseDelivered(deps.github, deps.reporter).perform(
             state.pull,
             state.read_ticket,

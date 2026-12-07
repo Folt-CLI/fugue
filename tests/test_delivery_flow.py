@@ -23,6 +23,7 @@ FIRST = 308
 SECOND = 309
 LEFT_OUT = 310
 PULL = 311
+NEW_UNIT = 312
 HEAD = "a" * 40
 MERGE_COMMIT = "b" * 40
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
@@ -372,6 +373,36 @@ def test_unit_no_longer_done_at_closing_checkpoint(
     reason = rf"units that are not .*#{unit}" if number == M else rf"#{unit} is not"
     with pytest.raises(FlowError, match=reason):
         delivery.run(developer, number=number)
+
+    assert developer.questions[-1] == CLOSE_CHECKPOINT
+    assert delivery.pull.state == "merged"
+    delivery.assert_no_ticket_writes()
+    assert delivery.lock.holder() is None
+
+
+@pytest.mark.parametrize("already_merged", [True, False], ids=["already-merged", "just-merged"])
+@pytest.mark.parametrize(
+    "live_units",
+    [(FIRST, SECOND, NEW_UNIT), (FIRST,), (FIRST, NEW_UNIT)],
+    ids=["unit-added", "unit-removed", "unit-replaced"],
+)
+def test_counted_units_changed_at_closing_checkpoint(
+    delivery: Delivery, already_merged: bool, live_units: tuple[int, ...]
+) -> None:
+    if already_merged:
+        delivery.merge(PULL, HEAD)
+    delivery.tickets[NEW_UNIT] = ticket(NEW_UNIT, "Task")
+    delivery.status[NEW_UNIT] = delivery.config.done_status
+
+    def change_units() -> None:
+        delivery.github.issue.sub_issues.side_effect = None
+        delivery.github.issue.sub_issues.return_value = [
+            delivery.tickets[number] for number in (*live_units, LEFT_OUT)
+        ]
+
+    developer = Developer(on_close=change_units)
+    with pytest.raises(FlowError, match=rf"The counted units of #{M} changed before closing"):
+        delivery.run(developer)
 
     assert developer.questions[-1] == CLOSE_CHECKPOINT
     assert delivery.pull.state == "merged"
