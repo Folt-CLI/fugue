@@ -64,10 +64,10 @@ trigger parks, and an architectural trigger re-sizes it to L.
   **[Selected Solution]** and fill Solution. Their path is S0 -> S1 -> S3 -> S4 -> S5; an XS or S that already carries its scope attachment goes S0 -> S4 -> S5.
   Do not start the implementation agent or move a ticket to S3 or S4 before these requirements are met.
   Project workflows set Done on close and on merge.
-- The implementation agent implements and fixes in a dedicated worktree and does not analyse code,
-  reviews or CI. The orchestrator analyses, runs the gate, commits, pushes and
-  opens the PR. Only the developer merges. Follow [Testing](../testing.md) for
-  roles, tests and the gate, and [Review](../review.md) for read-only
+- The implementation agent implements, fixes and runs the local checks in a dedicated worktree.
+  The orchestrator analyses code, reviews and CI, commits, pushes and opens the PR.
+  Only the developer merges. Follow [Testing](../testing.md) for
+  roles, tests and local checks, and [Review](../review.md) for read-only
   review of M.
 - Ask the developer only on Question tickets and when a
   [trigger](#analysis-triggers-and-re-sizing) parks a ticket. Otherwise use the
@@ -80,7 +80,7 @@ trigger parks, and an architectural trigger re-sizes it to L.
   Analysis agents are read-only and produce drafts as files: findings, options,
   a recommendation and the selected scope. The orchestrator publishes them to the ticket and
   attaches them.
-  The orchestrator reviews the diff, runs the gate, commits, pushes, opens the
+  The orchestrator reviews the diff and local check results, commits, pushes, opens the
   PR; only the developer merges.
 - Copy the issue's type into commit subjects: `<Issue Type>[#N]: ...`.
   Follow [Workflow](../workflow.md) for commit bodies and PR delivery, and

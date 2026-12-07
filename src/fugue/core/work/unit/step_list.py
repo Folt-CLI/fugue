@@ -21,7 +21,6 @@ _NEEDS = {
     "ready": ("plan",),
     "implement": ("plan",),
     "check_commits": ("implement",),
-    "gate": ("implement",),
     "push": ("check_commits",),
     "review": ("push",),
     "checks": ("push",),
@@ -119,16 +118,14 @@ class UnitStepList(BaseModel):
         )
 
     def with_verification(
-        self, position: int, due: Verification, *, gate_enabled: bool, push_enabled: bool
+        self, position: int, due: Verification, *, push_enabled: bool
     ) -> "UnitStepList":
         return self._with_insertions(
-            self._verification_insertions(
-                position, due, gate_enabled=gate_enabled, push_enabled=push_enabled
-            )
+            self._verification_insertions(position, due, push_enabled=push_enabled)
         )
 
     def _verification_insertions(
-        self, position: int, due: Verification, *, gate_enabled: bool, push_enabled: bool
+        self, position: int, due: Verification, *, push_enabled: bool
     ) -> dict[int, tuple[str, ...]]:
         """Reuse scheduled checks on the same changes and fill gaps before delivery."""
         pipeline = self.pipeline
@@ -140,20 +137,15 @@ class UnitStepList(BaseModel):
         )
         for index in range(position, len(pipeline)):
             step = pipeline[index]
-            if Verification.skips(step, gate_enabled=gate_enabled, push_enabled=push_enabled):
+            if Verification.skips(step, push_enabled=push_enabled):
                 continue
-            if step == "gate" and due is Verification.COMMITS:
-                insertions[index] = ("check_commits",)
-                due = Verification.GATE
-            elif step in ("push", "review", "checks") or (step == "done" and index > last_push):
-                required = due.required(
-                    gate_enabled=gate_enabled, push_enabled=push_enabled and step != "push"
-                )
+            if step in ("push", "review", "checks") or (step == "done" and index > last_push):
+                required = due.required(push_enabled=push_enabled and step != "push")
                 if required:
                     insertions[index] = required
                 due = Verification.COMPLETE
-            due = due.after(step, gate_enabled=gate_enabled)
-        required = due.required(gate_enabled=gate_enabled, push_enabled=push_enabled)
+            due = due.after(step)
+        required = due.required(push_enabled=push_enabled)
         if required:
             insertions[len(pipeline)] = required
         return insertions
@@ -176,7 +168,6 @@ class UnitStepList(BaseModel):
         insertions = before._verification_insertions(
             state.next_position,
             state.verification,
-            gate_enabled=state.gate_enabled,
             push_enabled=state.push_enabled,
         )
         if not insertions:
@@ -203,10 +194,7 @@ class UnitStepList(BaseModel):
             previous = state.pipeline[position : position + 1]
             following = self.pipeline[position : position + 1]
             if previous != following or (
-                following
-                and Verification.skips(
-                    following[0], gate_enabled=state.gate_enabled, push_enabled=state.push_enabled
-                )
+                following and Verification.skips(following[0], push_enabled=state.push_enabled)
             ):
                 state.pause_changed.set()
         state.pipeline = self.pipeline

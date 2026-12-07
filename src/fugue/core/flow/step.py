@@ -44,7 +44,7 @@ class Step[StateT, DepsT: FlowDeps[Any], ResultT](BaseNode[StateT, DepsT, Result
     @classmethod
     def parts(cls, config: Any) -> tuple[str, ...]:
         """The parts the step is made of, when it has some that are known before it runs, such as
-        the checks of a gate. They are listed under the step in the checklist, and the step
+        the operations of a push. They are listed under the step in the checklist, and the step
         reports each with `PartStarted` and `PartFinished` (see `Step.part`). Only real operations
         are parts: an API call, a git command, an agent job. A step with one has none."""
         return ()

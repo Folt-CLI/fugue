@@ -82,7 +82,7 @@ These rules come from the project's own process documents and still hold.
 
 ## Review reads commits
 
-**Agreed.** The S review reads the diff of the unit's own commits: the head before the unit's run against the head after it. It does not review the rest of the branch. The gate runs on the cumulative state of the branch, which checks the integration of the units for free.
+**Agreed.** The S review reads the diff of the unit's own commits: the head before the unit's run against the head after it. It does not review the rest of the branch. The pull request's checks run on the cumulative state of the branch and verify how the units work together.
 
 ## When a unit fails
 

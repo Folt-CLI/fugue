@@ -27,7 +27,7 @@ Project workflows set `S5: Done` on close.
 ## Who does what
 
 Follow [Testing roles](../testing.md#roles) for children: the implementation agent implements and fixes in a dedicated worktree and does not analyse.
-The orchestrator analyses, runs the gate, commits, pushes and opens PRs; only the developer merges.
+The implementation agent reports the local checks. The orchestrator analyses, commits, pushes and opens PRs. Only the developer merges.
 Give every PR a milestone, an assignee and the project.
 
 ## Components and parents

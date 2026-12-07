@@ -9,12 +9,12 @@ from fugue.core.work.size import Size
 from fugue.core.work.unit.agents import UnitAgents, UnsetAgents
 from fugue.core.work.unit.custom_steps import ScheduledStep
 from fugue.core.work.unit.verification import Verification
-from fugue.models import ChecksResult, GateResult, PullRequest, Ticket
+from fugue.models import ChecksResult, PullRequest, Ticket
 
 
 @dataclass
 class UnitState(WorktreeState):
-    """The unit, the M it belongs to (if any), the worktree it is worked in and how the gate went.
+    """The unit, the M it belongs to (if any), and the worktree it is worked in.
 
     The branch and worktree belong to the `parent`, not to the unit: every unit of an M is a
     commit on the M's branch. A unit with no parent is its own delivery and has its own branch.
@@ -29,7 +29,6 @@ class UnitState(WorktreeState):
 
     parent: Ticket | None = None
     lock: BranchLock | None = None
-    gate: GateResult | None = None
     pull: PullRequest | None = None
     checks: ChecksResult | None = None
     size: Size | None = None
@@ -39,7 +38,6 @@ class UnitState(WorktreeState):
     implementation_position: int = 0
     pause_changed: asyncio.Event | None = None
     schedule_closed: bool = False
-    gate_enabled: bool = True
     push_enabled: bool = True
     verification: Verification = Verification.COMPLETE
     agents: UnitAgents = field(default_factory=UnsetAgents)

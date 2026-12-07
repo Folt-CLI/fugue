@@ -51,7 +51,7 @@ body and release notes.
 
 ## Verify and deliver
 
-The orchestrator runs the [gate](testing.md) in the release worktree:
+The orchestrator runs the [release checks](testing.md#checks-before-commit) in the release worktree.
 
 ```sh
 uv run ruff format --check .

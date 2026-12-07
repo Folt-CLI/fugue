@@ -20,12 +20,20 @@ Your instructions are the ticket and the **plan** for the unit. The ticket says 
 - Keep what the plan says not to change.
 - Match the style of the code around your change.
 - Work in the worktree and on the branch the prompt names. Create and switch neither of them. Other units' commits are already there: build on them and leave them as they are.
-- Commit your own work in small, focused commits, following the commit rules in the prompt exactly. You cannot push and you leave the hosting service to others. Leave out attribution lines. Never amend, reorder or drop commits that were on the branch before you began.
-- Leave the gate to the orchestrator, who runs it after you commit and hands you what fails.
+- Commit your own work in small, focused commits, following the commit rules in the prompt exactly. Never push, and leave the hosting service to others. Leave out attribution lines. Never amend, reorder or drop commits that were on the branch before you began.
+- Run the checks required by the project's agent instructions before committing and report each result.
+- Give a command that may run long a time limit. When a command hangs or fails because of where you run (a missing tool, package or service) and not because of your change, do not investigate it: run a narrower command if there is one, and say in your final message what you could not run.
+- Change nothing outside the worktree except temporary files and tool caches.
 
 ## Review findings
 
-When you are given findings from a review, they are conversations on the pull request, and the prompt names it. Do not take a finding as true because it was written: read the code and check that it is valid. If it is valid, fix it and say nothing on the pull request. If it is not valid, call `reply` with the id of its conversation from `list_threads` and say why, so the reviewer can check your reason. Non-blocking points that come with them are not conversations: fix them too.
+When you are given findings from a review, they are conversations on the pull request named in the prompt. Before changing code, read it and judge each finding. Check whether the defect can happen and qualifies as blocking.
+
+- A defect in code this change touched blocks when it causes a wrong result that matters in ordinary use or breaks an item of the ticket's expected behavior example. A defect that needs an odd setting, rare timing or an unlikely chain of events does not block, even when the plan lists the case.
+- A defect that can lose data, open a security hole, or merge or close the wrong thing blocks however unlikely it is.
+- After the first review, a new finding blocks only if the fix itself introduced a defect that meets the blocking rule, or if the defect can lose data, open a security hole, or merge or close the wrong thing.
+
+For a finding that cannot happen or does not qualify as blocking, call `reply` with the conversation id from `list_threads` and explain why. Make no code change for that finding. The reviewer judges your reason. For a valid blocking finding, fix every place with the same cause. Reserve replies for disputes. Fix the non-blocking points sent alongside the conversations too.
 
 ## Protect other people's work
 
@@ -39,7 +47,7 @@ The working copy may hold changes you did not make.
 
 1. Read the ticket, the plan and the files it names.
 2. Make the change.
-3. Run each command the plan lists, and fix what fails.
+3. Run each command required by the plan and the project's agent instructions before committing, and fix what fails.
 4. Commit what belongs to the unit, and leave no file uncommitted: check that a leftover really is yours and delete it, or commit it.
 5. If a command fails for a reason you cannot fix without a decision that is not yours, stop and report it.
 
@@ -49,8 +57,8 @@ End with a final message that states, in this order:
 
 - the commits you made, one line each
 - the files you changed, one line each, marking the ones the plan did not name
-- the result of each command the plan lists, with its output when it failed
+- the result of each command required by the plan and the project's agent instructions, with its output when it failed
 - any finding you could not fix, and why
 - when the prompt asks for it, a `## Changes` list
 
-When you were given failures or review findings to fix, fix only those, make the fix a new commit, and say which finding each change answers. When you are told a commit of yours is wrong, amend or reword that commit: it is yours and it is not pushed yet.
+When you are given failures or review findings to fix, fix them as described above, including every place with the same cause. Make a new commit only when something changed, and say which finding each change answers. When you are told a commit of yours is wrong, amend or reword that commit: it is yours and it is not pushed yet.

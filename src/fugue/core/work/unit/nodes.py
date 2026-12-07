@@ -26,7 +26,7 @@ from fugue.core.flow import (
     ReadDetails,
     ReadParent,
     ReadTicket,
-    RunGate,
+    RunCommand,
     StartParent,
     Step,
     WaitForChecks,
@@ -93,7 +93,6 @@ class PipelineStep(UnitStep):
                 changed.clear()
                 if position < len(state.pipeline) and Verification.skips(
                     state.pipeline[position],
-                    gate_enabled=state.gate_enabled,
                     push_enabled=state.push_enabled,
                 ):
                     return self.next_at(state, position + 1)
@@ -115,9 +114,7 @@ class PipelineStep(UnitStep):
         state.started = max(state.started, position + 1)
         if node.stage == ImplementNode.stage:
             state.implementation_position = position
-        state.verification = state.verification.after(
-            state.pipeline[position], gate_enabled=state.gate_enabled
-        )
+        state.verification = state.verification.after(state.pipeline[position])
         await node.perform(ctx, name)
         return node.after(state)
 
@@ -476,7 +473,7 @@ class CheckCommitsNode(PipelineStep):
 
 @dataclass
 class FixNode(UnitStep):
-    """Something failed (the gate, the review, the CI): ask whether to go back and fix it. The
+    """Ask whether to go back and fix a failed custom command, review finding or CI check. The
     answer may carry a note for the agent. The status goes back to S3 and the agent works on the
     feedback."""
 
@@ -539,47 +536,6 @@ class ReviewNode(PipelineStep):
 
 
 @dataclass
-class GateNode(PipelineStep):
-    """Run the checks the repository asks for, in the worktree. Every check runs. If one fails,
-    the results go back to the implementation."""
-
-    name = "Run the gate"
-    stage = "gate"
-
-    @classmethod
-    def parts(cls, config: Any) -> tuple[str, ...]:
-        return tuple(config.gate)
-
-    async def act(self, state: UnitState, deps: Deps) -> str:
-        state.reason = ""
-        checks = deps.config.gate
-        if not checks:
-            return "no checks set"
-        worktree = state.worktree
-        if worktree is None:
-            raise FlowError("there is no worktree to run the gate in")
-        state.gate = await RunGate(deps.github, deps.reporter).perform(
-            self.display_name(state.stage_occurrence(self.stage)),
-            checks,
-            worktree.path,
-            timeout=deps.config.gate_timeout,
-        )
-        if state.gate.passed:
-            return f"{len(state.gate.checks)} checks passed"
-        failed = ", ".join(check.name for check in state.gate.failed)
-        state.reason = f"The gate failed: {failed}"
-        state.feedback = "\n\n".join(
-            f"## {check.name}\n`{check.command}` exited {check.exit_code}\n\n"
-            f"{(check.stderr or check.stdout)[-3000:]}"
-            for check in state.gate.failed
-        )
-        return state.reason
-
-    def after(self, state: UnitState) -> Next:
-        return FixNode() if state.reason else super().after(state)
-
-
-@dataclass
 class CustomAgentNode(PipelineStep):
     """Run a work agent with a developer-confirmed instruction."""
 
@@ -602,7 +558,7 @@ class CustomAgentNode(PipelineStep):
 
 @dataclass
 class CustomCommandNode(PipelineStep):
-    """Run one developer-confirmed command with the gate's runner and timeout."""
+    """Run one developer-confirmed command in the worktree."""
 
     name = "Run a custom command"
     step: CustomCommandStep
@@ -612,13 +568,13 @@ class CustomCommandNode(PipelineStep):
         worktree = state.worktree
         if worktree is None:
             raise FlowError("there is no worktree to run the custom command in")
-        result = await RunGate(deps.github, deps.reporter).perform(
+        check = await RunCommand(deps.github, deps.reporter).perform(
             self.step.display_name(state.next_position + 1),
-            {self.step.name: self.step.command},
+            self.step.name,
+            self.step.command,
             worktree.path,
-            timeout=deps.config.gate_timeout,
+            timeout=deps.config.command_timeout,
         )
-        check = result.checks[0]
         if check.passed:
             return check.detail
         state.reason = f"The custom command failed: {check.name}"
@@ -724,7 +680,6 @@ class Finish(BaseNode[UnitState, Deps, WorkResult]):
                 parent=state.parent,
                 status=state.status,
                 worktree=state.worktree,
-                gate=state.gate,
                 pull=state.pull,
             )
         )
@@ -737,7 +692,6 @@ Next = (
     | StartImplementationNode
     | ImplementNode
     | CheckCommitsNode
-    | GateNode
     | CustomAgentNode
     | CustomCommandNode
     | PushNode
@@ -760,7 +714,6 @@ STAGES: dict[str, type[PipelineStep]] = {
     "checks": WaitForChecksNode,
     "done": MarkDoneNode,
     "implement": ImplementNode,
-    "gate": GateNode,
     "review": ReviewNode,
 }
 
@@ -771,7 +724,6 @@ _BUILD = (
     "start_implementation",
     "implement",
     "check_commits",
-    "gate",
     "push",
 )
 
@@ -800,7 +752,6 @@ __all__: list[Any] = [
     "CheckCommitsNode",
     "Finish",
     "FixNode",
-    "GateNode",
     "ImplementNode",
     "LockBranchNode",
     "MarkDoneNode",

@@ -45,7 +45,7 @@ request using the [pull request template](../../.github/PULL_REQUEST_TEMPLATE.md
 ## Keep the stack current
 
 Fetch remote changes, then use `gh stack rebase` to rebase the stack's branches.
-Run the local suite gate in [Testing](testing.md) on every affected branch, then
+The orchestrator runs the [local checks](testing.md#checks-before-commit) on every affected branch, then
 use `gh stack push` only when all pass. It uses per-branch `--force-with-lease`
 checks and is not atomic. Stop and report if
 the local and remote stacks have diverged, a push is rejected, or a rebase

@@ -1,10 +1,11 @@
 """The Codex adapter: runs a job on the OpenAI Codex SDK, which drives the local Codex.
 
-It uses the login Codex already has; Fugue never handles credentials. Access is the Codex
-sandbox: read-only for a job that must not change anything, and workspace-write (the worktree)
-for one that may. Approvals are denied, so an agent that wants more than its sandbox gives is
-refused and goes on without it. Codex has no hook to refuse one command, so what the agent must
-not do (push) rests on the sandbox, and on Fugue's own checks of what it committed.
+It uses the login Codex already has; Fugue never handles credentials. A job that must not change
+anything runs in the read-only sandbox, and a custom step that may write in workspace-write (the
+worktree). The implementation runs with full access, no sandbox: its commands have the network and
+everything the developer's account has. Codex has no hook to refuse one command, so that it does
+not push rests on its instructions and on Fugue's own checks of what it committed. The GitHub token
+is left out of its commands' environment.
 """
 
 import asyncio
@@ -277,6 +278,8 @@ class CodexAdapter(AgentAdapter):
                 }
                 for server in job.servers
             }
+        if job.role is Role.IMPLEMENTATION:
+            config["shell_environment_policy"] = {"set": {"GITHUB_TOKEN": "", "GH_TOKEN": ""}}
         if job.role is Role.CUSTOM:
             config.setdefault("sandbox_workspace_write", {})["network_access"] = False
             config["features"] = dict.fromkeys(_EXTERNAL_FEATURES, False)
@@ -287,7 +290,10 @@ class CodexAdapter(AgentAdapter):
     async def open(self, job: Job, output: Output) -> AgentSession:
         if job.access is Access.READ_TOOLS:
             raise AgentError(f"the {job.name} agent requires tools without command access")
-        sandbox = Sandbox.workspace_write if job.access is Access.WORKTREE else Sandbox.read_only
+        sandbox = Sandbox.read_only
+        if job.access is Access.WORKTREE:
+            full = job.role is Role.IMPLEMENTATION
+            sandbox = Sandbox.full_access if full else Sandbox.workspace_write
         codex = AsyncCodex(CodexConfig(cwd=str(job.cwd)))
         try:
             await _start(codex)

@@ -44,8 +44,8 @@ no implementation.
    changes the plan or scope.
 4. **Review.** Follow the size's review rule in
    [working templates](working/README.md).
-   The orchestrator runs the gate in [Testing](testing.md), then commits in the
-   issue's commit format, pushes and opens the pull request without a further
+   The implementation agent reports the [checks before commit](testing.md#checks-before-commit).
+   The orchestrator commits in the issue's commit format, pushes and opens the pull request without a further
    request. Follow the [review workflow](review.md) and link the issue
    (for example, `Closes #2`). Only the developer merges; an agent merges only when the developer
    tells it to for that pull request. Record requested changes on the ticket
@@ -135,12 +135,12 @@ Establish consistent ticket planning and delivery rules.
 
 Stage only files belonging to the change and review the staged diff before
 committing. When implementation finishes, follow the size's review rule in
-[working templates](working/README.md). The orchestrator runs the gate in
-[Testing](testing.md), then commits, pushes and opens or
+[working templates](working/README.md). The implementation agent reports the
+[checks before commit](testing.md#checks-before-commit). The orchestrator commits, pushes and opens or
 updates the pull request without a further request. After pushing a commit, do
-not rewrite it except for unmerged branches of a stack: rebase separately, run
-the local suite gate in [Testing](testing.md) on every affected branch, then
-push with `--force-with-lease` only when all pass. Stop and report if the local and
+not rewrite it except for unmerged branches of a stack. For a stack, the
+orchestrator rebases separately, runs the [local checks](testing.md#checks-before-commit)
+on every affected branch and pushes with `--force-with-lease` only when all pass. Stop and report if the local and
 remote stacks have diverged. Only the developer merges; an agent merges only
 when the developer instructs it to for that pull request.
 
@@ -179,8 +179,8 @@ Give every pull request a milestone, an assignee and the Fugue project.
 See [ticket planning](ticket-planning.md#at-issue-creation) for ticket metadata.
 
 When implementation finishes, follow the size's review rule in
-[working templates](working/README.md). The orchestrator runs the gate in
-[Testing](testing.md), then commits in the issue format, pushes and
+[working templates](working/README.md). The implementation agent reports the
+[checks before commit](testing.md#checks-before-commit). The orchestrator commits in the issue format, pushes and
 opens or updates the pull request without a further request. Follow
 [Review](review.md) for read-only agent review, posting findings, recording
 requested changes on the ticket and fixing accepted findings on the same

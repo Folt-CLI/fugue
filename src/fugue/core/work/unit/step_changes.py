@@ -103,7 +103,7 @@ class UnitStepChanges:
         if not has_plan and first_plan_or_use != "plan":
             plan = await self._github.artifact.find(self._state.number, PLAN_NAME)
             has_plan = bool(plan or self._state.plan)
-        proposal, gate_enabled, push_enabled = self._prepare(before, requested, has_plan=has_plan)
+        proposal, push_enabled = self._prepare(before, requested, has_plan=has_plan)
         if proposal == before:
             return "There is nothing to change."
         outline = proposal.outline(self._config)
@@ -120,19 +120,17 @@ class UnitStepChanges:
             return "There is nothing to change."
         if self._prepare(before, requested, has_plan=has_plan) != (
             proposal,
-            gate_enabled,
             push_enabled,
         ):
             raise FlowError("The verification needed has changed. Propose the change again.")
         state = self._state
-        state.gate_enabled = gate_enabled
         state.push_enabled = push_enabled
         await proposal.apply(state, self._config, self._run.reporter)
         return "The unit steps were updated."
 
     def _prepare(
         self, before: UnitStepList, requested: UnitStepList, *, has_plan: bool
-    ) -> tuple[UnitStepList, bool, bool]:
+    ) -> tuple[UnitStepList, bool]:
         current = self._current()
         if current != before:
             raise FlowError("The unit step list changed. Read it and propose the change again.")
@@ -140,17 +138,16 @@ class UnitStepChanges:
         state = self._state
         previous = before.pipeline[state.started :]
         remaining = requested.pipeline[state.started :]
-        gate_enabled = "gate" in remaining or (state.gate_enabled and "gate" not in previous)
         push_enabled = "push" in remaining or (state.push_enabled and "push" not in previous)
         if not push_enabled and ("review" in remaining or "checks" in remaining):
             raise FlowError(
                 "Removing the push also requires removing the pending review and checks."
             )
         proposal = requested.with_verification(
-            state.started, state.verification, gate_enabled=gate_enabled, push_enabled=push_enabled
+            state.started, state.verification, push_enabled=push_enabled
         )
         current.check(proposal, started=self._started, has_plan=has_plan)
-        return proposal, gate_enabled, push_enabled
+        return proposal, push_enabled
 
     def _preview(
         self, before: UnitStepList, proposal: UnitStepList, outline: tuple[PlannedStep, ...]
@@ -175,11 +172,7 @@ class UnitStepChanges:
         removed = Counter(step for step in before.steps if isinstance(step, str)) - Counter(
             step for step in proposal.steps if isinstance(step, str)
         )
-        gate_checks = ", ".join(self._config.gate)
         notices = {
-            "gate": f"The removed gate will skip these checks: {gate_checks}."
-            if gate_checks
-            else "The gate being removed has no configured checks.",
             "review": "The removed review will no longer verify the change.",
             "checks": "The run will skip waiting for and verifying these pull request checks.",
         }

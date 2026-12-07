@@ -41,9 +41,7 @@ project_number = 2
 ```
 
 The repository can instead be inferred from its GitHub `origin` remote; the
-Project owner and number are required for workflow commands. The default gate
-runs Python tooling, so configure `policy.gate_commands` for the target repository
-before a run. See [configuration](configuration.md) for all fields, defaults and
+Project owner and number are required for workflow commands. See [configuration](configuration.md) for all fields, defaults and
 storage locations.
 
 Pass the target repository explicitly when running outside its checkout:

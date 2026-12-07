@@ -161,30 +161,20 @@ are stripped and case-folded; blank entries are invalid.
 
 Fugue checks spend after each model call and stops the experiment once it reaches the threshold. The last call can cross the threshold. Fugue runs experiments only when it can isolate the sandbox and enforce the turn limit and spend checks. See [how experiments run](workflow.md#run-an-experiment).
 
+## Custom command steps
+
+`work.command_timeout` sets the time limit for one custom command step in seconds
+(default 1800). Set it in the `[work]` table or with `FUGUE_WORK_COMMAND_TIMEOUT`.
+Fugue ignores legacy `work.gate` and `work.gate_timeout` settings and their
+environment variables.
+
 ## Repository policy
 
 | Field under `[policy]` | Default and meaning |
 | --- | --- |
 | `commit_subject_max` | `72`; positive maximum subject length |
 | `autonomy_profile` | `human`; also accepts `campaign` |
-| `gate_commands` | The argument arrays below |
 | `size_rules` | The per-Size defaults below |
-
-Default gate configuration:
-
-```toml
-[policy]
-gate_commands = [
-  ["uv", "run", "ruff", "format", "--check", "."],
-  ["uv", "run", "ruff", "check", "."],
-  ["uv", "run", "mypy"],
-  ["uv", "run", "pytest"],
-  ["uv", "build"],
-]
-```
-
-Each command is an argument array, not a shell command string. Replace the list
-with the target repository's gate; required tools must already be installed.
 
 | Size | `analysis` | `review` | `max_components` | `selection` |
 | --- | --- | --- | --- | --- |

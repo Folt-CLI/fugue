@@ -13,8 +13,8 @@ For developing Fugue under `prompt.md` only:
   as an **autonomous orchestrator decision**.
 - The implementation agent implements and fixes; a separate reviewer session
   reviews read-only. The orchestrator does not write application code.
-- The orchestrator may authorize and execute merges after the gate, CI and clean required
-  review. Record authorization against the exact head SHA; any new commit
+- The orchestrator may authorize and execute merges after the local checks and CI pass and the required
+  review is clean. Record authorization against the exact head SHA; any new commit
   invalidates it. No blanket auto-merge is enabled.
 - Real consent, missing credentials, billing and provider restrictions remain
   genuine blockers.
@@ -74,11 +74,23 @@ For ordinary developer decisions and merge rules below, apply the
   Use roles: orchestrator, implementation agent, reviewer. Provider names belong
   only in configuration, code, tests and product documentation.
 
+- The implementation agent runs `uv sync` in a new worktree. Before
+  committing, it runs these checks and reports each result.
+
+  ```sh
+  uv run ruff format --check .
+  uv run ruff check .
+  uv run mypy
+  uv run pytest
+  uv build
+  ```
+
 - When implementation finishes, follow the size's review rule in
-  [working templates](docs/dev/working/README.md). The orchestrator runs the
-  gate in [Testing](docs/dev/testing.md), then commits in the issue format,
-  pushes and opens or updates the PR without another request. Only the developer
-  merges; an agent merges only when instructed for that PR as the developer
+  [working templates](docs/dev/working/README.md). After the implementation
+  agent reports the [checks before commit](docs/dev/testing.md#checks-before-commit),
+  the orchestrator commits in the issue format, pushes and opens or updates the
+  PR without another request. Only the developer merges; an agent merges
+  only when instructed for that PR as the developer
   last saw it. If the Git branch changes afterwards, including conflict
   resolution or new Git commits, the instruction lapses: stop when checks are
   green and ask again. Never chain cleanup after a merge command that may have
