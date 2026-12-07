@@ -41,7 +41,11 @@ class WaitForChecks(Action):
             if checks and all(check.outcome != "running" for check in checks):
                 return ChecksResult(checks=tuple(checks))
             if waited >= timeout:
-                raise FlowError(f"the checks on {sha[:7]} did not finish in {timeout:.0f} seconds")
+                message = f"the checks on {sha[:7]} did not finish in {timeout:.0f} seconds"
+                running = ", ".join(check.name for check in checks if check.outcome == "running")
+                if running:
+                    message = f"{message}: {running}"
+                raise FlowError(message)
             summary = self._summary(checks)
             if summary != last:
                 last = summary

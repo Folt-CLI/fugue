@@ -4,6 +4,7 @@ from fugue.core.flow.actions.action import Action
 from fugue.core.flow.actions.ask_to_fix import AskToFix
 from fugue.core.flow.actions.check_closable import CheckClosable
 from fugue.core.flow.actions.check_no_units import CheckNoUnits
+from fugue.core.flow.actions.check_ready_to_merge import CheckReadyToMerge, ReadyToMerge
 from fugue.core.flow.actions.check_unit_done import CheckUnitDone
 from fugue.core.flow.actions.check_units_done import CheckUnitsDone, UnitsCheck
 from fugue.core.flow.actions.close_developed import CloseDeveloped
@@ -31,6 +32,7 @@ __all__ = [
     "AskToFix",
     "CheckClosable",
     "CheckNoUnits",
+    "CheckReadyToMerge",
     "CheckUnitDone",
     "CheckUnitsDone",
     "CloseDeveloped",
@@ -49,6 +51,7 @@ __all__ = [
     "ReadDetails",
     "ReadParent",
     "ReadTicket",
+    "ReadyToMerge",
     "RecordAnswer",
     "RunGate",
     "StartParent",
