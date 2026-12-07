@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from githubkit.exception import RequestError
 from pydantic_graph import End, GraphRunContext
 
 from fugue.core.flow import (
@@ -26,9 +27,26 @@ from fugue.core.reporting import Message, PullRequestReady
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.delivery.state import DeliveryState
 from fugue.core.work.result import WorkResult
+from fugue.errors import FlowError, GitHubError
 
 Deps = FlowDeps[WorkConfig]
 Context = GraphRunContext[DeliveryState, Deps]
+
+
+async def _check_done(state: DeliveryState, deps: Deps) -> None:
+    config = deps.config
+    ticket = state.read_ticket
+    if state.kind is DeliveryKind.M:
+        state.units = await CheckUnitsDone(deps.github, deps.reporter).perform(
+            ticket, field=config.status_field, done=config.done_status
+        )
+        state.closing = [(unit, config.unit_disposition) for unit in state.units.counted]
+    else:
+        await CheckUnitDone(deps.github, deps.reporter).perform(
+            ticket, field=config.status_field, done=config.done_status
+        )
+        state.closing = []
+    state.closing.append((ticket, config.parent_disposition))
 
 
 class DeliveryStep(Step[DeliveryState, Deps, WorkResult]):
@@ -101,20 +119,8 @@ class CheckDoneNode(DeliveryStep):
     name = "Check the work is Done"
 
     async def act(self, state: DeliveryState, deps: Deps) -> str:
-        config = deps.config
-        ticket = state.read_ticket
-        if state.kind is DeliveryKind.M:
-            state.units = await CheckUnitsDone(deps.github, deps.reporter).perform(
-                ticket, field=config.status_field, done=config.done_status
-            )
-            state.closing = [(unit, config.unit_disposition) for unit in state.units.counted]
-        else:
-            await CheckUnitDone(deps.github, deps.reporter).perform(
-                ticket, field=config.status_field, done=config.done_status
-            )
-            state.closing = []
-        state.closing.append((ticket, config.parent_disposition))
-        return config.done_status
+        await _check_done(state, deps)
+        return deps.config.done_status
 
     async def run(self, ctx: Context) -> CheckClosableNode:
         await self.execute(ctx)
@@ -234,11 +240,12 @@ class CloseDeliveredNode(DeliveryStep):
 
     @classmethod
     def parts(cls, config: WorkConfig) -> tuple[str, ...]:
-        return CloseDelivered.PARTS
+        return CheckUnitsDone.PARTS + CheckUnitDone.PARTS + CloseDelivered.PARTS
 
     async def act(self, state: DeliveryState, deps: Deps) -> str:
         config = deps.config
         assert state.pull is not None and state.kind is not None
+        await _check_done(state, deps)
         updated = await CloseDelivered(deps.github, deps.reporter).perform(
             state.pull,
             state.read_ticket,
@@ -259,12 +266,20 @@ class CloseDeliveredNode(DeliveryStep):
     async def _already_delivered(self, state: DeliveryState, deps: Deps) -> bool:
         field = deps.config.disposition_field
         for ticket, disposition in state.closing:
-            current = await deps.github.issue.get(ticket.number)
-            is_m = state.kind is DeliveryKind.M and ticket.number == state.number
-            if current.state != "closed" or (current.state_reason == "not_planned" and not is_m):
-                return False
+            try:
+                current = await deps.github.issue.get(ticket.number)
+                is_m = state.kind is DeliveryKind.M and ticket.number == state.number
+                if current.state != "closed" or (
+                    current.state_reason == "not_planned" and not is_m
+                ):
+                    return False
 
-            item = await deps.github.project.item(ticket.number, columns=(field,))
+                item = await deps.github.project.item(ticket.number, columns=(field,))
+            except (GitHubError, RequestError) as error:
+                reason = str(error) or type(error).__name__
+                raise FlowError(
+                    f"Delivery completion could not be verified for #{ticket.number}: {reason}"
+                ) from error
             fields = {key.casefold(): value for key, value in item.fields.items()}
             if fields.get(field.casefold(), "").casefold() != disposition.casefold():
                 return False

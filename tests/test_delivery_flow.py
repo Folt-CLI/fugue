@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import pygit2
 import pytest
+from githubkit.exception import RequestTimeout
+from httpx2 import ReadTimeout, Request
 
 from fugue.core.github import Github
 from fugue.core.gitops import BranchLock, Repository
@@ -27,17 +29,23 @@ NOW = datetime(2026, 12, 1, tzinfo=UTC)
 URL = "https://github.com/Folt-CLI/fugue"
 APPROVAL = "Approve the merge?"
 MERGE_CHECKPOINT = "Continue with “Merge the pull request”?"
+CLOSE_CHECKPOINT = "Continue with “Close the delivered tickets”?"
 ALREADY_DELIVERED = f"#{M} is already delivered"
 
 
 class Developer(SilentReporter):
     def __init__(
-        self, *, decline: str | None = None, on_approval: Callable[[], None] | None = None
+        self,
+        *,
+        decline: str | None = None,
+        on_approval: Callable[[], None] | None = None,
+        on_close: Callable[[], None] | None = None,
     ) -> None:
         self.asked: list[Ask] = []
         self.messages: list[str] = []
         self.decline = decline
         self.on_approval = on_approval
+        self.on_close = on_close
 
     async def report(self, event: Event) -> None:
         if isinstance(event, Message):
@@ -48,6 +56,8 @@ class Developer(SilentReporter):
         self.asked.append(question)
         if question.text == APPROVAL and self.on_approval is not None:
             self.on_approval()
+        if question.text == CLOSE_CHECKPOINT and self.on_close is not None:
+            self.on_close()
         decline = self.decline is not None and question.text.endswith(self.decline)
         return Answer(values=("no" if decline else "yes",))
 
@@ -151,8 +161,11 @@ class Delivery:
     def set_field(self, number: int, field: str, value: str) -> None:
         assert self.pull.state == "merged"
         self.writes.append((number, field, value))
-        assert field == "Disposition"
-        self.dispositions[number] = value
+        if field == "Status":
+            self.status[number] = value
+        else:
+            assert field == "Disposition"
+            self.dispositions[number] = value
 
     def close(self, number: int) -> None:
         assert self.pull.state == "merged"
@@ -341,6 +354,31 @@ def test_merged_with_unfinished_unit_refused(delivery: Delivery) -> None:
     delivery.assert_no_ticket_writes()
 
 
+@pytest.mark.parametrize("already_merged", [True, False], ids=["already-merged", "just-merged"])
+@pytest.mark.parametrize("number", [M, FIRST], ids=["m", "standalone"])
+def test_unit_no_longer_done_at_closing_checkpoint(
+    delivery: Delivery, already_merged: bool, number: int
+) -> None:
+    if number == FIRST:
+        delivery.pull = delivery.pull.model_copy(update={"head": f"task/{FIRST}-ticket-{FIRST}"})
+    if already_merged:
+        delivery.merge(PULL, HEAD)
+    unit = SECOND if number == M else FIRST
+
+    def change_status() -> None:
+        delivery.status[unit] = delivery.config.started_status
+
+    developer = Developer(on_close=change_status)
+    reason = rf"units that are not .*#{unit}" if number == M else rf"#{unit} is not"
+    with pytest.raises(FlowError, match=reason):
+        delivery.run(developer, number=number)
+
+    assert developer.questions[-1] == CLOSE_CHECKPOINT
+    assert delivery.pull.state == "merged"
+    delivery.assert_no_ticket_writes()
+    assert delivery.lock.holder() is None
+
+
 def test_rerun_closes_only_what_is_left(delivery: Delivery) -> None:
     def close(number: int) -> None:
         if number == SECOND:
@@ -389,6 +427,41 @@ def test_rerun_after_delivery_changes_nothing(delivery: Delivery) -> None:
     assert delivery.writes == previous_writes
     delivery.github.pr.comment.assert_awaited_once()
     delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
+
+
+@pytest.mark.parametrize("read", ["issue", "project"])
+def test_rerun_reports_when_delivery_cannot_be_verified(delivery: Delivery, read: str) -> None:
+    delivery.run(Developer(), auto=True)
+    previous_writes = list(delivery.writes)
+    developer = Developer()
+    timeout = RequestTimeout(ReadTimeout("", request=Request("GET", URL)))
+
+    if read == "issue":
+
+        def get(number: int) -> Ticket:
+            if number == SECOND and "Nothing was left to close" in developer.messages:
+                raise timeout
+            return delivery.tickets[number]
+
+        delivery.github.issue.get.side_effect = get
+    else:
+
+        def item(number: int, *, columns: tuple[str, ...]) -> ProjectItem:
+            if number == SECOND and columns == ("Disposition",):
+                raise timeout
+            return delivery.item(number, columns=columns)
+
+        delivery.github.project.item.side_effect = item
+
+    with pytest.raises(
+        FlowError, match=rf"Delivery completion could not be verified for #{SECOND}: RequestTimeout"
+    ):
+        delivery.run(developer, auto=True)
+
+    assert "Nothing was left to close" in developer.messages
+    assert ALREADY_DELIVERED not in developer.messages
+    assert delivery.writes == previous_writes
+    assert delivery.lock.holder() is None
 
 
 @pytest.mark.parametrize(
