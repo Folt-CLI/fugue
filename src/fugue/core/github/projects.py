@@ -153,7 +153,7 @@ class Projects(Area):
             return FieldChange(
                 issue=issue, field=target.name, value=item.fields.get(target.name, value)
             )
-        item = await self._write(issue, number, target, self._encode(target, value))
+        item = await self._write(issue, number, target, self.encode_value(target, value))
         return FieldChange(
             issue=issue, field=target.name, value=item.fields.get(target.name, value)
         )
@@ -249,7 +249,7 @@ class Projects(Area):
         raise GitHubError(f"the project has no field {name!r}. Fields: {known}")
 
     @staticmethod
-    def _encode(field: ProjectField, value: str) -> Any:
+    def encode_value(field: ProjectField, value: str) -> Any:
         """The value as GitHub wants it for this kind of field."""
         if field.type == "single_select":
             option = field.option(value)

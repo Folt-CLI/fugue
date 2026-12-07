@@ -159,6 +159,21 @@ def test_only_needed_values(github: MagicMock) -> None:
     assert check(github, [(ticket(301), "Merged")]) is None
 
 
+@pytest.mark.parametrize("name", ["Disposition", "Status"])
+def test_unsupported_project_field_type(github: MagicMock, name: str) -> None:
+    github.project.fields.return_value = [
+        field.model_copy(update={"type": "multi_select"}) if field.name == name else field
+        for field in github.project.fields.return_value
+    ]
+
+    with pytest.raises(FlowError) as raised:
+        check(github, [(ticket(301), "Merged")])
+
+    assert str(raised.value) == (
+        f"Delivery cannot close its tickets: {name} is a multi_select field and cannot be set here"
+    )
+
+
 def test_issue_field_option_case(github: MagicMock) -> None:
     github.field.find.side_effect = [
         IssueField(id=1, name="Disposition", data_type="single_select", options=("developed",)),

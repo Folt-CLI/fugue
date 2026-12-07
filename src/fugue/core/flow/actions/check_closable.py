@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from githubkit.exception import RequestError
 
 from fugue.core.flow.actions.action import Action
+from fugue.core.github.projects import Projects
 from fugue.errors import FlowError, GitHubError
 from fugue.models import ProjectField, Ticket
 
@@ -53,6 +54,13 @@ class CheckClosable(Action):
                     )
                     if not present:
                         problems.append(f"{field.name} has no value {value!r}")
+                    elif issue_field is None:
+                        try:
+                            Projects.encode_value(field, value)
+                        except GitHubError as error:
+                            problem = str(error)
+                            if problem not in problems:
+                                problems.append(problem)
 
         async with self.part(self.PARTS[1]):
             for ticket, _ in tickets:
