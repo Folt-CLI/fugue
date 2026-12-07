@@ -4,6 +4,7 @@ import re
 from collections.abc import Sequence
 from typing import Any, Literal
 
+from githubkit.exception import RequestFailed
 from githubkit.utils import UNSET
 
 from fugue.core.github.area import Area
@@ -166,6 +167,26 @@ class PullRequests(Area):
                 self._owner, self._name, number, merge_method=method
             )
         return await self.get(number)
+
+    async def merge_at(self, number: int, sha: str) -> None:
+        """Request a merge commit once, with GitHub checking the approved head SHA."""
+        try:
+            await self._github.single_attempt_client.rest.pulls.async_merge(
+                self._owner, self._name, number, merge_method="merge", sha=sha
+            )
+        except RequestFailed as error:
+            status = error.response.status_code
+            if status >= 500:
+                raise
+            try:
+                body = error.response.json()
+            except ValueError:
+                body = None
+            message = body.get("message") if isinstance(body, dict) else None
+            reason = f": {message}" if isinstance(message, str) and message else ""
+            raise GitHubError(
+                f"GitHub refused to merge {self._slug}#{number} (HTTP {status}){reason}"
+            ) from error
 
     async def checks(self, number: int, *, sha: str | None = None) -> Sequence[Check]:
         """The check runs on a commit of the pull request: `sha`, or its current head."""

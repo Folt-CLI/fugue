@@ -13,6 +13,7 @@ from fugue.core.flow.actions.create_tickets import CreateTickets, NewTicket
 from fugue.core.flow.actions.decide_delivery import DecideDelivery, DeliveryKind
 from fugue.core.flow.actions.gather_builds_on import GatherBuildsOn
 from fugue.core.flow.actions.lock_branch import LockBranch
+from fugue.core.flow.actions.merge_approved_head import MergeApprovedHead
 from fugue.core.flow.actions.move_status import MoveStatus
 from fugue.core.flow.actions.open_pull_request import OpenPullRequest
 from fugue.core.flow.actions.prepare_branch import PrepareBranch
@@ -42,6 +43,7 @@ __all__ = [
     "DeliveryKind",
     "GatherBuildsOn",
     "LockBranch",
+    "MergeApprovedHead",
     "MoveStatus",
     "NewTicket",
     "OpenPullRequest",
