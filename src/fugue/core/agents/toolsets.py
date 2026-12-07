@@ -35,6 +35,7 @@ PROVIDERS = re.compile(
 )
 BLOCKING = "**Blocking**"
 """What a review comment starts with when it is a blocking finding. Fugue adds it."""
+BLOCKING_MARKER = re.compile(r"^\s*(?:\*\*Blocking(?:\*\*:?|[.:]\*\*)|Blocking[.:])\s*", re.I)
 
 
 class InlineComment(BaseModel):
@@ -141,7 +142,10 @@ class PullTools:
         if verdict == "request_changes" and not found:
             raise ValueError("request_changes needs a comment for each blocking finding")
         return [
-            ReviewComment(path=c.path, line=c.line, body=f"{BLOCKING}: {c.body}") for c in found
+            ReviewComment(
+                path=c.path, line=c.line, body=f"{BLOCKING}: {BLOCKING_MARKER.sub('', c.body)}"
+            )
+            for c in found
         ]
 
     @staticmethod
