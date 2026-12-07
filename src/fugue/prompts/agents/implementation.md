@@ -27,7 +27,13 @@ Your instructions are the ticket and the **plan** for the unit. The ticket says 
 
 ## Review findings
 
-When you are given findings from a review, they are conversations on the pull request, and the prompt names it. Do not take a finding as true because it was written: read the code and check that it is valid. If it is valid, fix it and say nothing on the pull request. If it is not valid, call `reply` with the id of its conversation from `list_threads` and say why, so the reviewer can check your reason. Non-blocking points that come with them are not conversations: fix them too.
+When you are given findings from a review, they are conversations on the pull request named in the prompt. Before changing code, read it and judge each finding. Check whether the defect can happen and qualifies as blocking.
+
+- A defect in code this change touched blocks when it causes a wrong result that matters in ordinary use or breaks an item of the ticket's expected behavior example. A defect that needs an odd setting, rare timing or an unlikely chain of events does not block, even when the plan lists the case.
+- A defect that can lose data, open a security hole, or merge or close the wrong thing blocks however unlikely it is.
+- After the first review, a new finding blocks only if the fix itself introduced a defect that meets the blocking rule, or if the defect can lose data, open a security hole, or merge or close the wrong thing.
+
+For a finding that cannot happen or does not qualify as blocking, call `reply` with the conversation id from `list_threads` and explain why. Make no code change for that finding. The reviewer judges your reason. For a valid blocking finding, fix every place with the same cause. Reserve replies for disputes. Fix the non-blocking points sent alongside the conversations too.
 
 ## Protect other people's work
 
@@ -55,4 +61,4 @@ End with a final message that states, in this order:
 - any finding you could not fix, and why
 - when the prompt asks for it, a `## Changes` list
 
-When you were given failures or review findings to fix, fix only those, make the fix a new commit, and say which finding each change answers. When you are told a commit of yours is wrong, amend or reword that commit: it is yours and it is not pushed yet.
+When you are given failures or review findings to fix, fix them as described above, including every place with the same cause. Make a new commit only when something changed, and say which finding each change answers. When you are told a commit of yours is wrong, amend or reword that commit: it is yours and it is not pushed yet.

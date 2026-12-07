@@ -4,18 +4,19 @@
 
 **Agreed.** The developer switched to blocking and non-blocking: "we have 2 discoveries, BLOCKING, NON_BLOCKING. Blocking means an issue that is very obvious and breaking, non-blocking means that its a very thin edge case and it can be handled at a later date, this doesn't mean we forget it, it has to be made into a ticket." There is no limit on review rounds: "Review doesn't have strict limits".
 
-**Blocking.** A confirmed defect in code the unit touched, which is obvious and breaks something: a wrong result that matters (lost data, a security hole, incorrect output, a crash in normal operation), reachable in a scenario of the ticket or in ordinary use. The reviewer gives the steps and inputs that reproduce it. At most three per round, ranked. Blocking findings go back to the implementer. Then the gate runs, then the review runs again.
+**Blocking.** A defect in code the unit touched blocks if it causes a wrong result that matters in ordinary use or breaks an item of the ticket's expected behavior example. An odd setting, rare timing or an unlikely chain of events keeps a defect from blocking even when the plan lists the case. A defect that can lose data, open a security hole, or merge or close the wrong thing blocks however unlikely it is. After the first review, only defects introduced by the fix that meet this rule and defects with those severe consequences can block as new findings. The reviewer gives the steps and inputs that trigger each defect. At most three per round, ranked. Blocking findings go back to the implementer. Then the gate runs, then the review runs again.
 
 **Non-blocking.** A thin issue that can wait, possibly for a later release. At most five per round. They never stop a unit, and they are never forgotten.
 
 ## Who reviews what
 
 - Only an S is reviewed. An XS is not, so it never produces findings.
-- The reviewer reads the unit's commits only, with the ticket, the plan and the diff as given. It reads the code with read-only commands and posts its blocking findings on the pull request through Fugue's tools. The checks have not run yet when it reviews, so it leaves them out; a failed check goes back to the implementation with its log.
+- The reviewer reads the unit's commits with the ticket, the M ticket's Solution when available, the plan and the diff. It leaves out anything another unit guarantees under the M's constraints. The review input marks a later review when the run has already reviewed the unit or an open blocking conversation belongs to it. It reads the code with read-only commands and posts its blocking findings on the pull request through Fugue's tools. The checks have not run yet when it reviews, so it leaves them out; a failed check goes back to the implementation with its log.
 - It reports only what the project's lints and the gate would not catch.
-- It verifies each finding before reporting it: confirmed (name the inputs and quote the line), plausible (a real mechanism with an uncertain trigger, reported as non-blocking), or refuted (dropped).
+- It verifies each finding before reporting it. For a confirmed defect, it names the inputs and quotes the line. A real mechanism with an uncertain trigger is plausible and non-blocking unless it can lose data, open a security hole, or merge or close the wrong thing. It drops refuted findings.
 - It does not repeat a finding that was rejected, unless it can show the reason does not hold.
-- A change that no scenario needs, in files the plan did not name, is reported as scope creep: non-blocking unless it breaks something.
+- A change that no scenario needs, in files the plan did not name, is reported as scope creep. It blocks only under the blocking rule.
+- One finding names every place with the same cause as `path:line`. A blocking finding is anchored on a changed line, and a non-blocking finding is a single bullet on one line.
 - A finding about something outside the unit's diff is not part of the review. It is reported separately, so it can become an Incident.
 
 ## Two kinds of non-blocking finding
@@ -54,7 +55,7 @@ The record: one short comment on the unit's ticket listing what was deferred ("D
 
 ## The two agents talk on the pull request
 
-**Built.** The pull request's conversations are the chat. The implementation does not take a finding as true: it checks it, and fixes it without a word when it is valid. When it is not valid it replies under the finding with the reason, so the reviewer can check it. On the next round the reviewer reads each open finding against the new code, resolves the ones that are fixed, and judges each reason: if it holds it agrees and resolves, and if not it answers and leaves the conversation open. The reviewer's replies come from the reviewer app and the implementation's from the account of the token, so the two sides can be told apart. Resolving uses the account of the token, because GitHub refuses it to the app with its present permissions.
+**Built.** The pull request's conversations are the chat. Before changing code, the implementation checks whether each finding can happen and qualifies as blocking. For a valid blocking finding it fixes every place with the same cause. For a finding that fails either check it replies with the reason and changes no code for that finding. On the next round the reviewer reads each open finding against the new code and resolves the ones that are fixed. It judges each dispute. If the reason holds, it agrees and resolves the conversation. Otherwise it answers and leaves the conversation open. The reviewer's replies come from the reviewer app and the implementation's from the account of the token, so the two sides can be told apart. Resolving uses the account of the token, because GitHub refuses it to the app with its present permissions.
 
 ## Later: triage
 
