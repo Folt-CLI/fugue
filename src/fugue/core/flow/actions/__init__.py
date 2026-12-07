@@ -3,6 +3,7 @@
 from fugue.core.flow.actions.action import Action
 from fugue.core.flow.actions.ask_to_fix import AskToFix
 from fugue.core.flow.actions.check_no_units import CheckNoUnits
+from fugue.core.flow.actions.check_units_done import CheckUnitsDone, UnitsCheck
 from fugue.core.flow.actions.close_developed import CloseDeveloped
 from fugue.core.flow.actions.create_tickets import CreateTickets, NewTicket
 from fugue.core.flow.actions.decide_delivery import DecideDelivery, DeliveryKind
@@ -20,7 +21,6 @@ from fugue.core.flow.actions.read_ticket import ReadTicket
 from fugue.core.flow.actions.record_answer import RecordAnswer
 from fugue.core.flow.actions.run_gate import RunGate
 from fugue.core.flow.actions.start_parent import StartParent
-from fugue.core.flow.actions.units_left import UnitsLeft
 from fugue.core.flow.actions.wait_for_checks import WaitForChecks
 from fugue.core.flow.actions.write_section import WriteSection
 
@@ -28,6 +28,7 @@ __all__ = [
     "Action",
     "AskToFix",
     "CheckNoUnits",
+    "CheckUnitsDone",
     "CloseDeveloped",
     "CreateTickets",
     "DecideDelivery",
@@ -47,7 +48,7 @@ __all__ = [
     "RecordAnswer",
     "RunGate",
     "StartParent",
-    "UnitsLeft",
+    "UnitsCheck",
     "WaitForChecks",
     "WriteSection",
 ]

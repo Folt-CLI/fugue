@@ -1,7 +1,5 @@
 """Check the tickets linked as blockers."""
 
-import re
-
 from fugue.core.flow.actions.action import Action
 from fugue.core.reporting import Message
 from fugue.errors import FlowError, GitHubError
@@ -72,11 +70,3 @@ class ReadBlockers(Action):
             )
             return None
         return item.fields.get(status_field)
-
-    def _reference(self, ticket: Ticket) -> str:
-        """`#N` for a ticket of this repository, `owner/repo#N` for one of another, because a bare
-        number would point to a different ticket there."""
-        match = re.match(r"https://[^/]+/([^/]+/[^/]+)/", ticket.url)
-        if match is None or match.group(1).casefold() == self.github.slug.casefold():
-            return f"#{ticket.number}"
-        return f"{match.group(1)}#{ticket.number}"

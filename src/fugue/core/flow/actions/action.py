@@ -1,7 +1,10 @@
 """The base of the reusable pieces of a flow."""
 
+import re
+
 from fugue.core.github import Github
 from fugue.core.reporting import Part, Reporter
+from fugue.models import Ticket
 
 
 class Action:
@@ -20,3 +23,11 @@ class Action:
         """A real operation of the step this action runs in, reported as a part of it. Name it in
         the action's `PARTS` too, so the step can list it before it runs."""
         return Part(self.reporter, name)
+
+    def _reference(self, ticket: Ticket) -> str:
+        """`#N` for a ticket of this repository, `owner/repo#N` for one of another, because a bare
+        number would point to a different ticket there."""
+        match = re.match(r"https://[^/]+/([^/]+/[^/]+)/", ticket.url)
+        if match is None or match.group(1).casefold() == self.github.slug.casefold():
+            return f"#{ticket.number}"
+        return f"{match.group(1)}#{ticket.number}"
