@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from githubkit.exception import RequestError, RequestTimeout
-from httpx import ReadTimeout
+from httpx2 import ReadTimeout
 
 from fugue.core.flow import CheckUnitsDone, UnitsCheck
 from fugue.core.github import Github
@@ -278,7 +278,7 @@ def test_empty_status(github: MagicMock, fields: dict[str, str], done: str) -> N
         (RequestTimeout(ReadTimeout("")), "RequestTimeout"),
     ],
 )
-def test_network_error(github: MagicMock, error: RequestError, reason: str) -> None:
+def test_network_error(github: MagicMock, error: Exception, reason: str) -> None:
     github.issue.sub_issues.return_value = [ticket(301), ticket(302)]
     github.project.item.side_effect = [error, project_item(302, {"Status": "S0: To Do"})]
 
