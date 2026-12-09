@@ -14,12 +14,17 @@ class PullBody:
     """
 
     HEADING = "## Units"
+    _CLOSING_KEYWORD = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b", re.IGNORECASE)
 
-    @staticmethod
-    def title(owner: Ticket) -> str:
+    @classmethod
+    def _neutralise_title(cls, title: str) -> str:
+        return cls._CLOSING_KEYWORD.sub(lambda match: match[0][0] + "\u200b" + match[0][1:], title)
+
+    @classmethod
+    def title(cls, owner: Ticket) -> str:
         """`Feature[#5]: <the M's title>`, or `Task[#7]: <the unit's title>` for a unit that
         stands alone."""
-        return f"{owner.issue_type}[#{owner.number}]: {owner.title}"
+        return f"{owner.issue_type}[#{owner.number}]: {cls._neutralise_title(owner.title)}"
 
     @classmethod
     def empty(cls, owner: Ticket, unit: Ticket) -> str:
@@ -32,9 +37,9 @@ class PullBody:
     @classmethod
     def with_unit(cls, body: str, unit: Ticket) -> str:
         """The body with the unit listed. A unit already listed is left as it is."""
-        line = f"- #{unit.number} {unit.title}"
         if re.search(rf"^- #{unit.number}\b", body, re.MULTILINE):
             return body
+        line = f"- #{unit.number} {cls._neutralise_title(unit.title)}"
         if cls.HEADING not in body:
             body = f"{body.rstrip()}\n\n{cls.HEADING}\n\n" if body.strip() else f"{cls.HEADING}\n\n"
         head, _, rest = body.partition(cls.HEADING)
