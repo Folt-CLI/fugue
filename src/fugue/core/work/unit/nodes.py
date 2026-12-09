@@ -517,7 +517,8 @@ class ReviewNode(PipelineStep):
                 await deps.reporter.report(
                     Message(
                         text=f"{len(review.non_blocking)} non-blocking findings to file later "
-                        f"(filing them is not built yet)",
+                        f"(filing them is not built yet):\n"
+                        + "\n".join(f"- {finding}" for finding in review.non_blocking),
                         level="warning",
                     )
                 )

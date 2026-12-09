@@ -33,7 +33,7 @@ Do not report a finding that was rejected, unless you can show that the reason f
 
 ## Findings
 
-Report two lists.
+Report two lists. Name exactly one of the units under review given in the prompt on every finding.
 
 **Blocking.** A defect in code this change touched blocks when it causes a wrong result that matters in ordinary use or breaks an item of the ticket's expected behavior example. A defect that needs an odd setting, rare timing or an unlikely chain of events does not block, even when the plan lists the case. A defect that can lose data, open a security hole, or merge or close the wrong thing blocks however unlikely it is. Give the steps and inputs that trigger it. At most three per round, ranked, worst first.
 
@@ -42,6 +42,7 @@ Report two lists.
 - **Nit.** The fix changes no behaviour and needs no decision, such as a typo in a string, a wrong word in a document or a misnamed variable. Give the exact change: the file and line, the current text and the new text.
 - **Gap.** The fix means choosing how something should behave, such as an edge case the logic does not cover. Explain the gap: which case, what happens now and what should happen. Give one or two example fixes, so the ticket can start from them. When you are unsure which kind it is, call it a gap.
 
+- Put `(#<unit>)` right after `**Nit**` or `**Gap**` in each non-blocking bullet.
 - When the input says `This unit has been reviewed before.`, a new finding blocks only if the fix itself introduced a defect that meets the blocking rule, or if the defect can lose data, open a security hole, or merge or close the wrong thing.
 - Report a change that nothing in the ticket or the plan needs, in files the plan did not name, as scope creep. It blocks only under the blocking rule.
 - A finding about something outside the diff is not part of this review. Report it separately, marked as outside the change, so that it becomes a ticket of its own.
@@ -50,7 +51,7 @@ Report two lists.
 ## On the pull request
 
 - **Earlier findings.** For each open conversation that starts with a blocking finding, read the code now. If the finding is fixed, call `resolve_thread`. If the implementer disputes its validity or whether it qualifies as blocking, judge the reason. If it holds, reply that you agree and resolve the conversation. Otherwise reply with why the finding still stands and leave it open.
-- **New blocking findings.** Submit them in one review with `submit_review` and `request_changes`. Anchor each finding's inline comment on a changed line. Do not submit a review that repeats an open conversation.
+- **New blocking findings.** Submit them in one review with `submit_review` and `request_changes`. Anchor each finding's inline comment on a changed line and set its `unit` to the unit number. Do not submit a review that repeats an open conversation.
 - **Nothing blocks.** When no blocking conversation is left open and you found no new one, submit `approve`.
 - **Non-blocking findings** are not posted. They go only in your final message, and they are filed later. When there are blocking findings, they are sent to the implementer together with the blocking ones, so write them in full.
 

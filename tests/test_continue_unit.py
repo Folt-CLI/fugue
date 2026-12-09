@@ -13,7 +13,7 @@ import pytest
 from fugue.core.agents import AgentRunner, Job, Prompts, Role
 from fugue.core.github import Github
 from fugue.core.gitops import Commits, Repository
-from fugue.core.reporting import Answer, Ask, Question, SilentReporter
+from fugue.core.reporting import Answer, Ask, Event, Message, Question, SilentReporter
 from fugue.core.work import Work
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
@@ -73,6 +73,11 @@ class Developer(SilentReporter):
         self.fix = fix
         self.push = push
         self.asked: list[Ask] = []
+        self.messages: list[Message] = []
+
+    async def report(self, event: Event) -> None:
+        if isinstance(event, Message):
+            self.messages.append(event)
 
     async def ask(self, question: Question) -> Answer:
         assert isinstance(question, Ask)
@@ -112,6 +117,7 @@ class Project:
         self.jobs: list[Job] = []
         self.steps: list[Callable[[Path], object]] = []
         self.verdicts: list[bool] = []
+        self.review_answer = "## Non-blocking\n"
 
         github = MagicMock(spec=Github)
         github.slug = "Folt-CLI/fugue"
@@ -227,7 +233,7 @@ class Project:
             comments=(ThreadComment(id=1, author="reviewer", body=FINDING),),
         )
         self.threads = [thread]
-        return "## Non-blocking\n"
+        return self.review_answer
 
 
 def add(name: str, **kwargs: Any) -> Callable[[Path], str]:
@@ -282,6 +288,33 @@ def test_stopped_at_fix(project: Project) -> None:
     assert "+second.txt" in review
     assert project.status == project.config.done_status
     assert project.remote_head() == project.local_head()
+
+
+def test_review_names_unit(project: Project) -> None:
+    project.steps = [add("first.txt")]
+
+    project.run(Developer())
+
+    (review,) = [job for job in project.jobs if job.role is Role.REVIEWER]
+    assert "Units under review: #5. Name one of them on every finding." in review.input
+    (server,) = review.servers
+    assert server.args[-2:] == ("--unit", "5")
+
+
+def test_non_blocking_reported(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    project.review_answer = "## Non-blocking\n\n- **Nit** `a.py:1`: typo."
+    developer = Developer()
+
+    project.run(developer)
+
+    assert any(
+        message.level == "warning"
+        and message.text
+        == "1 non-blocking findings to file later (filing them is not built yet):\n"
+        "- **Nit** (#5) `a.py:1`: typo."
+        for message in developer.messages
+    )
 
 
 def test_review_solution(project: Project) -> None:
@@ -468,6 +501,39 @@ def test_other_unit(project: Project) -> None:
     assert "other.txt" not in review
     project.github.pr.checks.assert_awaited_once_with(9, sha=other)
     assert project.status == project.config.done_status
+
+
+def test_findings_by_named_unit(project: Project) -> None:
+    project.parent = ticket(4, "Feature")
+    project.steps = [add("first.txt", tag="Feature")]
+    project.verdicts = [True]
+    with pytest.raises(FlowStopped):
+        project.run(Developer())
+    project.jobs.clear()
+    commit_file(project.worktree, "other.txt", unit=6, tag="Feature")
+    push(project.worktree, project.branch)
+    project.threads = [
+        ReviewThread(
+            id="other-unit",
+            resolved=False,
+            path="first.txt",
+            line=1,
+            comments=(ThreadComment(id=1, author="reviewer", body="**Blocking** (#6): a"),),
+        ),
+        ReviewThread(
+            id="this-unit",
+            resolved=False,
+            path="other.txt",
+            line=1,
+            comments=(ThreadComment(id=2, author="reviewer", body="**Blocking** (#5): b"),),
+        ),
+    ]
+
+    project.run(Developer())
+
+    (implementation,) = project.inputs(Role.IMPLEMENTATION)
+    assert "reviewer: **Blocking** (#5): b" in implementation
+    assert "reviewer: **Blocking** (#6): a" not in implementation
 
 
 def test_files_follow_renames(project: Project) -> None:

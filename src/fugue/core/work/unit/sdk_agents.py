@@ -16,7 +16,7 @@ from fugue.core.agents import Access, AgentRunner, Job, Prompts, Role
 from fugue.core.agents.claude import ClaudeAdapter
 from fugue.core.agents.codex import CodexAdapter
 from fugue.core.agents.mcp import McpServer
-from fugue.core.agents.toolsets import BLOCKING, PullTools
+from fugue.core.agents.toolsets import BLOCKING, PullTools, finding_unit
 from fugue.core.flow.sections import Sections
 from fugue.core.github import Github
 from fugue.core.gitops import Commits
@@ -143,8 +143,9 @@ class SdkUnitAgents(UnitAgents):
         )
         state.reviews += 1
         own_files = await self._own_files(state)
+        units = (unit.number,)
         reviewed_before = state.reviews > 1 or bool(
-            await self._open_blocking(pull.number, own_files)
+            await self._open_blocking(pull.number, own_files, unit.number)
         )
         template = self._prompts.review_response()
         job = Job(
@@ -154,22 +155,34 @@ class SdkUnitAgents(UnitAgents):
                 f"{self._prompts.agent(Role.REVIEWER)}\n\n## The review template\n\n{template.text}"
             ),
             input=self._review_input(
-                unit, plan.body if plan else "", pull.number, diff, state.parent, reviewed_before
+                unit,
+                plan.body if plan else "",
+                pull.number,
+                diff,
+                state.parent,
+                reviewed_before,
+                units,
             ),
             cwd=worktree.path,
             access=Access.READ_ONLY,
             template=template,
             timeout=self.REVIEW_SECONDS,
-            servers=(PullTools.server(self._github.repository.root, pull.number, reviewer=True),),
+            servers=(
+                PullTools.server(
+                    self._github.repository.root, pull.number, reviewer=True, units=units
+                ),
+            ),
         )
         answer = await self._runner.run(job, reporter)
-        blocking = await self._open_blocking(pull.number, own_files)
-        return Review(blocking=blocking, non_blocking=self._non_blocking(answer))
+        blocking = await self._open_blocking(pull.number, own_files, unit.number)
+        return Review(blocking=blocking, non_blocking=self._non_blocking(answer, units))
 
     async def open_findings(self, state: "UnitState") -> tuple[str, ...]:
         if state.pull is None:
             return ()
-        return await self._open_blocking(state.pull.number, await self._own_files(state))
+        return await self._open_blocking(
+            state.pull.number, await self._own_files(state), state.read_ticket.number
+        )
 
     async def _own_files(self, state: "UnitState") -> frozenset[str] | None:
         """The files this unit's commits touch, when the pull request is the M's and so holds
@@ -247,33 +260,53 @@ class SdkUnitAgents(UnitAgents):
         return (PullTools.server(root, state.pull.number, reviewer=False),)
 
     async def _open_blocking(
-        self, number: int, files: frozenset[str] | None = None
+        self, number: int, files: frozenset[str] | None = None, unit: int | None = None
     ) -> tuple[str, ...]:
         """The blocking findings still open on the pull request, each with its conversation id,
-        where it is, what it says and what was said under it. With `files`, only the findings on
-        those files."""
+        where it is, what it says and what was said under it. On a shared pull request, use the
+        named unit or, for a finding without a unit, the files the unit touched."""
         found = []
         for thread in await self._github.review.threads(number):
             if thread.resolved or not thread.comments:
                 continue
-            if files is not None and thread.path not in files:
+            body = thread.comments[0].body
+            if not body.startswith(BLOCKING):
                 continue
-            if not thread.comments[0].body.startswith(BLOCKING):
-                continue
+            if files is not None:
+                named_unit = finding_unit(body)
+                if named_unit is None and thread.path not in files:
+                    continue
+                if named_unit is not None and named_unit != unit:
+                    continue
             where = f"{thread.path}:{thread.line}" if thread.line else thread.path
             said = "\n".join(f"  {c.author}: {c.body}" for c in thread.comments)
             found.append(f"[conversation {thread.id}] {where}\n{said}")
         return tuple(found)
 
     @staticmethod
-    def _non_blocking(answer: str) -> tuple[str, ...]:
+    def _non_blocking(answer: str, units: tuple[int, ...]) -> tuple[str, ...]:
         """The bullets under the answer's Non-blocking heading."""
         match = re.search(r"^##\s+Non-blocking\s*$(.*?)(?=^##\s|\Z)", answer, re.M | re.S)
         if match is None:
             return ()
-        return tuple(
-            line[2:].strip() for line in match.group(1).splitlines() if line.startswith("- ")
-        )
+        findings = []
+        for line in match.group(1).splitlines():
+            if not line.startswith("- "):
+                continue
+            finding = line[2:].strip()
+            kind = re.match(r"^\*\*(?:Nit|Gap)\*\*", finding)
+            text = finding[kind.end() :].lstrip() if kind else finding
+            marker = re.match(r"^\(#([0-9]+)\)", text)
+            unit = int(marker[1]) if marker else None
+            if units and unit not in units:
+                if marker:
+                    text = text[marker.end() :].lstrip()
+                prefix = [kind[0]] if kind else []
+                if len(units) == 1:
+                    prefix.append(f"(#{units[0]})")
+                finding = " ".join([*prefix, text]).rstrip()
+            findings.append(finding)
+        return tuple(findings)
 
     @staticmethod
     def _review_input(
@@ -283,6 +316,7 @@ class SdkUnitAgents(UnitAgents):
         diff: str,
         parent: Ticket | None,
         reviewed_before: bool,
+        units: tuple[int, ...],
     ) -> str:
         solution_section = ""
         if parent is not None:
@@ -292,6 +326,7 @@ class SdkUnitAgents(UnitAgents):
                     f"# The Solution of the M ticket #{parent.number}\n\n{solution}\n\n"
                 )
         prior_review = "This unit has been reviewed before.\n\n" if reviewed_before else ""
+        unit_numbers = ", ".join(f"#{number}" for number in units)
         shown = (
             diff
             if len(diff) <= SdkUnitAgents.LONGEST_DIFF
@@ -301,7 +336,9 @@ class SdkUnitAgents(UnitAgents):
             )
         )
         return (
-            f"Review the unit's commits on pull request #{number}.\n\n{prior_review}"
+            f"Review the unit's commits on pull request #{number}.\n"
+            f"Units under review: {unit_numbers}. Name one of them on every finding.\n\n"
+            f"{prior_review}"
             f"# Ticket #{unit.number}: {unit.title}\n\n{unit.body}\n\n"
             f"{solution_section}"
             f"# The plan\n\n{plan or 'There is no plan.'}\n\n"

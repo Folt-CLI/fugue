@@ -35,13 +35,23 @@ PROVIDERS = re.compile(
 )
 BLOCKING = "**Blocking**"
 """What a review comment starts with when it is a blocking finding. Fugue adds it."""
-BLOCKING_MARKER = re.compile(r"^\s*(?:\*\*Blocking(?:\*\*:?|[.:]\*\*)|Blocking[.:])\s*", re.I)
+BLOCKING_MARKER = re.compile(
+    r"^\s*(?:\*\*Blocking(?:\*\*(?:\s+\(#(?P<unit>[0-9]+)\))?:?|[.:]\*\*)|Blocking[.:])\s*",
+    re.I,
+)
+
+
+def finding_unit(body: str) -> int | None:
+    """Read the unit from a posted blocking finding."""
+    match = re.match(r"^\*\*Blocking\*\* \(#([0-9]+)\):", body)
+    return int(match[1]) if match else None
 
 
 class InlineComment(BaseModel):
     path: str
     line: int
     body: str
+    unit: int | None = None
 
 
 type Verdict = Literal["request_changes", "approve"]
@@ -51,13 +61,18 @@ class PullTools:
     """The tools on one pull request. `reviewer` chooses the identity replies are posted with and
     whether the tools that only a reviewer has are offered."""
 
-    def __init__(self, github: Github, number: int, *, reviewer: bool) -> None:
+    def __init__(
+        self, github: Github, number: int, *, reviewer: bool, units: tuple[int, ...] = ()
+    ) -> None:
         self._github = github
         self._number = number
         self._reviewer = reviewer
+        self._units = units
 
     @staticmethod
-    def server(root: Path, number: int, *, reviewer: bool) -> McpServer:
+    def server(
+        root: Path, number: int, *, reviewer: bool, units: tuple[int, ...] = ()
+    ) -> McpServer:
         """The server to start for a pull request, as an agent's SDK needs it described."""
         role = "review" if reviewer else "author"
         return McpServer(
@@ -71,6 +86,7 @@ class PullTools:
                 str(root),
                 "--pr",
                 str(number),
+                *(arg for unit in units for arg in ("--unit", str(unit))),
             ),
         )
 
@@ -109,7 +125,7 @@ class PullTools:
         """Submit your review of the pull request. Use `request_changes` with one comment for
         each blocking finding, on the line of the changed code it is about, or `approve` with no
         comments when nothing blocks. Do not put non-blocking findings in a review."""
-        found = self._review_comments(verdict, summary, comments)
+        found = self._review_comments(verdict, summary, comments, units=self._units)
         return await self._post_review(verdict, summary, found)
 
     # ----- inside -----
@@ -133,7 +149,12 @@ class PullTools:
 
     @classmethod
     def _review_comments(
-        cls, verdict: Verdict, summary: str, comments: list[InlineComment] | None
+        cls,
+        verdict: Verdict,
+        summary: str,
+        comments: list[InlineComment] | None,
+        *,
+        units: tuple[int, ...] = (),
     ) -> list[ReviewComment]:
         found = comments or []
         cls._clean(summary, *(c.body for c in found))
@@ -141,12 +162,20 @@ class PullTools:
             raise ValueError("an approval has no comments: use request_changes for findings")
         if verdict == "request_changes" and not found:
             raise ValueError("request_changes needs a comment for each blocking finding")
-        return [
-            ReviewComment(
-                path=c.path, line=c.line, body=f"{BLOCKING}: {BLOCKING_MARKER.sub('', c.body)}"
+        posted = []
+        for comment in found:
+            marker = BLOCKING_MARKER.match(comment.body)
+            unit = comment.unit
+            if unit is None and marker and marker["unit"] is not None:
+                unit = int(marker["unit"])
+            if units and unit not in units:
+                unit = units[0] if len(units) == 1 else None
+            prefix = f"{BLOCKING} (#{unit})" if unit is not None else BLOCKING
+            body = comment.body[marker.end() :] if marker else comment.body
+            posted.append(
+                ReviewComment(path=comment.path, line=comment.line, body=f"{prefix}: {body}")
             )
-            for c in found
-        ]
+        return posted
 
     @staticmethod
     def _clean(*texts: str) -> None:
@@ -370,10 +399,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("role", choices=["review", "author"])
     parser.add_argument("--repo-root", type=Path, required=True)
     parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--unit", type=int, action="append", default=[])
     options = parser.parse_args(argv)
     github = Github(repository=Repository.discover(options.repo_root))
     server = MCPServer("fugue")
-    PullTools(github, options.pr, reviewer=options.role == "review").register(server)
+    PullTools(
+        github, options.pr, reviewer=options.role == "review", units=tuple(options.unit)
+    ).register(server)
     server.run()
 
 
