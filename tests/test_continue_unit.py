@@ -2,6 +2,7 @@ import asyncio
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -9,11 +10,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pygit2
 import pytest
+import typer
+from rich.console import Console
 
+from fugue.cli.reporter import RichReporter
 from fugue.core.agents import AgentRunner, Job, Prompts, Role
 from fugue.core.github import Github
 from fugue.core.gitops import Commits, Repository
-from fugue.core.reporting import Answer, Ask, Event, Message, Question, SilentReporter
+from fugue.core.reporting import Answer, Ask, Event, Message, Question, Reporter, SilentReporter
 from fugue.core.work import Work
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
@@ -149,7 +153,7 @@ class Project:
         github.review = SimpleNamespace(threads=AsyncMock(side_effect=lambda number: self.threads))
         self.github = github
 
-    def run(self, developer: Developer, **config: Any) -> WorkResult:
+    def run(self, developer: Reporter, **config: Any) -> WorkResult:
         runner = MagicMock(spec=AgentRunner, run=AsyncMock(side_effect=self._agent))
         flow = Work(
             self.github,
@@ -314,6 +318,23 @@ def test_non_blocking_reported(project: Project) -> None:
         == "1 non-blocking findings to file later (filing them is not built yet):\n"
         "- **Nit** (#5) `a.py:1`: typo."
         for message in developer.messages
+    )
+
+
+def test_non_blocking_rendered_literally(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    project.steps = [add("first.txt")]
+    finding = "- **Nit** (#5) `app.py:1`: Replace the stray `[/bold]` tag."
+    project.review_answer = f"## Non-blocking\n\n{finding}"
+    monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: "yes")
+    output = StringIO()
+    reporter = RichReporter(Console(file=output, width=120))
+
+    result = project.run(reporter, headless=True)
+
+    assert result.status == project.config.done_status
+    assert (
+        f"1 non-blocking findings to file later (filing them is not built yet):\n{finding}\n"
+        in output.getvalue()
     )
 
 

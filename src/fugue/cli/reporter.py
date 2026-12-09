@@ -107,7 +107,7 @@ class RichReporter(Reporter):
             case Message(text=text, level=level):
                 self._stop()
                 style = "yellow" if level == "warning" else "dim"
-                console.print(f"[{style}]{text}[/]")
+                console.print(text, style=style, markup=False, emoji=False, highlight=False)
 
     async def ask(self, question: Question) -> Answer:
         """Ask on the terminal. Giving up (Ctrl-C, or no input left) stops the flow."""
