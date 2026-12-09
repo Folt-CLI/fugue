@@ -42,6 +42,8 @@ if TYPE_CHECKING:
 PLAN_NAME = "plan.md"
 """The name of a unit's plan, and of its artifact on the unit's ticket."""
 
+PLAN_UNIT_MARKER = re.compile(r"^=== Unit #(\d+) ===\s*$", re.MULTILINE)
+
 
 class SdkUnitAgents(UnitAgents):
     """The plan, implementation and review agents of a unit, as jobs for the runner.
@@ -100,6 +102,79 @@ class SdkUnitAgents(UnitAgents):
         state.plan = answer
         stored = await self._github.artifact.put(unit.number, PLAN_NAME, answer, type="plan")
         return f"{PLAN_NAME} on #{unit.number} (artifact {stored.number})"
+
+    async def plan_batch(
+        self, batch: "Batch", parent: Ticket, worktree: Worktree, reporter: Reporter
+    ) -> dict[int, str]:
+        units = {unit.ticket.number: unit.ticket for unit in batch.units if not unit.continued}
+        numbers = ", ".join(f"#{number}" for number in units)
+        inputs = [
+            f"Plan these {len(units)} units, in this order: {numbers}.",
+            self._solution_section(parent).rstrip(),
+            *(f"# Ticket #{n}: {unit.title}\n\n{unit.body}" for n, unit in units.items()),
+        ]
+        for unit in batch.units:
+            if unit.continued:
+                ticket = unit.ticket
+                plan = await self._github.artifact.find(ticket.number, PLAN_NAME)
+                inputs.append(
+                    f"# Plan of #{ticket.number}: {ticket.title} (context, already planned)\n\n"
+                    f"{plan.body if plan else 'There is no plan.'}"
+                )
+
+        template = self._prompts.artifact("plan")
+
+        def sections(answer: str) -> list[tuple[int, str]]:
+            parts = PLAN_UNIT_MARKER.split(answer)
+            return [
+                (int(number), body.strip())
+                for number, body in zip(parts[1::2], parts[2::2], strict=True)
+            ]
+
+        def check(answer: str) -> list[str]:
+            seen: set[int] = set()
+            problems: list[str] = []
+            for number, section in sections(answer):
+                if number not in units:
+                    problems.append(f"#{number}: is not a new unit of this batch")
+                if number in seen:
+                    problems.append(f"#{number}: has more than one section")
+                seen.add(number)
+                if not section.startswith("PROMOTE"):
+                    problems.extend(
+                        f"#{number}: {problem}" for problem in template.missing(section)
+                    )
+            problems.extend(
+                f"#{number}: section is missing" for number in units if number not in seen
+            )
+            return problems
+
+        job = Job(
+            role=Role.PLAN,
+            name=f"plan {numbers}",
+            instructions=(
+                f"{self._prompts.agent(Role.PLAN)}\n\n{self._prompts.plan_batch()}"
+                f"\n\n## The plan template\n\n{template.text}"
+            ),
+            input="\n\n".join(inputs),
+            cwd=worktree.path,
+            access=Access.READ_ONLY,
+            max_turns=self.PLAN_TURNS * len(batch.units),
+            timeout=self.PLAN_SECONDS * len(batch.units),
+            check=check,
+            retries=2,
+        )
+        answer = await self._runner.run(job, reporter)
+        plans = dict(sections(answer))
+        promotions: list[str] = []
+        for number, ticket in units.items():
+            section = plans[number]
+            if section.startswith("PROMOTE"):
+                await self._post_promotion(ticket, section, reporter)
+                promotions.append(f"the plan agent says #{number} must be promoted:\n{section}")
+        if promotions:
+            raise FlowError("\n\n".join(promotions))
+        return {number: plans[number] for number in units}
 
     async def implement(self, state: "UnitState", feedback: str, reporter: Reporter) -> str:
         """Change the code in the worktree and commit it there. The agent reads the plan from the

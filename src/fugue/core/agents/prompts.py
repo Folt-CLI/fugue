@@ -167,6 +167,10 @@ class Prompts:
         """The rules of writing and communicating that every agent gets."""
         return self._read(ROOT / "system.md").rstrip()
 
+    def plan_batch(self) -> str:
+        """The additional instructions for a plan agent planning a batch."""
+        return self._read(ROOT / "agents" / "plan-batch.md").rstrip()
+
     def response(self, issue_type: str) -> Template:
         """The ticket body template for an issue type."""
         name = re.sub(r"[^a-z0-9]+", "-", issue_type.lower()).strip("-")

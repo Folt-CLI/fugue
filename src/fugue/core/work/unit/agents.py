@@ -34,6 +34,12 @@ class UnitAgents(ABC):
     async def plan(self, state: "UnitState", reporter: Reporter) -> str:
         """Read the M ticket and write the unit's plan. Returns a short note."""
 
+    async def plan_batch(
+        self, batch: "Batch", parent: Ticket, worktree: Worktree, reporter: Reporter
+    ) -> dict[int, str]:
+        """Return one validated plan per new unit of the batch."""
+        raise FlowError("no batch plan is set")
+
     @abstractmethod
     async def implement(self, state: "UnitState", feedback: str, reporter: Reporter) -> str:
         """Change the code in the worktree and commit it there, with the subject and body the
