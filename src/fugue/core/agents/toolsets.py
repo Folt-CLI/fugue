@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict
 from fugue.core.agents.mcp import McpServer
 from fugue.core.agents.tools import Tool
 from fugue.core.github import Github
-from fugue.core.gitops import Repository
+from fugue.core.gitops import Commits, Repository
 from fugue.core.reporting import Answer, Ask, ConversationOutput, ConversationReporter, Question
 from fugue.errors import FlowError
 from fugue.models import PullRequest, ReviewComment, ReviewThread
@@ -35,10 +35,18 @@ PROVIDERS = re.compile(
 )
 BLOCKING = "**Blocking**"
 """What a review comment starts with when it is a blocking finding. Fugue adds it."""
+UNIT_MARKER = r"\((?P<units>#[0-9]+(?:,\s*#[0-9]+)*)\)"
 BLOCKING_MARKER = re.compile(
-    r"^\s*(?:\*\*Blocking(?:\*\*(?:\s+\(#(?P<unit>[0-9]+)\))?:?|[.:]\*\*)|Blocking[.:])\s*",
+    rf"^\s*(?:\*\*Blocking(?:\*\*(?:\s+{UNIT_MARKER})?:?|[.:]\*\*)|Blocking[.:])\s*",
     re.I,
 )
+
+
+def latest_named_unit(marker: str, units: tuple[int, ...]) -> int | None:
+    named = [int(number.strip().removeprefix("#")) for number in marker.split(",")]
+    if not units:
+        return named[-1]
+    return next((unit for unit in reversed(units) if unit in named), None)
 
 
 def finding_unit(body: str) -> int | None:
@@ -126,6 +134,27 @@ class PullTools:
         each blocking finding, on the line of the changed code it is about, or `approve` with no
         comments when nothing blocks. Do not put non-blocking findings in a review."""
         found = self._review_comments(verdict, summary, comments, units=self._units)
+        if len(self._units) > 1:
+            unresolved = [
+                (index, comment)
+                for index, comment in enumerate(comments or ())
+                if self._named_unit(comment, self._units) is None
+            ]
+            if unresolved:
+                pull = await self._github.pr.get(self._number)
+                commits = Commits(self._github.repository.root)
+                for index, comment in unresolved:
+                    unit = await commits.last_unit(
+                        pull.head, pull.base, comment.path, comment.line, self._units
+                    )
+                    if unit is None:
+                        raise ValueError(
+                            f"{comment.path}:{comment.line} is outside the change. "
+                            'Report this finding under "Outside the change" in your final message.'
+                        )
+                    posted = found[index]
+                    body = posted.body.removeprefix(BLOCKING)
+                    found[index] = posted.model_copy(update={"body": f"{BLOCKING} (#{unit}){body}"})
         return await self._post_review(verdict, summary, found)
 
     # ----- inside -----
@@ -165,17 +194,24 @@ class PullTools:
         posted = []
         for comment in found:
             marker = BLOCKING_MARKER.match(comment.body)
-            unit = comment.unit
-            if unit is None and marker and marker["unit"] is not None:
-                unit = int(marker["unit"])
-            if units and unit not in units:
-                unit = units[0] if len(units) == 1 else None
+            unit = cls._named_unit(comment, units)
+            if unit is None and len(units) == 1:
+                unit = units[0]
             prefix = f"{BLOCKING} (#{unit})" if unit is not None else BLOCKING
             body = comment.body[marker.end() :] if marker else comment.body
             posted.append(
                 ReviewComment(path=comment.path, line=comment.line, body=f"{prefix}: {body}")
             )
         return posted
+
+    @staticmethod
+    def _named_unit(comment: InlineComment, units: tuple[int, ...]) -> int | None:
+        if comment.unit is not None:
+            return comment.unit if not units or comment.unit in units else None
+        marker = BLOCKING_MARKER.match(comment.body)
+        if marker and marker["units"] is not None:
+            return latest_named_unit(marker["units"], units)
+        return None
 
     @staticmethod
     def _clean(*texts: str) -> None:

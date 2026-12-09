@@ -16,16 +16,22 @@ from fugue.core.agents import Access, AgentRunner, Job, Prompts, Role
 from fugue.core.agents.claude import ClaudeAdapter
 from fugue.core.agents.codex import CodexAdapter
 from fugue.core.agents.mcp import McpServer
-from fugue.core.agents.toolsets import BLOCKING, PullTools, finding_unit
+from fugue.core.agents.toolsets import (
+    BLOCKING,
+    UNIT_MARKER,
+    PullTools,
+    finding_unit,
+    latest_named_unit,
+)
 from fugue.core.flow.sections import Sections
 from fugue.core.github import Github
-from fugue.core.gitops import Commits
+from fugue.core.gitops import Commits, Worktree
 from fugue.core.reporting import Message, Reporter
 from fugue.core.work.unit.agents import Review, UnitAgents
 from fugue.core.work.unit.commit import CommitMessage
 from fugue.core.work.unit.custom_steps import CustomAgentStep
 from fugue.errors import FlowError, GitHubError
-from fugue.models import Ticket
+from fugue.models import PullRequest, Ticket
 
 if TYPE_CHECKING:
     from fugue.core.work.unit.state import UnitState
@@ -175,7 +181,10 @@ class SdkUnitAgents(UnitAgents):
         )
         answer = await self._runner.run(job, reporter)
         blocking = await self._open_blocking(pull.number, own_files, unit.number)
-        return Review(blocking=blocking, non_blocking=self._non_blocking(answer, units))
+        non_blocking = await self._assign_non_blocking(
+            self._non_blocking(answer, units), worktree, pull, units
+        )
+        return Review(blocking=blocking, non_blocking=non_blocking)
 
     async def open_findings(self, state: "UnitState") -> tuple[str, ...]:
         if state.pull is None:
@@ -296,17 +305,42 @@ class SdkUnitAgents(UnitAgents):
             finding = line[2:].strip()
             kind = re.match(r"^\*\*(?:Nit|Gap)\*\*", finding)
             text = finding[kind.end() :].lstrip() if kind else finding
-            marker = re.match(r"^\(#([0-9]+)\)", text)
-            unit = int(marker[1]) if marker else None
-            if units and unit not in units:
+            marker = re.match(UNIT_MARKER, text)
+            if units:
+                unit = latest_named_unit(marker["units"], units) if marker else None
                 if marker:
                     text = text[marker.end() :].lstrip()
                 prefix = [kind[0]] if kind else []
-                if len(units) == 1:
-                    prefix.append(f"(#{units[0]})")
+                if unit is None and len(units) == 1:
+                    unit = units[0]
+                if unit is not None:
+                    prefix.append(f"(#{unit})")
                 finding = " ".join([*prefix, text]).rstrip()
             findings.append(finding)
         return tuple(findings)
+
+    @staticmethod
+    async def _assign_non_blocking(
+        findings: tuple[str, ...], worktree: Worktree, pull: PullRequest, units: tuple[int, ...]
+    ) -> tuple[str, ...]:
+        if len(units) <= 1:
+            return findings
+        commits = Commits(worktree.path)
+        assigned = []
+        for finding in findings:
+            kind = re.match(r"^\*\*(?:Nit|Gap)\*\*\s*", finding)
+            text = finding[kind.end() :] if kind else finding
+            location = re.search(r"`([^`]+?)(?::([0-9]+))?`", text)
+            if not re.match(UNIT_MARKER, text) and location:
+                path, line = location.groups()
+                unit = await commits.last_unit(
+                    worktree.branch, pull.base, path, int(line) if line else None, units
+                )
+                if unit is not None:
+                    prefix = f"{kind[0].strip()} " if kind else ""
+                    finding = f"{prefix}(#{unit}) {text}"
+            assigned.append(finding)
+        return tuple(assigned)
 
     @staticmethod
     def _review_input(
