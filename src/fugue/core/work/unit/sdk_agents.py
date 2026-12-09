@@ -33,7 +33,7 @@ from fugue.core.work.unit.agents import Review, UnitAgents
 from fugue.core.work.unit.commit import CommitMessage
 from fugue.core.work.unit.custom_steps import CustomAgentStep
 from fugue.errors import FlowError, GitHubError
-from fugue.models import PullRequest, Ticket
+from fugue.models import PullRequest, ReviewThread, Ticket
 
 if TYPE_CHECKING:
     from fugue.core.work.batch import Batch
@@ -232,8 +232,9 @@ class SdkUnitAgents(UnitAgents):
                 f"## Changes ({label})\n\n```diff\n{shown}\n```\n\n"
             )
 
-        earlier_findings = await self._batch_blocking(pull.number, files)
-        reviewed_before = ", ".join(f"#{unit}" for unit in units if earlier_findings[unit])
+        earlier_threads = await self._blocking_threads(pull.number)
+        previously_reviewed = {finding_unit(thread.comments[0].body) for thread in earlier_threads}
+        reviewed_before = ", ".join(f"#{unit}" for unit in units if unit in previously_reviewed)
         prior_review = f"Units reviewed before: {reviewed_before}.\n" if reviewed_before else ""
         context_line = f"Units shown as context: {context}.\n" if context else ""
         template = self._prompts.review_response()
@@ -359,12 +360,8 @@ class SdkUnitAgents(UnitAgents):
         where it is, what it says and what was said under it. On a shared pull request, use the
         named unit or, for a finding without a unit, the files the unit touched."""
         found = []
-        for thread in await self._github.review.threads(number):
-            if thread.resolved or not thread.comments:
-                continue
+        for thread in await self._blocking_threads(number):
             body = thread.comments[0].body
-            if not body.startswith(BLOCKING):
-                continue
             if files is not None:
                 named_unit = finding_unit(body)
                 if named_unit is None and thread.path not in files:
@@ -375,6 +372,15 @@ class SdkUnitAgents(UnitAgents):
             said = "\n".join(f"  {c.author}: {c.body}" for c in thread.comments)
             found.append(f"[conversation {thread.id}] {where}\n{said}")
         return tuple(found)
+
+    async def _blocking_threads(self, number: int) -> list[ReviewThread]:
+        return [
+            thread
+            for thread in await self._github.review.threads(number)
+            if not thread.resolved
+            and thread.comments
+            and thread.comments[0].body.startswith(BLOCKING)
+        ]
 
     async def _batch_blocking(
         self, number: int, files: dict[int, frozenset[str]]

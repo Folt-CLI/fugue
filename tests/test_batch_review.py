@@ -197,7 +197,7 @@ def test_old_conversation_once(review: BatchReview) -> None:
     assert review.run().blocking == (
         "[conversation thread-1] shared.py:1\n  reviewer: **Blocking**: old finding",
     )
-    assert "Units reviewed before: #5, #6.\n" in review.job().input
+    assert "Units reviewed before:" not in review.job().input
 
 
 def test_s4_again(review: BatchReview) -> None:
