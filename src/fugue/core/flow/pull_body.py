@@ -14,11 +14,23 @@ class PullBody:
     """
 
     HEADING = "## Units"
-    _CLOSING_KEYWORD = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b", re.IGNORECASE)
+    _REFERENCE_OR_KEYWORD = re.compile(
+        r"https?://[^/\s]+/[a-z0-9-]+/[a-z0-9_.-]+/issues/[0-9]+\b/?"
+        r"(?:[?#][^\s<>()\[\]]*)?"
+        r"|[a-z0-9-]+/[a-z0-9_.-]+#[0-9]+\b"
+        r"|\b(?P<keyword>close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b",
+        re.IGNORECASE,
+    )
 
     @classmethod
     def _neutralise_title(cls, title: str) -> str:
-        return cls._CLOSING_KEYWORD.sub(lambda match: match[0][0] + "\u200b" + match[0][1:], title)
+        def break_keyword(match: re.Match[str]) -> str:
+            keyword = match.group("keyword")
+            if keyword is None:
+                return match[0]
+            return keyword[0] + "\u200b" + keyword[1:]
+
+        return cls._REFERENCE_OR_KEYWORD.sub(break_keyword, title)
 
     @classmethod
     def title(cls, owner: Ticket) -> str:

@@ -78,7 +78,7 @@ These rules come from the project's own process documents and still hold.
 - It opens ready for review (not as a draft) when the first unit is pushed, because a pull request cannot exist before there is a commit.
 - It lists the units and any follow-ups that were filed, in the pull request's description.
 - Fugue links the pull request under Development on the M or standalone unit without adding a closing keyword to the description.
-- Fugue breaks closing keywords in ticket titles copied into the pull request title and description so the pull request and its merge commit close only the ticket linked under Development.
+- When Fugue copies a ticket title into a pull request title or description, it breaks closing keywords in the copied title.
 - Only the developer merges. An agent may merge only when instructed for that exact head. `fugue merge` merges only on the developer's Yes for the exact head commit. See [The delivery flow](flows.md#the-delivery-flow).
 - The developer said the review of the M as a whole was "unrelated right now". An S unit is reviewed on its own commits, so no review is needed on the pull request itself for the moment.
 

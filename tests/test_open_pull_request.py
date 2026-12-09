@@ -138,6 +138,19 @@ def test_unit_number_still_links() -> None:
             "Resolves https://github.com/Folt-CLI/other/issues/3",
             "R\u200besolves https://github.com/Folt-CLI/other/issues/3",
         ),
+        ("Fix Folt-CLI/quick-fix#3", "F\u200bix Folt-CLI/quick-fix#3"),
+        (
+            "Resolves https://github.com/Folt-CLI/quick-fix/issues/3",
+            "R\u200besolves https://github.com/Folt-CLI/quick-fix/issues/3",
+        ),
+        (
+            "Fix close-tools/quick.fix#3 and close #12",
+            "F\u200bix close-tools/quick.fix#3 and c\u200blose #12",
+        ),
+        (
+            "Resolve https://github.com/close-tools/quick.fix/issues/3?label=fix",
+            "R\u200besolve https://github.com/close-tools/quick.fix/issues/3?label=fix",
+        ),
         (
             "Close, closed, fixed, resolve, resolved",
             "C\u200blose, c\u200blosed, f\u200bixed, r\u200besolve, r\u200besolved",
@@ -148,6 +161,7 @@ def test_closing_forms_broken(title: str, expected: str) -> None:
     unit = ticket(7, "Task").model_copy(update={"title": title})
 
     assert PullBody.with_unit("## Units\n\n", unit) == f"## Units\n\n- #7 {expected}\n"
+    assert PullBody.title(unit) == f"Task[#7]: {expected}"
 
 
 @pytest.mark.parametrize("title", ["Fixture for #3", "Add a prefix #3", "Closet #3"])
