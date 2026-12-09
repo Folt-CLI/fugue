@@ -5,11 +5,14 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
+from fugue.core.gitops import Worktree
 from fugue.core.reporting import Reporter
 from fugue.core.work.unit.custom_steps import CustomAgentStep
 from fugue.errors import FlowError
+from fugue.models import PullRequest, Ticket
 
 if TYPE_CHECKING:
+    from fugue.core.work.batch import Batch
     from fugue.core.work.unit.state import UnitState
 
 
@@ -42,6 +45,18 @@ class UnitAgents(ABC):
     async def review(self, state: "UnitState", reporter: Reporter) -> Review:
         """Read the unit's commits and report what blocks them."""
 
+    async def review_batch(
+        self,
+        batch: "Batch",
+        parent: Ticket,
+        pull: PullRequest,
+        worktree: Worktree,
+        base_head: str,
+        reporter: Reporter,
+    ) -> Review:
+        """Review the batch's commits and report what blocks them."""
+        raise FlowError("no batch review is set")
+
     async def open_findings(self, state: "UnitState") -> tuple[str, ...]:
         """The review findings still open on the unit's pull request, for a continued run."""
         return ()
@@ -64,4 +79,15 @@ class UnsetAgents(UnitAgents):
         raise FlowError("no implementation agent is set, so nothing can be changed")
 
     async def review(self, state: "UnitState", reporter: Reporter) -> Review:
+        return Review()
+
+    async def review_batch(
+        self,
+        batch: "Batch",
+        parent: Ticket,
+        pull: PullRequest,
+        worktree: Worktree,
+        base_head: str,
+        reporter: Reporter,
+    ) -> Review:
         return Review()

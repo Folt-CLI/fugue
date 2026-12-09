@@ -26,7 +26,9 @@ from fugue.core.agents.toolsets import (
 from fugue.core.flow.sections import Sections
 from fugue.core.github import Github
 from fugue.core.gitops import Commits, Worktree
+from fugue.core.gitops.commits import UNIT_TAG
 from fugue.core.reporting import Message, Reporter
+from fugue.core.work.size import Size
 from fugue.core.work.unit.agents import Review, UnitAgents
 from fugue.core.work.unit.commit import CommitMessage
 from fugue.core.work.unit.custom_steps import CustomAgentStep
@@ -34,6 +36,7 @@ from fugue.errors import FlowError, GitHubError
 from fugue.models import PullRequest, Ticket
 
 if TYPE_CHECKING:
+    from fugue.core.work.batch import Batch
     from fugue.core.work.unit.state import UnitState
 
 PLAN_NAME = "plan.md"
@@ -186,6 +189,83 @@ class SdkUnitAgents(UnitAgents):
         )
         return Review(blocking=blocking, non_blocking=non_blocking)
 
+    async def review_batch(
+        self,
+        batch: "Batch",
+        parent: Ticket,
+        pull: PullRequest,
+        worktree: Worktree,
+        base_head: str,
+        reporter: Reporter,
+    ) -> Review:
+        units = tuple(unit.ticket.number for unit in batch.units)
+        under_review = ", ".join(
+            f"#{unit.ticket.number}" for unit in batch.units if unit.size is not Size.XS
+        )
+        context = ", ".join(
+            f"#{unit.ticket.number}" for unit in batch.units if unit.size is Size.XS
+        )
+        commits = Commits(worktree.path)
+        history = await commits.since(base_head)
+        shas = frozenset(commit.sha for commit in history)
+        by_unit: dict[int, list[str]] = {unit: [] for unit in units}
+        for commit in history:
+            tag = UNIT_TAG.match(commit.subject)
+            if tag and (number := int(tag[1])) in by_unit:
+                by_unit[number].append(commit.sha)
+
+        files: dict[int, frozenset[str]] = {}
+        sections = []
+        remaining = self.LONGEST_DIFF
+        for unit in batch.units:
+            ticket = unit.ticket
+            own_shas = by_unit[ticket.number]
+            files[ticket.number] = await commits.files_since(base_head, shas.difference(own_shas))
+            plan = await self._github.artifact.find(ticket.number, PLAN_NAME)
+            diff = await commits.diff_of(own_shas)
+            shown = self._show_diff(diff, remaining)
+            remaining = max(0, remaining - len(diff))
+            label = "shown as context" if unit.size is Size.XS else "under review"
+            sections.append(
+                f"# Ticket #{ticket.number}: {ticket.title} ({label})\n\n{ticket.body}\n\n"
+                f"## Plan ({label})\n\n{plan.body if plan else 'There is no plan.'}\n\n"
+                f"## Changes ({label})\n\n```diff\n{shown}\n```\n\n"
+            )
+
+        reviewed_before = bool(await self._batch_blocking(pull.number, files))
+        prior_review = "This batch has been reviewed before.\n\n" if reviewed_before else ""
+        context_line = f"Units shown as context: {context}.\n" if context else ""
+        template = self._prompts.review_response()
+        job = Job(
+            role=Role.REVIEWER,
+            name="reviewer",
+            instructions=(
+                f"{self._prompts.agent(Role.REVIEWER)}\n\n## The review template\n\n{template.text}"
+            ),
+            input=(
+                f"Review the batch's commits on pull request #{pull.number}.\n"
+                f"Units under review: {under_review}.\n{context_line}\n"
+                f"{prior_review}{self._solution_section(parent)}"
+                f"{''.join(sections)}"
+                "The checks have not run yet. Start with `list_threads`.\n"
+            ),
+            cwd=worktree.path,
+            access=Access.READ_ONLY,
+            template=template,
+            timeout=self.REVIEW_SECONDS,
+            servers=(
+                PullTools.server(
+                    self._github.repository.root, pull.number, reviewer=True, units=units
+                ),
+            ),
+        )
+        answer = await self._runner.run(job, reporter)
+        blocking = await self._batch_blocking(pull.number, files)
+        non_blocking = await self._assign_non_blocking(
+            self._non_blocking(answer, units), worktree, pull, units
+        )
+        return Review(blocking=blocking, non_blocking=non_blocking)
+
     async def open_findings(self, state: "UnitState") -> tuple[str, ...]:
         if state.pull is None:
             return ()
@@ -292,6 +372,14 @@ class SdkUnitAgents(UnitAgents):
             found.append(f"[conversation {thread.id}] {where}\n{said}")
         return tuple(found)
 
+    async def _batch_blocking(
+        self, number: int, files: dict[int, frozenset[str]]
+    ) -> tuple[str, ...]:
+        found: list[str] = []
+        for unit, paths in files.items():
+            found.extend(await self._open_blocking(number, paths, unit))
+        return tuple(dict.fromkeys(found))
+
     @staticmethod
     def _non_blocking(answer: str, units: tuple[int, ...]) -> tuple[str, ...]:
         """The bullets under the answer's Non-blocking heading."""
@@ -352,33 +440,33 @@ class SdkUnitAgents(UnitAgents):
         reviewed_before: bool,
         units: tuple[int, ...],
     ) -> str:
-        solution_section = ""
-        if parent is not None:
-            solution = Sections.get(parent.body, "Solution")
-            if solution and solution.strip():
-                solution_section = (
-                    f"# The Solution of the M ticket #{parent.number}\n\n{solution}\n\n"
-                )
         prior_review = "This unit has been reviewed before.\n\n" if reviewed_before else ""
         unit_numbers = ", ".join(f"#{number}" for number in units)
-        shown = (
-            diff
-            if len(diff) <= SdkUnitAgents.LONGEST_DIFF
-            else (
-                diff[: SdkUnitAgents.LONGEST_DIFF]
-                + "\n... the diff is cut: read the rest with git."
-            )
-        )
+        shown = SdkUnitAgents._show_diff(diff, SdkUnitAgents.LONGEST_DIFF)
         return (
             f"Review the unit's commits on pull request #{number}.\n"
             f"Units under review: {unit_numbers}. Name one of them on every finding.\n\n"
             f"{prior_review}"
             f"# Ticket #{unit.number}: {unit.title}\n\n{unit.body}\n\n"
-            f"{solution_section}"
+            f"{SdkUnitAgents._solution_section(parent)}"
             f"# The plan\n\n{plan or 'There is no plan.'}\n\n"
             f"# The unit's changes\n\n```diff\n{shown}\n```\n\n"
             f"The checks have not run yet. Start with `list_threads`.\n"
         )
+
+    @staticmethod
+    def _solution_section(parent: Ticket | None) -> str:
+        if parent is not None:
+            solution = Sections.get(parent.body, "Solution")
+            if solution and solution.strip():
+                return f"# The Solution of the M ticket #{parent.number}\n\n{solution}\n\n"
+        return ""
+
+    @staticmethod
+    def _show_diff(diff: str, limit: int) -> str:
+        if len(diff) <= limit:
+            return diff
+        return diff[:limit] + "\n... the diff is cut: read the rest with git."
 
     @staticmethod
     def _plan_input(unit: Ticket, parent: Ticket | None) -> str:
