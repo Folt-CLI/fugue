@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
@@ -69,6 +69,7 @@ class BatchPlanning:
         continued: Sequence[int] = (),
         status: str = CONFIG.todo_status,
         runner: AgentRunner | None = None,
+        builds_on: Mapping[int, tuple[int, ...]] | None = None,
     ) -> dict[int, str]:
         units = tuple(
             BatchUnit(
@@ -76,6 +77,7 @@ class BatchPlanning:
                 CONFIG.started_status if n in continued else status,
                 Size.S,
                 n in continued,
+                builds_on=builds_on.get(n, ()) if builds_on else (),
             )
             for n in numbers
         )
@@ -308,3 +310,18 @@ def test_instructions_hold_batch_section(planning: BatchPlanning) -> None:
     instructions = planning.job().instructions
     assert "=== Unit #<number> ===" in instructions
     assert "## The plan template" in instructions
+
+
+@pytest.mark.parametrize("builds_on", [None, {6: (5,)}])
+def test_builds_on_in_input(
+    planning: BatchPlanning, builds_on: Mapping[int, tuple[int, ...]] | None
+) -> None:
+    planning.run(builds_on=builds_on)
+
+    first, _, rest = planning.job().input.partition("\n\n")
+    assert first == "Plan these 2 units, in this order: #5, #6."
+    heading = "Units that build on earlier units of this batch:"
+    if builds_on:
+        assert rest.startswith(f"{heading}\n- #6 builds on #5\n\n")
+    else:
+        assert heading not in rest

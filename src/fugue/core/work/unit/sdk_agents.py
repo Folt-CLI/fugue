@@ -108,11 +108,18 @@ class SdkUnitAgents(UnitAgents):
     ) -> dict[int, str]:
         units = {unit.ticket.number: unit.ticket for unit in batch.units if not unit.continued}
         numbers = ", ".join(f"#{number}" for number in units)
-        inputs = [
-            f"Plan these {len(units)} units, in this order: {numbers}.",
-            self._solution_section(parent).rstrip(),
-            *(f"# Ticket #{n}: {unit.title}\n\n{unit.body}" for n, unit in units.items()),
+        inputs = [f"Plan these {len(units)} units, in this order: {numbers}."]
+        builds_on = [
+            f"- #{unit.ticket.number} builds on " + ", ".join(f"#{n}" for n in unit.builds_on)
+            for unit in batch.units
+            if not unit.continued and unit.builds_on
         ]
+        if builds_on:
+            inputs.append(
+                "\n".join(["Units that build on earlier units of this batch:", *builds_on])
+            )
+        inputs.append(self._solution_section(parent).rstrip())
+        inputs.extend(f"# Ticket #{n}: {unit.title}\n\n{unit.body}" for n, unit in units.items())
         for unit in batch.units:
             if unit.continued:
                 ticket = unit.ticket

@@ -51,7 +51,7 @@ def test_cap_then_next_batch(github: MagicMock) -> None:
     batch = pick(github)
     assert [unit.ticket.number for unit in batch.units] == [1, 2, 3, 4]
     assert batch.units[0].size is Size.XS
-    assert batch.blocked == (BlockedUnit(ticket(7), ("#2 Ticket 2",)),)
+    assert batch.blocked == ()
     github.issue.sub_issues.assert_awaited_once_with(402, limit=None)
     assert github.project.item.await_args_list == [
         call(n, columns=("Status", "Size")) for n in range(1, 8)
@@ -82,9 +82,13 @@ def test_outside_blocker_reported(github: MagicMock) -> None:
 
 def test_in_review_blocker_blocks(github: MagicMock) -> None:
     github.issue.sub_issues.return_value = [ticket(1), ticket(2)]
-    set_statuses(github, {1: CONFIG.todo_status, 2: CONFIG.review_status})
+    set_statuses(github, {1: CONFIG.started_status, 2: CONFIG.review_status})
     github.issue.blocked_by.side_effect = lambda n: [ticket(2)] if n == 1 else []
-    assert pick(github).blocked == (BlockedUnit(ticket(1), ("#2 Ticket 2",)),)
+
+    batch = pick(github)
+    assert [unit.ticket.number for unit in batch.units] == [2, 1]
+    assert batch.units[1].builds_on == (2,)
+    assert batch.units[1].continued
 
 
 def test_batch_size_one(github: MagicMock) -> None:
@@ -173,3 +177,88 @@ def test_no_project(github: MagicMock) -> None:
     with pytest.raises(FlowError, match="No project is set"):
         pick(github)
     github.project.item.assert_not_awaited()
+
+
+def test_chain_one_batch(github: MagicMock) -> None:
+    github.issue.sub_issues.return_value = [ticket(n) for n in (3, 2, 1)]
+    github.issue.blocked_by.side_effect = lambda n: [ticket(n - 1)] if n > 1 else []
+
+    batch = pick(github)
+    assert [unit.ticket.number for unit in batch.units] == [1, 2, 3]
+    assert [unit.builds_on for unit in batch.units] == [(), (1,), (2,)]
+    assert batch.blocked == ()
+
+
+def test_chain_cut_by_cap(github: MagicMock) -> None:
+    github.issue.sub_issues.return_value = [ticket(n) for n in (1, 2, 3)]
+    github.issue.blocked_by.side_effect = lambda n: [ticket(n - 1)] if n > 1 else []
+
+    batch = pick(github, batch_size=2)
+    assert [unit.ticket.number for unit in batch.units] == [1, 2]
+    assert batch.blocked == ()
+
+    set_statuses(github, {1: CONFIG.done_status, 2: CONFIG.done_status, 3: CONFIG.todo_status})
+    batch = pick(github, batch_size=2)
+    assert [unit.ticket.number for unit in batch.units] == [3]
+    assert batch.units[0].builds_on == ()
+
+
+def test_outside_blocker_holds_chain(github: MagicMock) -> None:
+    github.issue.sub_issues.return_value = [ticket(2), ticket(1)]
+    blockers = {1: [ticket(9)], 2: [ticket(1)]}
+    github.issue.blocked_by.side_effect = blockers.__getitem__
+
+    batch = pick(github)
+    assert batch.units == ()
+    assert batch.blocked == (
+        BlockedUnit(ticket(1), ("#9 Ticket 9",)),
+        BlockedUnit(ticket(2), ("#1 Ticket 1",)),
+    )
+
+    blockers[1] = [ticket(9, state="closed")]
+    assert [unit.ticket.number for unit in pick(github).units] == [1, 2]
+
+
+def test_cycle_refused(github: MagicMock) -> None:
+    github.issue.sub_issues.return_value = [ticket(n) for n in (1, 2, 3, 4)]
+    blockers = {1: [ticket(2)], 2: [ticket(1)], 3: [ticket(1)], 4: []}
+    github.issue.blocked_by.side_effect = blockers.__getitem__
+
+    with pytest.raises(FlowError, match=r"cycle: #1, #2$"):
+        pick(github, batch_size=1)
+
+
+def test_order_after_blocker(github: MagicMock) -> None:
+    github.issue.sub_issues.return_value = [ticket(1), ticket(3)]
+    github.issue.blocked_by.side_effect = lambda n: [ticket(3)] if n == 1 else []
+    set_statuses(github, {1: CONFIG.started_status, 3: CONFIG.todo_status})
+
+    batch = pick(github)
+    assert [unit.ticket.number for unit in batch.units] == [3, 1]
+    assert batch.units[1].continued
+    assert batch.units[1].builds_on == (3,)
+
+
+def test_ready_units_ordered_by_ticket_number(github: MagicMock) -> None:
+    github.issue.sub_issues.return_value = [ticket(n) for n in (1, 2, 3, 4)]
+    blockers = {1: [ticket(3)], 2: [], 3: [], 4: []}
+    github.issue.blocked_by.side_effect = blockers.__getitem__
+    assert [unit.ticket.number for unit in pick(github).units] == [2, 3, 1, 4]
+
+
+def test_closed_sub_issue_blocker_ignored(github: MagicMock) -> None:
+    closed = ticket(2, state="closed")
+    github.issue.sub_issues.return_value = [ticket(1), closed]
+    github.issue.blocked_by.return_value = [closed]
+    assert [unit.ticket.number for unit in pick(github).units] == [1]
+
+
+def test_blockers_reported_in_github_order(github: MagicMock) -> None:
+    github.issue.sub_issues.return_value = [ticket(n) for n in (1, 2, 3)]
+    blockers = {1: [ticket(9)], 2: [], 3: [ticket(8), ticket(2), ticket(1), ticket(7)]}
+    github.issue.blocked_by.side_effect = blockers.__getitem__
+
+    batch = pick(github)
+    assert batch.blocked[-1] == BlockedUnit(
+        ticket(3), ("#8 Ticket 8", "#1 Ticket 1", "#7 Ticket 7")
+    )

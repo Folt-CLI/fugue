@@ -1,6 +1,8 @@
 """Pick a batch from the current status and blockers of an M's units."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from graphlib import CycleError, TopologicalSorter
+from heapq import heapify, heappop, heappush
 
 from githubkit.exception import RequestError
 
@@ -16,6 +18,7 @@ class BatchUnit:
     status: str
     size: Size | None
     continued: bool
+    builds_on: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -64,26 +67,85 @@ class PickBatch(Action):
         done_units = tuple(unit.ticket for unit in units if unit.status == done)
         done_numbers = {ticket.number for ticket in done_units}
 
-        eligible: list[BatchUnit] = []
-        blocked: list[BlockedUnit] = []
+        remaining = {unit.ticket.number: unit for unit in units if unit.status != done}
+        blockers: dict[int, list[tuple[int | None, str]]] = {}
         async with self.part(self.PARTS[2]):
-            for unit in units:
-                if unit.status == done:
-                    continue
-                blockers = await self.github.issue.blocked_by(unit.ticket.number)
+            for number in remaining:
                 blocking = []
-                for blocker in blockers:
+                for blocker in await self.github.issue.blocked_by(number):
                     if blocker.state == "closed":
                         continue
                     reference = self._reference(blocker)
-                    if reference.startswith("#") and blocker.number in done_numbers:
+                    local = reference.startswith("#")
+                    if local and blocker.number in done_numbers:
                         continue
-                    blocking.append(f"{reference} {blocker.title}")
-                if blocking:
-                    blocked.append(BlockedUnit(unit.ticket, tuple(blocking)))
-                else:
-                    eligible.append(unit)
-        return Batch(tuple(eligible[:batch_size]), done_units, tuple(blocked))
+                    dependency = blocker.number if local and blocker.number in remaining else None
+                    blocking.append((dependency, f"{reference} {blocker.title}"))
+                blockers[number] = blocking
+
+        dependencies = {
+            number: {dependency for dependency, _ in blocking if dependency is not None}
+            for number, blocking in blockers.items()
+        }
+        order = self._order(parent.number, dependencies)
+        selected: dict[int, BatchUnit] = {}
+        blocked: list[BlockedUnit] = []
+        for number in order:
+            if len(selected) == batch_size:
+                break
+            unit = remaining[number]
+            unmet = tuple(
+                label
+                for dependency, label in blockers[number]
+                if dependency is None or dependency not in selected
+            )
+            if unmet:
+                blocked.append(BlockedUnit(unit.ticket, unmet))
+            else:
+                builds_on = tuple(
+                    earlier for earlier in selected if earlier in dependencies[number]
+                )
+                selected[number] = replace(unit, builds_on=builds_on)
+        return Batch(tuple(selected.values()), done_units, tuple(blocked))
+
+    @classmethod
+    def _order(cls, parent: int, dependencies: dict[int, set[int]]) -> list[int]:
+        graph = TopologicalSorter(dependencies)
+        try:
+            graph.prepare()
+        except CycleError:
+            cycle_units = ", ".join(
+                f"#{number}"
+                for number in sorted(dependencies)
+                if cls._in_cycle(number, dependencies)
+            )
+            raise FlowError(
+                f"the units of #{parent} block each other in a cycle: {cycle_units}"
+            ) from None
+
+        ready = list(graph.get_ready())
+        heapify(ready)
+        order = []
+        while ready:
+            number = heappop(ready)
+            order.append(number)
+            graph.done(number)
+            for released in graph.get_ready():
+                heappush(ready, released)
+        return order
+
+    @staticmethod
+    def _in_cycle(number: int, dependencies: dict[int, set[int]]) -> bool:
+        pending = list(dependencies[number])
+        seen = set()
+        while pending:
+            blocker = pending.pop()
+            if blocker == number:
+                return True
+            if blocker not in seen:
+                seen.add(blocker)
+                pending.extend(dependencies[blocker])
+        return False
 
     async def _read_unit(
         self, ticket: Ticket, field: str, continuing: tuple[str, ...]

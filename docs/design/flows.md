@@ -37,9 +37,9 @@ The unit flow starts with this default schedule. The developer can change pendin
 
 ## The batch flow: fugue run
 
-**Agreed.** `fugue run N` works the units of an open M. Fugue picks the first `work.batch_size` eligible units by ticket number, including continued units. An eligible unit is open and below S5. Each blocker must be closed or an S5 unit of the same M.
+**Agreed.** `fugue run N` works the units of an open M. Fugue picks up to `work.batch_size` eligible units, including continued units. An eligible unit is open and below S5. Each blocker must be closed, an S5 unit of the same M, or a unit placed earlier in the batch. Fugue orders units after their blockers, using ticket number among units ready at the same time. If units block one another in a cycle, Fugue refuses the run and names the units in the cycle.
 
-1. **Plan.** One plan agent plans all new units of the batch. Once all sections are valid, Fugue saves the plans and moves those units through S1 to S2.
+1. **Plan.** One plan agent plans all new units of the batch. The input lists dependencies within the batch so each plan can name what it takes from earlier units. Once all sections are valid, Fugue saves the plans and moves those units through S1 to S2.
 2. **Build.** Fugue moves the batch to S3. One implementation agent works the units in batch order. Fugue checks the commits for each unit before pushing.
 3. **Push and review.** One push opens or updates the M's pull request and lists the batch's units. Fugue moves the batch to S4 for review. An XS-only batch skips review and stays at S3 until the checks finish.
 4. **Fix.** Each round asks "Continue with fixing?", including with `--auto`. The developer can give the new implementation agent a note. Review findings send their units back to S3, and failed checks send the whole batch back with the check log. The agent fixes the units in batch order. Fugue checks the commits before pushing again. There is no fixed limit on rounds.
