@@ -47,6 +47,18 @@ class UnitAgents(ABC):
         failed custom command, a blocking finding, a failed CI check, a bad commit or a note
         from the developer) and is empty the first time. The agent never pushes."""
 
+    async def implement_batch(
+        self,
+        batch: "Batch",
+        parent: Ticket,
+        worktree: Worktree,
+        pull: PullRequest | None,
+        feedback: str,
+        reporter: Reporter,
+    ) -> str:
+        """Implement and commit the units of a batch in order."""
+        raise FlowError("no batch implementation is set")
+
     @abstractmethod
     async def review(self, state: "UnitState", reporter: Reporter) -> Review:
         """Read the unit's commits and report what blocks them."""
@@ -82,6 +94,17 @@ class UnsetAgents(UnitAgents):
         return "no agent set"
 
     async def implement(self, state: "UnitState", feedback: str, reporter: Reporter) -> str:
+        raise FlowError("no implementation agent is set, so nothing can be changed")
+
+    async def implement_batch(
+        self,
+        batch: "Batch",
+        parent: Ticket,
+        worktree: Worktree,
+        pull: PullRequest | None,
+        feedback: str,
+        reporter: Reporter,
+    ) -> str:
         raise FlowError("no implementation agent is set, so nothing can be changed")
 
     async def review(self, state: "UnitState", reporter: Reporter) -> Review:

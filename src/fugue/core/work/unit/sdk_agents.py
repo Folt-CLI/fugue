@@ -210,6 +210,50 @@ class SdkUnitAgents(UnitAgents):
         )
         return await self._runner.run(job, reporter)
 
+    async def implement_batch(
+        self,
+        batch: "Batch",
+        parent: Ticket,
+        worktree: Worktree,
+        pull: PullRequest | None,
+        feedback: str,
+        reporter: Reporter,
+    ) -> str:
+        numbers = ", ".join(f"#{unit.ticket.number}" for unit in batch.units)
+        sections = [
+            f"Implement these units on the branch `{worktree.branch}`, in order: {numbers}."
+        ]
+        for unit in batch.units:
+            ticket = unit.ticket
+            plan = await self._github.artifact.find(ticket.number, PLAN_NAME)
+            if plan is None:
+                raise FlowError(
+                    f"#{ticket.number} has no {PLAN_NAME}: the plan has not been written"
+                )
+            sections.append(
+                self._implement_section(ticket, plan.body, CommitMessage(ticket, parent))
+            )
+
+        servers = (
+            (PullTools.server(self._github.repository.root, pull.number, reviewer=False),)
+            if pull
+            else ()
+        )
+        job = Job(
+            role=Role.IMPLEMENTATION,
+            name=f"implementation {numbers}",
+            instructions=(
+                f"{self._prompts.agent(Role.IMPLEMENTATION)}\n\n{self._prompts.implement_batch()}"
+            ),
+            input="\n\n".join(sections) + self._fix_input(feedback, pull.number if pull else None),
+            cwd=worktree.path,
+            access=Access.WORKTREE,
+            timeout=self.IMPLEMENT_SECONDS * len(batch.units),
+            writable=Commits(worktree.path).writable_git_paths(worktree.branch),
+            servers=servers,
+        )
+        return await self._runner.run(job, reporter)
+
     async def review(self, state: "UnitState", reporter: Reporter) -> Review:
         """Review the unit's commits. The reviewer posts its blocking findings on the pull request
         itself, with Fugue's tools, and ends with its non-blocking ones. What blocks is read back
@@ -585,17 +629,28 @@ class SdkUnitAgents(UnitAgents):
         branch: str,
         pull: int | None,
     ) -> str:
-        text = (
+        return (
             f"Implement this unit on the branch `{branch}`.\n\n"
+            + SdkUnitAgents._implement_section(unit, plan, message)
+            + SdkUnitAgents._fix_input(feedback, pull)
+        )
+
+    @staticmethod
+    def _implement_section(unit: Ticket, plan: str, message: CommitMessage) -> str:
+        return (
             f"# Ticket #{unit.number}: {unit.title}\n\n{unit.body}\n\n# The plan\n\n{plan}\n\n"
             f"{SdkUnitAgents._commit_rules(message)}"
         )
-        if feedback:
-            text += f"\n# Fix this\n\n{feedback}\n"
-            if pull:
-                text += (
-                    f"\nThe findings are conversations on pull request #{pull}: read them "
-                    "with `list_threads` and use `reply` to explain why any finding is invalid "
-                    "or does not qualify as blocking.\n"
-                )
+
+    @staticmethod
+    def _fix_input(feedback: str, pull: int | None) -> str:
+        if not feedback:
+            return ""
+        text = f"\n# Fix this\n\n{feedback}\n"
+        if pull:
+            text += (
+                f"\nThe findings are conversations on pull request #{pull}: read them "
+                "with `list_threads` and use `reply` to explain why any finding is invalid "
+                "or does not qualify as blocking.\n"
+            )
         return text
