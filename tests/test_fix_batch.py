@@ -156,6 +156,27 @@ def test_failed_checks_one_block(batch_fix: BatchFix) -> None:
     ]
 
 
+def test_unavailable_check_log_keeps_fix_feedback(batch_fix: BatchFix) -> None:
+    checks = ChecksResult(
+        checks=(
+            Check(name="Tests", status="completed", conclusion="failure", id=1, url="tests-url"),
+            Check(name="App", status="completed", conclusion="failure", id=2, url="app-url"),
+        )
+    )
+    batch_fix.github.pr = SimpleNamespace(
+        check_log=AsyncMock(side_effect=["test excerpt", GitHubError("HTTP 404")])
+    )
+    batch_fix.run_job.side_effect = lambda *_: batch_fix.commit_fix(5)
+
+    batch_fix.fix(checks=checks)
+
+    (question,) = batch_fix.developer.asked
+    assert question.text == "The checks failed: Tests, App. Continue with fixing?"
+    assert "## Tests: failure\ntests-url\n\n```\ntest excerpt\n```" in question.body
+    assert "## App: failure\napp-url\n\nLog unavailable." in question.body
+    assert question.body in batch_fix.job().input
+
+
 def test_third_round_asked(batch_fix: BatchFix) -> None:
     batch_fix.run_job.side_effect = lambda *_: batch_fix.commit_fix(5, 7)
     for _ in range(3):

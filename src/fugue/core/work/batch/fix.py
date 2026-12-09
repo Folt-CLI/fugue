@@ -31,7 +31,9 @@ class FixBatch(Action):
         if checks is not None:
             failed = ", ".join(check.name for check in checks.failed)
             reason = f"The checks failed: {failed}"
-            log = await WaitForChecks(self.github, self.reporter).failure_log(checks)
+            log = await WaitForChecks(self.github, self.reporter).failure_log(
+                checks, allow_unavailable=True
+            )
             feedback = (
                 "The checks failed. Each fix commit carries the tag of the unit whose code it "
                 f"changes.\n\n{log}"

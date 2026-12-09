@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from fugue.core.flow.actions.action import Action
 from fugue.core.reporting import Message
-from fugue.errors import FlowError
+from fugue.errors import FlowError, GitHubError
 from fugue.models import Check, ChecksResult
 
 
@@ -52,13 +52,19 @@ class WaitForChecks(Action):
                 await self.reporter.report(Message(text=summary))
             await asyncio.sleep(interval)
 
-    async def failure_log(self, result: ChecksResult) -> str:
+    async def failure_log(self, result: ChecksResult, *, allow_unavailable: bool = False) -> str:
         parts = []
         for check in result.failed:
             part = f"## {check.name}: {check.conclusion}\n{check.url}"
             if check.id is not None:
-                excerpt = await self.github.pr.check_log(check.id)
-                part += f"\n\n```\n{excerpt}\n```"
+                try:
+                    excerpt = await self.github.pr.check_log(check.id)
+                except GitHubError:
+                    if not allow_unavailable:
+                        raise
+                    part += "\n\nLog unavailable."
+                else:
+                    part += f"\n\n```\n{excerpt}\n```"
             parts.append(part)
         return "\n\n".join(parts)
 
