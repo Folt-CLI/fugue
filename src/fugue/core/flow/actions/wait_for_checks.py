@@ -19,6 +19,7 @@ class WaitForChecks(Action):
         timeout: float,
         interval: float,
         grace: float,
+        fail_on_cancelled: bool = False,
     ) -> ChecksResult:
         """Poll the checks on `sha` of pull request `number` until every one has finished.
 
@@ -39,7 +40,7 @@ class WaitForChecks(Action):
                 )
                 return ChecksResult(waited=False)
             if checks and all(check.outcome != "running" for check in checks):
-                return ChecksResult(checks=tuple(checks))
+                return ChecksResult(checks=tuple(checks), fail_on_cancelled=fail_on_cancelled)
             if waited >= timeout:
                 message = f"the checks on {sha[:7]} did not finish in {timeout:.0f} seconds"
                 running = ", ".join(check.name for check in checks if check.outcome == "running")

@@ -452,6 +452,19 @@ def test_failed_checks(project: Project) -> None:
     assert project.status == project.config.done_status
 
 
+def test_cancelled_check_keeps_single_unit_behavior(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    project.github.pr.checks.return_value = [
+        Check(name="CI", status="completed", conclusion="cancelled")
+    ]
+    developer = Developer()
+
+    project.run(developer)
+
+    assert not any(ask.text.endswith("Continue with fixing?") for ask in developer.asked)
+    assert project.status == project.config.done_status
+
+
 def stop_before_push(project: Project) -> None:
     """A first run that commits and stops before any push."""
     project.steps = [add("first.txt")]

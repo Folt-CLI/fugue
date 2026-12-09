@@ -49,6 +49,7 @@ class FinishBatch(Action):
             timeout=timeout,
             interval=interval,
             grace=grace,
+            fail_on_cancelled=True,
         )
         if not result.waited or result.passed:
             move = MoveStatus(self.github, self.reporter)

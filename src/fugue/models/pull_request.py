@@ -51,10 +51,20 @@ class ChecksResult(BaseModel):
 
     checks: tuple[Check, ...] = ()
     waited: bool = True
+    fail_on_cancelled: bool = False
 
     @property
     def failed(self) -> tuple[Check, ...]:
-        return tuple(check for check in self.checks if check.outcome == "failed")
+        return tuple(
+            check
+            for check in self.checks
+            if check.outcome == "failed"
+            or (
+                self.fail_on_cancelled
+                and check.status == "completed"
+                and check.conclusion == "cancelled"
+            )
+        )
 
     @property
     def passed(self) -> bool:

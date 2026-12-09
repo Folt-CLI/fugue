@@ -124,6 +124,18 @@ def test_checks_fail_none_done(delivery: BatchDelivery) -> None:
     delivery.set_status.assert_not_awaited()
 
 
+def test_cancelled_check_fails_batch(delivery: BatchDelivery) -> None:
+    check = Check(name="CI", status="completed", conclusion="cancelled", url="ci-url")
+    delivery.pr.checks.return_value = [check]
+
+    result = delivery.finish()
+
+    delivery.set_status.assert_not_awaited()
+    assert result.waited
+    assert not result.passed
+    assert result.failed == (check,)
+
+
 def test_no_checks_warns_and_done(delivery: BatchDelivery) -> None:
     delivery.pr.checks.return_value = []
     assert not delivery.finish().waited
