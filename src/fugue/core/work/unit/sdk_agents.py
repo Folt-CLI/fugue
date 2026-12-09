@@ -232,8 +232,9 @@ class SdkUnitAgents(UnitAgents):
                 f"## Changes ({label})\n\n```diff\n{shown}\n```\n\n"
             )
 
-        reviewed_before = bool(await self._batch_blocking(pull.number, files))
-        prior_review = "This batch has been reviewed before.\n\n" if reviewed_before else ""
+        earlier_findings = await self._batch_blocking(pull.number, files)
+        reviewed_before = ", ".join(f"#{unit}" for unit in units if earlier_findings[unit])
+        prior_review = f"Units reviewed before: {reviewed_before}.\n" if reviewed_before else ""
         context_line = f"Units shown as context: {context}.\n" if context else ""
         template = self._prompts.review_response()
         job = Job(
@@ -244,8 +245,8 @@ class SdkUnitAgents(UnitAgents):
             ),
             input=(
                 f"Review the batch's commits on pull request #{pull.number}.\n"
-                f"Units under review: {under_review}.\n{context_line}\n"
-                f"{prior_review}{self._solution_section(parent)}"
+                f"Units under review: {under_review}.\n{context_line}{prior_review}\n"
+                f"{self._solution_section(parent)}"
                 f"{''.join(sections)}"
                 "The checks have not run yet. Start with `list_threads`.\n"
             ),
@@ -260,7 +261,10 @@ class SdkUnitAgents(UnitAgents):
             ),
         )
         answer = await self._runner.run(job, reporter)
-        blocking = await self._batch_blocking(pull.number, files)
+        open_findings = await self._batch_blocking(pull.number, files)
+        blocking = tuple(
+            dict.fromkeys(finding for unit in units for finding in open_findings[unit])
+        )
         non_blocking = await self._assign_non_blocking(
             self._non_blocking(answer, units), worktree, pull, units
         )
@@ -374,11 +378,10 @@ class SdkUnitAgents(UnitAgents):
 
     async def _batch_blocking(
         self, number: int, files: dict[int, frozenset[str]]
-    ) -> tuple[str, ...]:
-        found: list[str] = []
-        for unit, paths in files.items():
-            found.extend(await self._open_blocking(number, paths, unit))
-        return tuple(dict.fromkeys(found))
+    ) -> dict[int, tuple[str, ...]]:
+        return {
+            unit: await self._open_blocking(number, paths, unit) for unit, paths in files.items()
+        }
 
     @staticmethod
     def _non_blocking(answer: str, units: tuple[int, ...]) -> tuple[str, ...]:

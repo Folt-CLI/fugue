@@ -157,7 +157,19 @@ def test_xs_severe_finding_blocks(review: BatchReview) -> None:
     review.thread("context.py", "**Blocking** (#7): closes the wrong ticket")
     (finding,) = review.run().blocking
     assert "**Blocking** (#7): closes the wrong ticket" in finding
-    assert "reviewed before" in review.job().input
+    assert "Units reviewed before: #7.\n" in review.job().input
+
+
+def test_repeat_review_applies_only_to_units_with_earlier_findings(review: BatchReview) -> None:
+    review.thread("shared.py", "**Blocking** (#5): earlier finding")
+
+    review.run()
+
+    job = review.job()
+    assert "Units under review: #5, #6.\n" in job.input
+    assert "Units reviewed before: #5.\n" in job.input
+    assert "Apply this rule only to units listed under" in job.instructions
+    assert "Give every other unit under review a full first review." in job.instructions
 
 
 def test_xs_only_not_reviewed(review: BatchReview) -> None:
@@ -185,6 +197,7 @@ def test_old_conversation_once(review: BatchReview) -> None:
     assert review.run().blocking == (
         "[conversation thread-1] shared.py:1\n  reviewer: **Blocking**: old finding",
     )
+    assert "Units reviewed before: #5, #6.\n" in review.job().input
 
 
 def test_s4_again(review: BatchReview) -> None:

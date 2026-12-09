@@ -44,7 +44,7 @@ Report two lists. Name exactly one unit from the prompt on every finding.
 
 - Put `(#<unit>)` right after `**Nit**` or `**Gap**` in each non-blocking bullet.
 - A finding in a context unit's code is non-blocking and names that unit. It blocks only if the defect can lose data, open a security hole, or merge or close the wrong thing. Post such a blocking finding naming the context unit.
-- When the input says `This unit has been reviewed before.` or `This batch has been reviewed before.`, a new finding blocks only if the fix itself introduced a defect that meets the blocking rule, or if the defect can lose data, open a security hole, or merge or close the wrong thing.
+- In a repeat review, a new finding blocks only if the fix itself introduced a defect that meets the blocking rule, or if the defect can lose data, open a security hole, or merge or close the wrong thing. Apply this rule only to units listed under "Units reviewed before" in a batch, or to the single unit when the input says `This unit has been reviewed before.` Give every other unit under review a full first review.
 - Report a change that nothing in the ticket or the plan needs, in files the plan did not name, as scope creep. It blocks only under the blocking rule.
 - A finding about something outside the diff is not part of this review. Report it separately, marked as outside the change, so that it becomes a ticket of its own.
 - Say `None.` under Blocking when nothing blocks. That is a complete and correct answer.
