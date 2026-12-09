@@ -14,12 +14,29 @@ class PullBody:
     """
 
     HEADING = "## Units"
+    _REFERENCE_OR_KEYWORD = re.compile(
+        r"https?://[^/\s]+/[a-z0-9-]+/[a-z0-9_.-]+/issues/[0-9]+\b/?"
+        r"(?:[?#][^\s<>()\[\]]*)?"
+        r"|[a-z0-9-]+/[a-z0-9_.-]+#[0-9]+\b"
+        r"|\b(?P<keyword>close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b",
+        re.IGNORECASE,
+    )
 
-    @staticmethod
-    def title(owner: Ticket) -> str:
+    @classmethod
+    def _neutralise_title(cls, title: str) -> str:
+        def break_keyword(match: re.Match[str]) -> str:
+            keyword = match.group("keyword")
+            if keyword is None:
+                return match[0]
+            return keyword[0] + "\u200b" + keyword[1:]
+
+        return cls._REFERENCE_OR_KEYWORD.sub(break_keyword, title)
+
+    @classmethod
+    def title(cls, owner: Ticket) -> str:
         """`Feature[#5]: <the M's title>`, or `Task[#7]: <the unit's title>` for a unit that
         stands alone."""
-        return f"{owner.issue_type}[#{owner.number}]: {owner.title}"
+        return f"{owner.issue_type}[#{owner.number}]: {cls._neutralise_title(owner.title)}"
 
     @classmethod
     def empty(cls, owner: Ticket, unit: Ticket) -> str:
@@ -32,9 +49,9 @@ class PullBody:
     @classmethod
     def with_unit(cls, body: str, unit: Ticket) -> str:
         """The body with the unit listed. A unit already listed is left as it is."""
-        line = f"- #{unit.number} {unit.title}"
         if re.search(rf"^- #{unit.number}\b", body, re.MULTILINE):
             return body
+        line = f"- #{unit.number} {cls._neutralise_title(unit.title)}"
         if cls.HEADING not in body:
             body = f"{body.rstrip()}\n\n{cls.HEADING}\n\n" if body.strip() else f"{cls.HEADING}\n\n"
         head, _, rest = body.partition(cls.HEADING)

@@ -9,6 +9,7 @@ from githubkit.exception import GraphQLFailed
 from githubkit.graphql import GraphQLResponse
 
 from fugue.core.flow.actions.open_pull_request import OpenPullRequest
+from fugue.core.flow.pull_body import PullBody
 from fugue.core.github import Github
 from fugue.core.github.pulls import PullRequests
 from fugue.core.gitops import Commits
@@ -103,6 +104,116 @@ def test_first_push_links_m(github: MagicMock, pull: PullRequest) -> None:
         base=pull.base,
     )
     github.pr.link_issue.assert_awaited_once_with(pull.number, owner.url)
+
+
+def test_unit_title_closes_nothing(github: MagicMock, pull: PullRequest) -> None:
+    owner = ticket(5, "Feature")
+    unit = ticket(7, "Task").model_copy(update={"title": "Fix #12"})
+
+    push(github, owner, unit, pull, SilentReporter())
+
+    github.pr.create.assert_awaited_once_with(
+        "Feature[#5]: Ticket 5",
+        "## Units\n\n- #7 F\u200bix #12\n",
+        head=pull.head,
+        base=pull.base,
+    )
+
+
+def test_unit_number_still_links() -> None:
+    unit = ticket(7, "Task").model_copy(update={"title": "Fix #12"})
+
+    body = PullBody.with_unit("## Units\n\n", unit)
+
+    assert body.splitlines()[2].startswith("- #7 ")
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("FIXES #12", "F\u200bIXES #12"),
+        ("Closes: #12", "C\u200bloses: #12"),
+        ("Fix Folt-CLI/other#3", "F\u200bix Folt-CLI/other#3"),
+        (
+            "Resolves https://github.com/Folt-CLI/other/issues/3",
+            "R\u200besolves https://github.com/Folt-CLI/other/issues/3",
+        ),
+        ("Fix Folt-CLI/quick-fix#3", "F\u200bix Folt-CLI/quick-fix#3"),
+        (
+            "Resolves https://github.com/Folt-CLI/quick-fix/issues/3",
+            "R\u200besolves https://github.com/Folt-CLI/quick-fix/issues/3",
+        ),
+        (
+            "Fix close-tools/quick.fix#3 and close #12",
+            "F\u200bix close-tools/quick.fix#3 and c\u200blose #12",
+        ),
+        (
+            "Resolve https://github.com/close-tools/quick.fix/issues/3?label=fix",
+            "R\u200besolve https://github.com/close-tools/quick.fix/issues/3?label=fix",
+        ),
+        (
+            "Close, closed, fixed, resolve, resolved",
+            "C\u200blose, c\u200blosed, f\u200bixed, r\u200besolve, r\u200besolved",
+        ),
+    ],
+)
+def test_closing_forms_broken(title: str, expected: str) -> None:
+    unit = ticket(7, "Task").model_copy(update={"title": title})
+
+    assert PullBody.with_unit("## Units\n\n", unit) == f"## Units\n\n- #7 {expected}\n"
+    assert PullBody.title(unit) == f"Task[#7]: {expected}"
+
+
+@pytest.mark.parametrize("title", ["Fixture for #3", "Add a prefix #3", "Closet #3"])
+def test_keyword_inside_word_kept(title: str) -> None:
+    unit = ticket(7, "Task").model_copy(update={"title": title})
+
+    assert PullBody.with_unit("## Units\n\n", unit) == f"## Units\n\n- #7 {title}\n"
+
+
+def test_listed_unit_adds_nothing(github: MagicMock, pull: PullRequest) -> None:
+    owner = ticket(5, "Feature")
+    unit = ticket(7, "Task").model_copy(update={"title": "Fix #12"})
+    pull = pull.model_copy(update={"body": "## Units\n\n- #7 Fix #12\n"})
+    github.pr.for_branch.return_value = pull
+
+    assert push(github, owner, unit, pull, SilentReporter()) == pull
+
+    github.pr.edit.assert_not_awaited()
+
+
+def test_neutralised_title_unchanged() -> None:
+    unit = ticket(7, "Task").model_copy(update={"title": "F\u200bix #12"})
+
+    body = PullBody.with_unit("## Units\n\n", unit)
+
+    assert body == "## Units\n\n- #7 F\u200bix #12\n"
+    assert PullBody.with_unit(body, unit) == body
+
+
+def test_standalone_title_closes_nothing(github: MagicMock, pull: PullRequest) -> None:
+    unit = ticket(7, "Task").model_copy(update={"title": "Fix #12"})
+    pull = pull.model_copy(update={"head": "task/7-ticket-7"})
+
+    push(github, unit, unit, pull, SilentReporter())
+
+    github.pr.create.assert_awaited_once_with(
+        "Task[#7]: F\u200bix #12", "Delivers #7.\n", head=pull.head, base=pull.base
+    )
+
+
+def test_owner_title_closes_nothing(github: MagicMock, pull: PullRequest) -> None:
+    owner = ticket(5, "Feature").model_copy(update={"title": "Fixes #12"})
+    unit = ticket(7, "Task")
+
+    push(github, owner, unit, pull, SilentReporter())
+
+    github.pr.create.assert_awaited_once_with(
+        "Feature[#5]: F\u200bixes #12",
+        "## Units\n\n- #7 Ticket 7\n",
+        head=pull.head,
+        base=pull.base,
+    )
 
 
 def test_standalone_unit_linked(github: MagicMock, pull: PullRequest) -> None:
