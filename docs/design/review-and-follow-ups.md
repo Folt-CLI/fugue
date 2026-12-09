@@ -10,7 +10,7 @@
 
 ## Who reviews what
 
-- Only an S is reviewed. An XS is not, so it never produces findings.
+- An XS on its own or in an XS-only batch skips review. In a batch under review, the XS units' commits are context. Findings on them are non-blocking unless they can lose data, open a security hole, or merge or close the wrong thing.
 - The reviewer reads the unit's commits with the ticket, the M ticket's Solution when available, the plan and the diff. It leaves out anything another unit guarantees under the M's constraints. The review input marks a later review when the run has already reviewed the unit or an open blocking conversation belongs to it. It reads the code with read-only commands and posts its blocking findings on the pull request through Fugue's tools. The checks have not run yet when it reviews, so it leaves them out; a failed check goes back to the implementation with its log.
 - It reports only what the project's checks would not catch.
 - It verifies each finding before reporting it. For a confirmed defect, it names the inputs and quotes the line. A real mechanism with an uncertain trigger is plausible and non-blocking unless it can lose data, open a security hole, or merge or close the wrong thing. It drops refuted findings.
@@ -18,6 +18,16 @@
 - A change that no scenario needs, in files the plan did not name, is reported as scope creep. It blocks only under the blocking rule.
 - One finding names every place with the same cause as `path:line`. A blocking finding is anchored on a changed line, and a non-blocking finding is a single bullet on one line.
 - A finding about something outside the unit's diff is not part of the review. It is reported separately, so it can become an Incident.
+
+## A finding names its unit
+
+**Built.** Blocking conversations start with `**Blocking** (#<unit>):` and every non-blocking bullet carries `(#<unit>)`. For a single-unit run, Fugue fills in the number.
+
+- When a finding names no unit or names a unit outside the batch, Fugue uses the batch commit that last changed the anchored line. If no batch commit changed that line, it uses the batch unit that last changed the file. If no batch unit touched the file, the finding is outside the change.
+- When a finding names several units, Fugue uses the latest named unit in batch order.
+- Older conversations without a unit fall back to the files touched by each unit's commits. If several units touched the file, the finding goes to the latest of them in batch order.
+
+Each fix round starts a new implementation agent, which fixes findings unit by unit in batch order. There is no fixed limit on rounds.
 
 ## Two kinds of non-blocking finding
 
