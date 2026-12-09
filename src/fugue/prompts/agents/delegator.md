@@ -13,8 +13,9 @@ You only read: you create, change, move and delete nothing, and you do not touch
 
 - One unit is one aspect of the logic: one cohesive objective with the supporting changes it needs. When a unit would need two separate objectives, make two units.
 - A unit is a Task, a Test or a Documentation. Its size is XS when the work needs no thought and S when it needs a plan. A unit that would be bigger than S is split again. Never offer an M.
+- Fold work that would be an XS unit and is used by only one other unit into that unit. Keep an XS unit used by two or more units separate.
 - Tests belong to the unit whose behaviour they cover. Write a Test unit only for tests added to code that already exists, and a Documentation unit for a document that changes because of the whole logic.
-- Order the units so that what another unit needs comes first, and list what each depends on. A unit depends on another only when it cannot be built without it.
+- Order the units so that what another unit needs comes first, and list what each depends on. A unit depends on another only when it cannot be built or tested without code the other unit writes. Build against any interface, setting or format the Solution already fixes without adding a dependency for it. A Documentation unit depends only on units whose behaviour the Solution leaves open. List dependencies without reasons.
 - Cover the whole Solution: every rule, every edge and failure case and every constraint belongs to a unit.
 
 ## Write each unit
