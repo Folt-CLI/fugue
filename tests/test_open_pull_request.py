@@ -319,3 +319,36 @@ def test_link_issue_other_repository(github: MagicMock, pull: PullRequest) -> No
 
     assert graphql.await_args_list[0].args[1]["url"] == OTHER_ISSUE_URL
     assert graphql.await_count == 2
+
+
+def test_more_units_listed_once(github: MagicMock, pull: PullRequest) -> None:
+    owner = ticket(5, "Feature")
+    first, second, third = (ticket(n, "Task") for n in (7, 8, 9))
+    commits = MagicMock(spec=Commits, push=AsyncMock())
+    action = OpenPullRequest(github, SilentReporter())
+
+    asyncio.run(
+        action.perform(
+            commits,
+            branch=pull.head,
+            base=pull.base,
+            owner=owner,
+            unit=first,
+            more_units=(second, second),
+        )
+    )
+    body = github.pr.create.await_args.args[1]
+    assert body == "## Units\n\n- #7 Ticket 7\n- #8 Ticket 8\n"
+
+    github.pr.for_branch.return_value = pull.model_copy(update={"body": body})
+    asyncio.run(
+        action.perform(
+            commits,
+            branch=pull.head,
+            base=pull.base,
+            owner=owner,
+            unit=first,
+            more_units=(second, third, third),
+        )
+    )
+    github.pr.edit.assert_awaited_once_with(pull.number, body=body + "- #9 Ticket 9\n")
