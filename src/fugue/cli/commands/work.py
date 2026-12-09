@@ -11,7 +11,7 @@ from fugue.cli.tui import WorkApp
 from fugue.cli.views import Messages, WorkView
 from fugue.config import GithubConfig
 from fugue.core.github import Github
-from fugue.core.work import DeliveryFlow, Work, WorkConfig, WorkResult
+from fugue.core.work import DeliveryFlow, RunFlow, Work, WorkConfig, WorkResult
 from fugue.errors import FlowStopped
 
 
@@ -67,7 +67,7 @@ def work(
     WorkView().result(result.repository, result.ticket.number, result.status)
 
 
-def in_screen(flow: Work | DeliveryFlow, ticket: int) -> WorkResult:
+def in_screen(flow: Work | DeliveryFlow | RunFlow, ticket: int) -> WorkResult:
     """Run the flow in the Textual app. Its error is raised once the screen is closed, so
     it is shown in the terminal like any other."""
     app = WorkApp(flow, ticket)

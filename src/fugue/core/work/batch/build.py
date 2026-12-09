@@ -38,6 +38,16 @@ class BuildBatch(Action):
         messages = {unit.ticket.number: CommitMessage(unit.ticket, parent) for unit in batch.units}
         commits = Commits(worktree.path)
         starting_commit = await commits.head()
+        done = {unit.number for unit in batch.done}
+        completed: set[str] = set()
+        # A partial move to Done can leave published commits from this range in an earlier batch.
+        if done and pull is not None:
+            for commit in await commits.since(base_head):
+                tag = UNIT_TAG.match(commit.subject)
+                if tag is not None and int(tag[1]) in done:
+                    completed.add(commit.sha)
+            if completed:
+                completed.difference_update(commit.sha for commit in await commits.since(pull.sha))
         failures = 0
         while True:
             await agents.implement_batch(batch, parent, worktree, pull, feedback, self.reporter)
@@ -49,7 +59,12 @@ class BuildBatch(Action):
 
             by_unit: dict[int, list[CommitInfo]] = {number: [] for number in messages}
             problems: list[str] = []
-            for commit in await commits.since(base_head):
+            history = await commits.since(base_head)
+            if completed.difference(commit.sha for commit in history):
+                raise FlowError("the history of units already marked Done was rewritten")
+            for commit in history:
+                if commit.sha in completed:
+                    continue
                 tag = UNIT_TAG.match(commit.subject)
                 if tag is None:
                     problems.append(f"{commit.sha[:7]}: `{commit.subject}` has no unit tag")
