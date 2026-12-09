@@ -35,6 +35,7 @@ def commit(repo: pygit2.Repository, path: str, content: str | None, unit: int) -
 def repo(tmp_path: Path) -> pygit2.Repository:
     repo = pygit2.init_repository(str(tmp_path), initial_head=BRANCH)
     commit(repo, "outside.py", "base\n", 1)
+    commit(repo, "deleted.py", "base\n", 1)
     commit(repo, "earlier.py", "base\nline two\nline three\n", 1)
     repo.references.create("refs/remotes/origin/develop", repo.head.target)
     commit(repo, "earlier.py", "earlier batch\nline two\nline three\n", 4)
@@ -96,6 +97,37 @@ def test_submit_assigns_unit(review: tuple[PullTools, MagicMock]) -> None:
         "**Blocking** (#6): Finding",
         "**Blocking** (#5): Finding",
     ]
+    assert [comment.side for comment in posted] == ["RIGHT", "RIGHT"]
+
+
+@pytest.mark.parametrize("unit", [None, 7])
+def test_submit_deleted_file_on_left(
+    repo: pygit2.Repository, review: tuple[PullTools, MagicMock], unit: int | None
+) -> None:
+    commit(repo, "deleted.py", None, 7)
+    tools, github = review
+
+    submit(tools, finding("deleted.py", 1, unit))
+
+    (posted,) = github.review.submit.await_args.kwargs["comments"]
+    assert (posted.path, posted.line, posted.side, posted.body) == (
+        "deleted.py",
+        1,
+        "LEFT",
+        "**Blocking** (#7): Finding",
+    )
+
+
+def test_submit_deleted_line_on_left(
+    repo: pygit2.Repository, review: tuple[PullTools, MagicMock]
+) -> None:
+    commit(repo, "earlier.py", "earlier batch\nline two\n", 7)
+    tools, github = review
+
+    submit(tools, finding("earlier.py", 3))
+
+    (posted,) = github.review.submit.await_args.kwargs["comments"]
+    assert (posted.line, posted.side, posted.body) == (3, "LEFT", "**Blocking** (#7): Finding")
 
 
 def test_submit_outside_refused(review: tuple[PullTools, MagicMock]) -> None:
@@ -120,7 +152,19 @@ def test_several_units_latest(review: tuple[PullTools, MagicMock], marker: str) 
     submit(tools, InlineComment(path="a.py", line=1, body=f"**Blocking** ({marker}): x"))
     (posted,) = github.review.submit.await_args.kwargs["comments"]
     assert posted.body == "**Blocking** (#7): x"
-    github.pr.get.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("unit", "marker", "expected"),
+    [(5, "#5, #7", 7), (7, "#5", 7), (402, "#6", 6), (6, "#402", 6)],
+)
+def test_field_and_marker_use_batch_order(
+    review: tuple[PullTools, MagicMock], unit: int, marker: str, expected: int
+) -> None:
+    tools, github = review
+    submit(tools, InlineComment(path="a.py", line=1, unit=unit, body=f"**Blocking** ({marker}): x"))
+    (posted,) = github.review.submit.await_args.kwargs["comments"]
+    assert posted.body == f"**Blocking** (#{expected}): x"
 
 
 def test_non_blocking_several_units() -> None:

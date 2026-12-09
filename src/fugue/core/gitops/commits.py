@@ -96,6 +96,12 @@ class Commits:
         """Find the batch unit that last changed the line, or the file if the line has none."""
         return await asyncio.to_thread(self._last_unit, branch, base, path, line, units)
 
+    async def removed_review_lines(
+        self, branch: str, base: str, anchors: set[tuple[str, int]]
+    ) -> set[tuple[str, int]]:
+        """Find requested lines that can only be anchored on the left of the pull request diff."""
+        return await asyncio.to_thread(self._removed_review_lines, branch, base, anchors)
+
     async def is_ancestor(self, base: str) -> bool:
         """Whether `base` is still part of the branch: false when the history before it was
         rewritten (a reset, a rebase)."""
@@ -221,6 +227,32 @@ class Commits:
             if any(path in (delta.old_file.path, delta.new_file.path) for delta in diff.deltas):
                 return unit
         return None
+
+    def _removed_review_lines(
+        self, branch: str, base: str, anchors: set[tuple[str, int]]
+    ) -> set[tuple[str, int]]:
+        repo = self._open()
+        head = repo.lookup_reference(f"refs/heads/{branch}").peel(pygit2.Commit)
+        target = repo.lookup_reference(f"refs/remotes/origin/{base}").target
+        ancestor = repo.merge_base(head.id, target)
+        if ancestor is None:
+            return set()
+        diff = repo.diff(ancestor, head)
+        diff.find_similar()
+        paths = {path for path, _ in anchors}
+        removed: set[tuple[str, int]] = set()
+        right: set[tuple[str, int]] = set()
+        for index, delta in enumerate(diff.deltas):
+            path = delta.new_file.path
+            if path not in paths or (patch := diff[index]) is None:
+                continue
+            for hunk in patch.hunks:
+                for line in hunk.lines:
+                    if line.origin == "-":
+                        removed.add((path, line.old_lineno))
+                    elif line.new_lineno > 0:
+                        right.add((path, line.new_lineno))
+        return (anchors & removed) - right
 
     def _is_ancestor(self, base: str) -> bool:
         repo = self._open()

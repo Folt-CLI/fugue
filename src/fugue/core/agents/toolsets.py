@@ -134,27 +134,29 @@ class PullTools:
         each blocking finding, on the line of the changed code it is about, or `approve` with no
         comments when nothing blocks. Do not put non-blocking findings in a review."""
         found = self._review_comments(verdict, summary, comments, units=self._units)
-        if len(self._units) > 1:
-            unresolved = [
-                (index, comment)
-                for index, comment in enumerate(comments or ())
-                if self._named_unit(comment, self._units) is None
-            ]
-            if unresolved:
-                pull = await self._github.pr.get(self._number)
-                commits = Commits(self._github.repository.root)
-                for index, comment in unresolved:
+        if len(self._units) > 1 and comments:
+            pull = await self._github.pr.get(self._number)
+            commits = Commits(self._github.repository.root)
+            removed = await commits.removed_review_lines(
+                pull.head, pull.base, {(c.path, c.line) for c in comments}
+            )
+            for index, comment in enumerate(comments):
+                posted = found[index]
+                if self._named_unit(comment, self._units) is None:
+                    line = None if (comment.path, comment.line) in removed else comment.line
                     unit = await commits.last_unit(
-                        pull.head, pull.base, comment.path, comment.line, self._units
+                        pull.head, pull.base, comment.path, line, self._units
                     )
                     if unit is None:
                         raise ValueError(
                             f"{comment.path}:{comment.line} is outside the change. "
                             'Report this finding under "Outside the change" in your final message.'
                         )
-                    posted = found[index]
                     body = posted.body.removeprefix(BLOCKING)
-                    found[index] = posted.model_copy(update={"body": f"{BLOCKING} (#{unit}){body}"})
+                    posted = posted.model_copy(update={"body": f"{BLOCKING} (#{unit}){body}"})
+                if (comment.path, comment.line) in removed:
+                    posted = posted.model_copy(update={"side": "LEFT"})
+                found[index] = posted
         return await self._post_review(verdict, summary, found)
 
     # ----- inside -----
@@ -206,12 +208,11 @@ class PullTools:
 
     @staticmethod
     def _named_unit(comment: InlineComment, units: tuple[int, ...]) -> int | None:
-        if comment.unit is not None:
-            return comment.unit if not units or comment.unit in units else None
         marker = BLOCKING_MARKER.match(comment.body)
-        if marker and marker["units"] is not None:
-            return latest_named_unit(marker["units"], units)
-        return None
+        named = latest_named_unit(marker["units"], units) if marker and marker["units"] else None
+        if not units:
+            return comment.unit if comment.unit is not None else named
+        return next((unit for unit in reversed(units) if unit in (comment.unit, named)), None)
 
     @staticmethod
     def _clean(*texts: str) -> None:
