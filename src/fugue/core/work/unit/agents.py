@@ -25,6 +25,7 @@ class Review(BaseModel):
 
     blocking: tuple[str, ...] = ()
     non_blocking: tuple[str, ...] = ()
+    by_unit: dict[int, tuple[str, ...]] = {}
 
 
 class UnitAgents(ABC):

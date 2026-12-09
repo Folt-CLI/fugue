@@ -630,7 +630,8 @@ class WaitForChecksNode(PipelineStep):
         if state.pull is None or worktree is None or not state.commits:
             raise FlowError("there is no pull request to wait for")
         token = deps.github.config.token.get_secret_value()
-        state.checks = await WaitForChecks(deps.github, deps.reporter).perform(
+        wait = WaitForChecks(deps.github, deps.reporter)
+        state.checks = await wait.perform(
             state.pull.number,
             await Commits(worktree.path, token).head(),
             timeout=deps.config.ci_timeout,
@@ -643,14 +644,7 @@ class WaitForChecksNode(PipelineStep):
             return f"{len(state.checks.checks)} checks passed"
         failed = ", ".join(check.name for check in state.checks.failed)
         state.reason = f"The checks failed: {failed}"
-        parts = []
-        for check in state.checks.failed:
-            part = f"## {check.name}: {check.conclusion}\n{check.url}"
-            if check.id is not None:
-                excerpt = await deps.github.pr.check_log(check.id)
-                part += f"\n\n```\n{excerpt}\n```"
-            parts.append(part)
-        state.feedback = "\n\n".join(parts)
+        state.feedback = await wait.failure_log(state.checks)
         return state.reason
 
     def after(self, state: UnitState) -> Next:

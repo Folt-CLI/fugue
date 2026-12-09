@@ -227,3 +227,17 @@ def test_diff_cut_applies_across_units(
     assert "+unit seven" not in text
     assert "## Changes (shown as context)" in text
     assert "the diff is cut: read the rest with git." in text
+
+
+def test_findings_by_unit(review: BatchReview) -> None:
+    review.thread("shared.py", "**Blocking** (#6): a finding")
+    result = review.run()
+    (finding,) = result.blocking
+    assert result.by_unit == {6: (finding,)}
+
+
+def test_old_conversation_latest_unit(review: BatchReview) -> None:
+    review.thread("shared.py", "**Blocking**: old finding")
+    result = review.run()
+    (finding,) = result.blocking
+    assert result.by_unit == {6: (finding,)}

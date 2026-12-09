@@ -388,7 +388,13 @@ class SdkUnitAgents(UnitAgents):
         non_blocking = await self._assign_non_blocking(
             self._non_blocking(answer, units), worktree, pull, units
         )
-        return Review(blocking=blocking, non_blocking=non_blocking)
+        owners = {finding: unit for unit in units for finding in open_findings[unit]}
+        findings_by_unit = {
+            unit: findings
+            for unit in units
+            if (findings := tuple(f for f in open_findings[unit] if owners[f] == unit))
+        }
+        return Review(blocking=blocking, non_blocking=non_blocking, by_unit=findings_by_unit)
 
     async def open_findings(self, state: "UnitState") -> tuple[str, ...]:
         if state.pull is None:

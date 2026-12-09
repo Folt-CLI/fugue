@@ -52,6 +52,16 @@ class WaitForChecks(Action):
                 await self.reporter.report(Message(text=summary))
             await asyncio.sleep(interval)
 
+    async def failure_log(self, result: ChecksResult) -> str:
+        parts = []
+        for check in result.failed:
+            part = f"## {check.name}: {check.conclusion}\n{check.url}"
+            if check.id is not None:
+                excerpt = await self.github.pr.check_log(check.id)
+                part += f"\n\n```\n{excerpt}\n```"
+            parts.append(part)
+        return "\n\n".join(parts)
+
     @staticmethod
     def _summary(found: Sequence[Check]) -> str:
         if not found:

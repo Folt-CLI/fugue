@@ -1,5 +1,7 @@
 """Build a batch and check each unit's commits before delivery."""
 
+from collections.abc import Collection
+
 from fugue.core.flow.actions.action import Action
 from fugue.core.flow.actions.move_status import MoveStatus
 from fugue.core.gitops import CommitInfo, Commits, Worktree
@@ -25,15 +27,17 @@ class BuildBatch(Action):
         base_head: str,
         field: str,
         started_status: str,
+        feedback: str = "",
+        move: Collection[int] | None = None,
     ) -> dict[int, list[CommitInfo]]:
         move_status = MoveStatus(self.github, self.reporter)
         for unit in batch.units:
-            await move_status.perform(unit.ticket.number, field=field, to=started_status)
+            if move is None or unit.ticket.number in move:
+                await move_status.perform(unit.ticket.number, field=field, to=started_status)
 
         messages = {unit.ticket.number: CommitMessage(unit.ticket, parent) for unit in batch.units}
         commits = Commits(worktree.path)
         starting_commit = await commits.head()
-        feedback = ""
         failures = 0
         while True:
             await agents.implement_batch(batch, parent, worktree, pull, feedback, self.reporter)
