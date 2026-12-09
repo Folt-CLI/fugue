@@ -266,6 +266,40 @@ def test_invalid_commit_message_fails(build: BatchBuild) -> None:
     assert "the body must have a Summary:" in build.job(1).input
 
 
+def test_retry_can_reword_rejected_batch_commit(build: BatchBuild) -> None:
+    starting_commit = commit_file(build.worktree.path, "continued.txt", 5, "Feature")
+    valid_commits: list[str] = []
+
+    async def run(job: Job, reporter: SilentReporter) -> str:
+        if build.run_job.await_count == 1:
+            valid_commits.extend(
+                commit_file(build.worktree.path, f"unit-{n}.txt", n, "Feature") for n in (5, 7)
+            )
+            commit_file(build.worktree.path, "unit-6.txt", 6, "Bug")
+            return "Implemented units"
+
+        rejected = build.repo.head.target
+        assert f"Batch starting commit: `{starting_commit}`" in job.input
+        assert f"#6: {str(rejected)[:7]}: the subject must start with `Feature[#6]: `" in job.input
+        assert (
+            "This is an exception to the rule against amending earlier commits" in job.instructions
+        )
+        assert "Preserve the batch starting commit and its ancestors" in job.instructions
+        build.repo.amend_commit(
+            rejected, "HEAD", message="Feature[#6]: add unit-6.txt\n\nSummary: Add the unit's file."
+        )
+        return "Reworded the rejected commit"
+
+    build.run_job.side_effect = run
+    result = build.run()
+
+    assert build.run_job.await_count == 2
+    assert [commit.sha for commit in result[5]] == [starting_commit, valid_commits[0]]
+    assert [commit.sha for commit in result[7]] == valid_commits[1:]
+    assert [commit.subject for commit in result[6]] == ["Feature[#6]: add unit-6.txt"]
+    assert (build.worktree.path / "unit-6.txt").read_text(encoding="utf-8") == "unit-6.txt\n"
+
+
 def test_rewritten_history_stops(build: BatchBuild) -> None:
     async def run(job: Job, reporter: SilentReporter) -> str:
         build.repo.head.set_target(build.root)

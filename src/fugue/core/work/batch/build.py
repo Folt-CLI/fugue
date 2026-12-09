@@ -32,6 +32,7 @@ class BuildBatch(Action):
 
         messages = {unit.ticket.number: CommitMessage(unit.ticket, parent) for unit in batch.units}
         commits = Commits(worktree.path)
+        starting_commit = await commits.head()
         feedback = ""
         failures = 0
         while True:
@@ -74,6 +75,8 @@ class BuildBatch(Action):
                 raise FlowError(
                     f"the commits are still wrong after {self.TRIES} tries: " + "; ".join(problems)
                 )
-            feedback = "Fix the commits (amend or reword them, they are not pushed):\n" + "\n".join(
-                f"- {problem}" for problem in problems
+            feedback = (
+                "Fix the commits (amend or reword them, they are not pushed):\n"
+                f"Batch starting commit: `{starting_commit}`\n\n"
+                + "\n".join(f"- {problem}" for problem in problems)
             )
