@@ -135,6 +135,7 @@ class Project:
             for_branch=AsyncMock(side_effect=lambda branch: self.pull),
             create=AsyncMock(side_effect=self._create),
             edit=AsyncMock(side_effect=lambda number, body: self.pull),
+            link_issue=AsyncMock(return_value=True),
             checks=AsyncMock(return_value=[]),
             merge=AsyncMock(),
             merge_at=AsyncMock(),

@@ -11,6 +11,30 @@ from fugue.core.github.area import Area
 from fugue.errors import GitHubError
 from fugue.models import Check, Comment, PullRequest
 
+CLOSING_ISSUES = """
+query($owner: String!, $name: String!, $number: Int!, $url: URI!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id
+      closingIssuesReferences(first: 100) {
+        nodes { id }
+      }
+    }
+  }
+  resource(url: $url) {
+    ... on Issue { id }
+  }
+}
+"""
+
+ADD_CLOSE_ISSUE_REFERENCES = """
+mutation($issue: ID!, $pull: ID!) {
+  addCloseIssueReferences(input: {issueId: $issue, pullRequestIds: [$pull]}) {
+    issue { id }
+  }
+}
+"""
+
 MERGE_COMMIT = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -135,6 +159,37 @@ class PullRequests(Area):
                 draft=draft,
             )
         return self._to_pull_request(response.parsed_data)
+
+    async def link_issue(self, number: int, issue_url: str) -> bool:
+        """Link the issue to the pull request in Development. Return whether the link was added."""
+        subject = f"linking {issue_url} to {self._slug}#{number}"
+        with self._github.guard(subject):
+            try:
+                data = await self._client.async_graphql(
+                    CLOSING_ISSUES,
+                    {"owner": self._owner, "name": self._name, "number": number, "url": issue_url},
+                )
+                pull = data["repository"]["pullRequest"]
+                issue = data["resource"]
+                if not issue:
+                    raise GitHubError(f"{subject}: could not resolve the issue")
+                if any(
+                    node["id"] == issue["id"] for node in pull["closingIssuesReferences"]["nodes"]
+                ):
+                    return False
+                await self._client.async_graphql(
+                    ADD_CLOSE_ISSUE_REFERENCES, {"issue": issue["id"], "pull": pull["id"]}
+                )
+            except (GraphQLFailed, PrimaryRateLimitExceeded) as error:
+                if isinstance(error, PrimaryRateLimitExceeded):
+                    if not error.response.is_success:
+                        raise
+                    response = error.response.parsed_data
+                else:
+                    response = error.response
+                messages = ", ".join(item.message for item in response.errors or [])
+                raise GitHubError(f"{subject}: {messages}") from error
+        return True
 
     async def edit(
         self,

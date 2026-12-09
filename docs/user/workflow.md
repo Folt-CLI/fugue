@@ -282,6 +282,8 @@ Fugue also checks the Project, membership of the tickets it plans to close, and 
 
 ### Pull request
 
+When Fugue pushes a unit, it links the pull request under **Development** on the M or standalone unit. A later push restores a missing link. If GitHub refuses the link, Fugue reports a warning and continues.
+
 Fugue finds the pull request by the ticket type and number in the branch name, so it still finds it after the ticket is renamed. It locks the pull request's head branch too if it differs from the branch name derived from the current title. It uses the newest open pull request, or the most recently merged one if none is open. A pull request closed without merging does not count. If there is no open or merged match, delivery stops before any ticket changes.
 
 An open pull request must be ready for review, free of conflicts and target `work.base_branch` or, if unset, the repository's default branch. If GitHub is still calculating whether it can merge, Fugue checks again a few times and leaves the final decision to GitHub at the merge attempt.
@@ -298,7 +300,7 @@ On Yes, Fugue records the approved head and base in a pull request comment. It c
 
 Before updating tickets, Fugue confirms the pull request merged into the base branch and rechecks that the work is still Done and the counted units are the same. It processes an M's counted units first with `Developed`, then the M with `Merged`. A standalone unit gets `Merged`.
 
-For an open ticket, Fugue sets the Disposition and `S5: Done`, then closes it as completed. If the ticket is already closed and has no Disposition, Fugue sets `S5: Done` first and the Disposition last. It keeps an existing Disposition on a closed ticket and leaves a standalone unit closed as not planned as it is. Branches, worktrees and Epic or L parents stay in place.
+With automatic closing enabled on GitHub, merging into the default branch closes the linked ticket. For an open ticket, Fugue sets the Disposition and `S5: Done`, then closes it as completed. If the ticket is already closed and has no Disposition, Fugue sets `S5: Done` first and the Disposition last. It keeps an existing Disposition on a closed ticket and leaves a standalone unit closed as not planned as it is. Branches, worktrees and Epic or L parents stay in place.
 
 Set `work.unit_disposition` or `work.parent_disposition` to change the Dispositions used when closing tickets. Set `work.disposition_field`, `work.done_status` or `work.status_field` to use the corresponding names from your Project.
 

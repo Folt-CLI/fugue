@@ -349,6 +349,33 @@ def test_delivers_m(delivery: Delivery) -> None:
     assert delivery.lock.holder() is None
 
 
+def test_delivers_m_closed_by_merge(delivery: Delivery) -> None:
+    delivery.status[M] = delivery.config.started_status
+
+    def merge_and_close(number: int, sha: str) -> None:
+        delivery.merge(number, sha)
+        delivery.tickets[M] = delivery.tickets[M].model_copy(
+            update={"state": "closed", "state_reason": "completed"}
+        )
+
+    delivery.github.pr.merge_at.side_effect = merge_and_close
+
+    result = delivery.run(Developer())
+
+    assert result.pull == delivery.pull
+    assert delivery.pull.state == "merged"
+    delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
+    assert delivery.writes == [
+        (FIRST, "Disposition", "Developed"),
+        (FIRST,),
+        (SECOND, "Disposition", "Developed"),
+        (SECOND,),
+        (M, "Status", delivery.config.done_status),
+        (M, "Disposition", "Merged"),
+    ]
+    assert delivery.github.issue.close.await_args_list == [call(FIRST), call(SECOND)]
+
+
 def test_delivers_standalone_unit(delivery: Delivery) -> None:
     delivery.pull = delivery.pull.model_copy(update={"head": f"task/{FIRST}-ticket-{FIRST}"})
 

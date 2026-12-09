@@ -10,13 +10,13 @@
 | `github.field` | list the organisation's issue fields (Disposition, Priority, Component, Effort), set one on an issue by option name. GitHub writes them through the issue and not through the project, so `project set` routes them here |
 | `github.artifact` | list, get, find by name, create, update in place and put (create or edit) the documents attached to an issue: GitHub's issue artifacts, in public preview. A unit's plan is a `plan` artifact and an M's logic a `generic` one, so agents pass information through the tickets. Every edit is kept as a version |
 | `github.review` | submit a review with a comment on each line, plain comments, the conversations of a pull request, replies and resolving. Reviews and the reviewer's replies are posted as the reviewer app; the implementation's replies and the resolving use the token's own account |
-| `github.pr` | get, list, resolve a pull request from head and base, create (with draft), edit, close, reopen, comment, comments, merge, checks |
+| `github.pr` | get, list, resolve a pull request from head and base, create (with draft), edit, close, reopen, comment, comments, merge, checks, link an issue from the push step |
 | `github.label` | list, create and the other label operations |
 | `github.branch` | list, delete, default |
 | `github.repo` | information about the repository |
 | `github.project` | list, get, fields, overview, items, table, item, details, add, set, clear, remove |
 
-The same operations are available as `fugue github issue|pr|label|branch|repo|project ...`, thin commands with Rich output. They exist for the developer's own use: "an abstraction of the Github class to turn into commands". The developer asked for everything that might be needed: "create everything we might need for github".
+Developer-facing operations are available as `fugue github issue|pr|label|branch|repo|project ...`, thin commands with Rich output. They exist for the developer's own use: "an abstraction of the Github class to turn into commands". The developer asked for everything that might be needed: "create everything we might need for github".
 
 A failed request becomes a `GitHubError` with a message that names the subject. When the token is a classic one without the project scopes, GitHub answers 404, and Fugue says which scope is missing.
 
