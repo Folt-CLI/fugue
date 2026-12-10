@@ -33,20 +33,15 @@ See [Deliver with `fugue merge`](#deliver-with-fugue-merge) for delivery.
 
 ```sh
 uv run fugue run 47
-uv run fugue run 47 --to-green
 uv run fugue report runs
 uv run fugue report runs --ticket 47
 uv run fugue report runs 1
 ```
 
-`run` drives a ticket to a pull request; `--to-green` also waits for green CI.
-On a Question or Epic it works the children on one feature branch; see
-[Run a Question or Epic on a feature branch](#run-a-question-or-epic-on-a-feature-branch).
-These are alternative starting commands. They can invoke providers and mutate
-Git, the filesystem and GitHub. The workflow validates the ticket, uses a
-worktree, implements the selected scope, verifies changes and delivers a pull
-request. A ticket whose Size analyses in full (XS, S, M and L by default) is analysed first; it stops for solution selection when a trigger fired or its Size rule leaves the selection to you.
-A Size XL Epic groups release work and is not an implementation ticket.
+`fugue run 47` works the units of M #47 in batches on the M's branch and pull
+request, and leaves the pull request open for `fugue merge`. It can invoke
+providers and change Git, the filesystem, the units' Status and GitHub. See
+[Run an M in batches](#run-an-m-in-batches).
 
 `report runs` lists up to 20 recent runs, optionally filtered by ticket. A run detail
 shows stage attempts, operations, approvals and usage records. Follow the printed
@@ -188,8 +183,7 @@ On a terminal, output uses colour and a single run shows a live spinner with
 the current stage. When output is piped or captured, or `TERM=dumb` is set, it is
 plain text with one line per stage. Set `NO_COLOR` to turn colour off; meaning
 is always in the text (`error:`, `warning:`, `next:`). `COLUMNS` sets the width;
-tables wrap without cutting run ids or ticket numbers. A batch never uses the
-spinner, and its lines keep their `[#N]` prefix.
+tables wrap without cutting run ids or ticket numbers.
 
 The follow-up question in `fugue question` streams the answer as it arrives.
 The terminal layer shows analyst replies as rendered Markdown with colour on
@@ -256,6 +250,55 @@ Yes goes on from the implementation, without a new plan:
 - The review findings still open on the pull request go to the implementation agent. On an M's pull request, only findings on files this unit's commits touch count for it, both here and after its review. A branch that was never pushed has no pull request and so no findings. The run checks the pull request again when it repeats the step that waits for its checks.
 - The commit check and the review cover all of the unit's commits, including those of earlier runs. Commits of other units on the same M branch are left out.
 - A local branch with commits that origin does not have is kept as it is, and the next push sends them. On an M branch this includes another unit's unpushed commits. A branch that has diverged from origin is refused, and so is a pushed branch whose worktree has uncommitted changes.
+
+## Run an M in batches
+
+```sh
+fugue run 47
+```
+
+Run this from the target repository on an M: a Feature, Bug or Maintenance that has units. Fugue works the M's units in batches on the M's branch and pull request. Use `--project N` (`-p N`) to select the Project, `--headless` for line-by-line progress, `--quiet` (`-q`) for only the final line, and `--auto` to answer the step checkpoints.
+
+### Which tickets it accepts
+
+Fugue refuses to start, and names the reason, when:
+
+- the ticket is a unit of an M. The message names the M to run instead.
+- the ticket is not a Feature, Bug or Maintenance.
+- the M has no units. Run `fugue work N` on the M first.
+- no Project is set, because the units' Status cannot be read.
+- the M is not at `S2: Ready for Implementation` or `S3: In Implementation` (`work.ready_status` and `work.started_status`).
+
+### Which units the next batch takes
+
+A unit is eligible when it is open, is below `S5: Done`, and none of its blockers holds it back. A blocker does not hold a unit back when it is closed, when it is a unit of the same M at `S5: Done`, or when it was placed earlier in the same batch. Any other open blocker, such as a unit not yet run or a ticket outside the M, keeps the unit out of the batch.
+
+Fugue orders the units so that every unit comes after its blockers. Among units that are ready at the same time, continued units come first, then the rest by ticket number. The batch stops growing at `work.batch_size` units (4 by default; see [Batch size](configuration.md#batch-size)). Eligible units left over when the batch is full are picked by the next batch. If units block one another in a cycle, Fugue stops the run and names the units in the cycle.
+
+A continued unit is one already at `S3: In Implementation` or `S4: In Review`. When the batch holds any, Fugue asks `#N is <status>, ... Continue them?`, with No as the default. It is a decision, so `--auto` does not answer it. No stops the run and changes nothing. Units at `S2: Ready for Implementation` are planned again like new units.
+
+### What a batch does
+
+1. **Plan.** Before planning, Fugue checks the M's branch. Commits that origin does not have and that do not belong to this batch's units stop the run, and the message names them. Push them or sort them out in the worktree, then run again. One plan agent then plans every new unit of the batch, and each plan can name what it takes from earlier units of the batch. The planned units move to `S2: Ready for Implementation`.
+2. **Build.** The batch moves to `S3: In Implementation`. One implementation agent works the units in batch order, and Fugue checks each unit's commits.
+3. **Push.** One push opens or updates the M's pull request and adds the batch's units to its `## Units` list.
+4. **Review.** The batch moves to `S4: In Review` and the reviewer reads it. A batch of XS units only skips review. Findings name their unit; see [Review findings name their unit](#review-findings-name-their-unit). Non-blocking findings are reported as to file later and never stop the batch.
+5. **Fix rounds.** Blocking findings send their units back to `S3: In Implementation`, and failed checks send the whole batch back. Each round asks `Continue with fixing?`, even with `--auto`, and you can add a note for the agent. A new implementation agent gets its findings unit by unit in batch order, and the check log for failed checks. Fugue checks the commits, pushes and reviews again. There is no fixed number of rounds.
+6. **Done.** Fugue waits once for the checks on the pushed head. Every unit of the batch moves to `S5: Done` when the checks pass, or with a warning when no checks appear within `work.ci_grace`. Only then does Fugue pick the next batch.
+
+### The end report
+
+The run ends when no unit is eligible any more. When every unit was already done, it reports `Nothing to run: every unit of #N is done`. Otherwise it reports `Done: #a, #b` and one line for each remaining unit, `#N is left, blocked by ...`, naming the blockers that held it back. A full batch never leaves units in this list, because Fugue picks batches until nothing more is eligible.
+
+The run never merges the pull request or closes a ticket. When every unit is Done, deliver the M with [`fugue merge`](#deliver-with-fugue-merge).
+
+### The lock, stops and running again
+
+Fugue takes the M's branch lock for the whole run. While a live run holds it, a second `fugue run` on the M, or `fugue work` on one of its units, is refused. If the lock was left by a run that is no longer running, Fugue asks whether to take it over, and takes it only on Yes.
+
+The run stops on a refusal, a cycle, a No to `Continue them?` or `Continue with fixing?`, the plan agent saying a unit must be promoted, a third invalid plan answer or a third failed commit check. A failure in a batch step names the step and the batch's units. Every stop leaves the commits in the worktree.
+
+Run `fugue run N` again to go on. Units at `S3: In Implementation` or `S4: In Review` are offered as continued units, units at `S2: Ready for Implementation` are planned again, and Done units stay Done.
 
 ## Deliver with `fugue merge`
 
@@ -506,7 +549,7 @@ supply, not a file generated by these commands.
 ## An M Question answers itself
 
 A Question whose Size analyses in full and selects by policy (M by default) needs no
-interview. `fugue run N` or `fugue question N` on one does this in order:
+interview. `fugue question N` on one does this in order:
 
 1. Run the analysis, which checks the four triggers.
 2. With no trigger fired, record the recommendation as selected by policy, with a comment
@@ -515,140 +558,23 @@ interview. `fugue run N` or `fugue question N` on one does this in order:
 3. Ask the analyst for the children and create them at once, without a `yes`. The proposal
    is saved first; if it is invalid the run stops with the problem, and `fugue question N`
    shows the saved proposal for editing. Children already created are never duplicated.
-4. `fugue run N` then goes on to run those children on the Question's feature branch.
-
-Inside the run of its parent, an M Question with an open blocker is not answered yet: it waits until its sibling blockers are merged into the feature branch and its outside blockers are closed, and is reported as waiting for them; see [Analysis batches](#analysis-batches).
 
 The Question needs a milestone and an assignee, as for any child proposal. An L Question is
 never answered this way: it keeps its interview and its confirmation.
 
-## Review, approval and merge
+## Review findings name their unit
 
-`fugue run` handles review, repair, approval and merge as stages of its own
-workflow. For the separate delivery command, see
-[Deliver with `fugue merge`](#deliver-with-fugue-merge).
-`fugue run N` reviews the pull request head, repairs accepted blocking
-findings within the configured repair limit, waits for CI and then stops at the
-merge approval. A blocking finding blocks merge; a non-blocking finding does
-not. Changed code is verified and reviewed again on its new head.
+Every finding names the unit it belongs to, in `fugue work` and in `fugue run`. A blocking conversation on the pull request starts with `**Blocking** (#<unit>):`, and each non-blocking bullet starts with `**Nit** (#<unit>)` or `**Gap** (#<unit>)`. In a run of a single unit, Fugue fills in the number. A blocking finding sends its unit back to the implementation; a non-blocking finding never stops a unit.
 
-Merge approval is bound to the exact head commit SHA. A new commit, including
-conflict resolution, invalidates it, so the run asks again for the new head.
-Waiting is not consent: the run exits with code 7 and prints the approval it
-needs, and approval stays a decision of the developer.
+Fugue decides the unit of a finding this way:
 
-For a single ticket the run waits at `waiting_for_merge_approval`. Record the
-approval with the command the run prints (a reason is required and must be a
-decision you can substantiate; `--by` defaults to the OS user), then run the
-ticket again. The run merges the approved head and closes the ticket subject to
-workflow checks. Parents wait for closed children.
+- When a finding names no unit, or a unit outside the batch, Fugue uses the batch commit that last changed the anchored line. If no batch commit changed that line, it uses the batch unit that last changed the file. If no batch unit touched the file, the finding is outside the change.
+- When a finding names several units, Fugue uses the latest of them in batch order.
+- Older conversations without a unit fall back to the files touched by each unit's commits. When several units touched the file, the finding goes to the latest of them in batch order.
 
-The earlier review, decision and approval commands remain only as
-deprecated aliases until 0.4.0. Do not use them as the normal way to review,
-decide or approve.
+An XS unit on its own, or a batch of XS units only, skips review. In a batch under review, the XS units' commits are context: findings on them are non-blocking unless they can lose data, open a security hole, or merge or close the wrong thing.
 
-## Run a Question or Epic on a feature branch
-
-```sh
-uv run fugue run 32
-uv run fugue run 32 --authorise
-```
-
-When ticket 32 is a Question or an Epic, `run` works its open children on one
-[feature branch](../../GLOSSARY.md#feature-branch) and delivers them to
-`develop` with a single
-[feature pull request](../../GLOSSARY.md#feature-pull-request).
-
-1. The run creates `feature/32-<slug of the title>` from the current head of
-   `develop` and pushes it. Running the parent again reuses the branch, and an
-   existing branch of that name on `origin` is reused too.
-2. Each child gets its own worktree and branch, started from the current head
-   of the feature branch, so it already holds every child merged before it. Its
-   pull request targets the feature branch, not `develop`. The implementation follows the project's
-   agent instructions, and the review and CI checks follow the single-ticket flow.
-3. When a child is green and reviewed (every finding decided), its pull request
-   is merged into the feature branch with a merge commit: an
-   [integration merge](../../GLOSSARY.md#integration-merge). Only then do the
-   children it blocks become ready.
-4. A child is ready when every open blocker that is a child of the same parent
-   is merged into the feature branch. A child blocked by two siblings waits
-   until both are merged. A blocker that is not a child of this parent and is
-   still open blocks the child with a problem; a closed or Done blocker never
-   blocks.
-5. When every child is merged, the run opens the feature pull request from the
-   feature branch to `develop`, titled in the parent's commit subject format
-   (for example `Question[#32]: Deliver the feature`), listing each merged
-   child and its pull request, with `Closes #N` for each child. It waits for
-   green CI on the feature head and stops at `waiting_for_merge_approval`.
-
-For example, child 33 has no blocker and children 34 and 45 are both blocked
-only by 33. Child 33 runs first and is merged into the feature branch; then 34
-and 45 both start from the feature head, which holds 33.
-
-### Parallel children
-
-`limits.parallel_children` (default 1) is the most children worked at once.
-With 1 the children run one at a time. A child starts only after its open
-blockers; among the children that are ready, the one with the most urgent
-Priority (Urgent, High, Medium, Low) starts first, and ties go to the lower
-ticket number. A blocker does not take on the Priority of the children that wait
-for it. With 2 in the example, 34 and 45 run together. Integration merges are
-made one at a time. When a sibling was merged first, the later child's branch
-is no longer up to date with the feature branch: the run merges the feature
-branch into it with a merge commit (not a rebase, so the reviewed commits keep
-their identity), pushes, and then reviews and checks CI again on
-the new head before it merges that child. A merge conflict stops that child at
-`blocked` with a problem naming the branch and its worktree; resolve the merge
-there, commit it and run the parent again. The other children continue.
-
-A child that fails, is blocked or waits for a decision stops only the children
-that depend on it; independent children still finish. The run ends when no
-further child can start and prints every child's state: merged into the
-feature branch, its run state with a `next:` line, or not started with the
-blockers it waits for. A Question child without an answer, or a child of any Size
-whose analysis parked it without a selected solution, is such a stop: answer it with `fugue question N`,
-then run the parent again. Running again after an interruption continues each
-child where it stopped and never creates a second branch, pull request or
-merge.
-
-### Analysis batches
-
-A child is analysed only when it is ready: every sibling blocker is merged into the feature branch and every outside blocker is closed. Nothing is analysed on code that does not exist yet, so a blocked child, or a blocked M Question, waits and is reported as waiting for its blockers, and is analysed in a later step of the run, or a later run, once they are merged.
-
-The ready S and XS children that have no selected solution are analysed together in an [analysis batch](../../GLOSSARY.md#analysis-batch): one analyst call for up to `limits.analysis_batch_size` (default 5) children, taken by Priority (Urgent, High, Medium, Low), then ticket number. More ready children form further batches, and children that merges make ready form the next batch. Each child gets its own complete analysis, of the same shape and depth as an M's, because no review follows S and XS. Each child's result is checked on its own: a child whose analysis is missing or invalid is analysed again alone, and the others are kept. Usage is recorded once for the batch call, on the run of its first child.
-
-Each child is then published on its own ticket: Analysis and Solution inline, the `<N>-code-findings.md` and scope attachments and the four trigger checks. With no trigger fired, the recommendation is selected by policy and the child is implemented from its selected scope, like an M but without review; its Status goes S0 -> S1 -> S3 -> S4 -> S5. A fired trigger parks only that child at `waiting_for_selection`; the rest of the batch goes on. M and L children are never batched: each is analysed by its own agent when it is ready. A lone `fugue run N` on one S or XS ticket is a batch of one.
-
-### Approvals
-
-Each integration merge needs a merge approval bound to the child pull
-request's exact head SHA. Without `--authorise` the run stops each green,
-reviewed child at `waiting_for_merge_approval` and prints the command to record
-the approval: `fugue approval record RUN --reason 'reason text'`, then
-`fugue run 32` again. The next run merges the approved child into the feature
-branch and continues with the children it unblocks. A new commit on the child,
-including the merge of a moved feature branch, voids the approval and the run
-asks again.
-
-`--authorise` is your explicit consent, for that invocation only, to let the
-run record those approvals itself and make each integration merge as soon as a
-child is green and reviewed, each at its exact head SHA. The approvals record
-the authorising identity (`--by`, default the OS user) and the reason
-`authorised for this run`.
-
-The feature pull request is never covered by `--authorise`. When its checks pass,
-the run stops at `waiting_for_merge_approval` with the run id of the
-feature pull request. Record your approval of its exact head with
-`fugue approval record RUN --reason 'reason text'` and run `fugue run 32`
-again: the run merges the feature pull request into `develop` with a merge
-commit, then closes each child with `Disposition: Merged` and `S5: Done`,
-comments on it, and removes the worktrees and the child and feature branches.
-Children stay open until then, because GitHub closes issues only for merges
-into the default branch; the run store records which children are merged into
-the feature branch. The parent closes under the existing rules once its
-children are closed; the run does not close it. `fugue resume` on a child or
-feature pull request run points back to
-`fugue run 32`.
+Neither `fugue work` nor `fugue run` merges. For delivery, see [Deliver with `fugue merge`](#deliver-with-fugue-merge).
 
 ## Recover and measure
 
@@ -688,13 +614,7 @@ The CLI maps run outcomes to these codes:
 | `6` | Run interrupted |
 | `7` | Run waiting for an answer (`waiting_for_selection`), a decision (`waiting_for_decision`) or merge approval (`waiting_for_merge_approval`) |
 
-For several tickets the highest-precedence code applies: interrupted (6), then
-failed or error (4), provider-limited (5), blocked, skipped or lock-conflicted (3),
-then waiting for an answer, a decision or merge approval (7), otherwise 0.
-Code 7 also applies when continuing a run with `resume`, and when a run of a
-Question or Epic waits for an answer, a decision or a merge approval of a child
-or of the feature pull request. A parent run reports the most severe state of
-its unfinished children: failed, provider-limited, blocked, then waiting.
+Code 7 also applies when continuing a run with `resume`.
 
 An exit code of zero alone does not mean the ticket was merged or that the run
 completed. Check the printed state and `report runs`.
