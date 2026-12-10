@@ -132,8 +132,6 @@ All integer fields under `[limits]` must be greater than zero.
 | --- | --- | --- |
 | `max_repair_attempts` | `3` | Repair limit for one stage |
 | `max_concurrent_runs` | `1` | Maximum concurrent runs |
-| `parallel_children` | `1` | Most children of a Question or Epic worked at once on its feature branch; `1` works them one at a time, blockers first, then by Priority and ticket number |
-| `analysis_batch_size` | `5` | Most ready S and XS children analysed together in one analysis batch, one analyst call; M and L are always analysed one agent per ticket |
 | `database_wait_seconds` | `30` | Seconds to wait for the run database when another Fugue process is writing |
 | `agent_timeout_seconds` | `3600` | Agent call timeout |
 | `max_output_bytes` | `65536` | Output capture limit |
@@ -168,6 +166,14 @@ Fugue checks spend after each model call and stops the experiment once it reache
 Fugue ignores legacy `work.gate` and `work.gate_timeout` settings and their
 environment variables.
 
+## Batch size
+
+`work.batch_size` sets the most units one batch of `fugue run` holds (default 4).
+It must be a positive whole number. Set it in the `[work]` table, with
+`FUGUE_WORK_BATCH_SIZE` or with `fugue config set work.batch_size N`. A value of
+0 or below is refused before the run starts. See
+[Run an M in batches](workflow.md#run-an-m-in-batches).
+
 ## Repository policy
 
 | Field under `[policy]` | Default and meaning |
@@ -192,8 +198,6 @@ the recommendation is selected without you when no trigger fired, and the run go
 implement; a fired trigger waits for you as before. `selection = "developer"` always
 waits.
 
-In a parent run, the ready S and XS children with no selected solution are analysed together in analysis batches of at most `limits.analysis_batch_size`, taken by Priority, then ticket number; each still gets its own complete analysis, trigger check and selection. A child is analysed only when it is ready, with no open blocker, and every M child and M Question waits the same way. A lone `fugue run N` on one S or XS ticket is a batch of one. See [the workflow](workflow.md#analysis-batches).
-
 Override a Size with a table such as `[policy.size_rules.S]`, supplying `analysis`
 and `review` and, optionally, `max_components` and `selection`. Omitted Sizes retain
 their defaults. TOML has no null literal; omit an optional field to leave it unset.
@@ -201,16 +205,12 @@ their defaults. TOML has no null literal; omit an optional field to leave it uns
 The default `human` profile preserves developer solution selection and explicit
 approval. `campaign` represents the repository's
 [autonomy exceptions](../dev/process.md#autonomous-development-campaign-exceptions);
-choosing the value is not a substitute for actual consent or credentials. The
-`human` profile still stops each child of a Question or Epic at its merge
-approval unless you pass `fugue run --authorise` for that invocation, and always
-stops at the approval of the feature pull request.
+choosing the value is not a substitute for actual consent or credentials.
 
 ### Interview configuration
 
 The interview uses the analyst role (default provider `claude`). The stand-in
-role is used only with `fugue question --automatic` and is omitted from the
-`fugue run` role table and its authentication warnings.
+role is used only with `fugue question --automatic`.
 
 | Role | Default provider | Default tier for Size L |
 | --- | --- | --- |
