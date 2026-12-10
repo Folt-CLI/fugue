@@ -90,6 +90,11 @@ class Commits:
         unit's. With no commit of the unit, the start is the head."""
         return await asyncio.to_thread(self._unit_range, base, number)
 
+    async def published(self, branch: str, base: str) -> str:
+        """The last commit of the branch that origin has: `origin/<branch>`, or where the branch
+        left `origin/<base>` when origin has no such branch."""
+        return await asyncio.to_thread(self._published, branch, base)
+
     async def last_unit(
         self, branch: str, base: str, path: str, line: int | None, units: Sequence[int]
     ) -> int | None:
@@ -199,6 +204,17 @@ class Commits:
         start = str(own[0].parent_ids[0])
         mine = {str(commit.id) for commit in own}
         return start, frozenset(c.sha for c in self._since(start) if c.sha not in mine)
+
+    def _published(self, branch: str, base: str) -> str:
+        repo = self._open()
+        name = f"refs/remotes/origin/{branch}"
+        if name in repo.references:
+            return str(repo.lookup_reference(name).target)
+        target = repo.lookup_reference(f"refs/remotes/origin/{base}").target
+        ancestor = repo.merge_base(repo.head.target, target)
+        if ancestor is None:
+            raise RepositoryError(f"{branch} has no history in common with origin/{base}")
+        return str(ancestor)
 
     def _last_unit(
         self, branch: str, base: str, path: str, line: int | None, units: Sequence[int]

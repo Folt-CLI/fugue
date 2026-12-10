@@ -11,6 +11,7 @@ from fugue.core.flow import FlowDeps, LockBranch, Naming, PrepareBranch, ReadTic
 from fugue.core.flow.actions.move_status import MoveStatus
 from fugue.core.flow.actions.start_parent import StartParent
 from fugue.core.gitops import Commits
+from fugue.core.gitops.commits import UNIT_TAG
 from fugue.core.reporting import Ask, Message
 from fugue.core.work.batch import (
     BuildBatch,
@@ -220,16 +221,29 @@ class PlanBatchNode(BatchStep):
         batch, worktree = state.batch, state.worktree
         assert batch is not None and worktree is not None
         commits = Commits(worktree.path)
-        continued = [unit for unit in batch.units if unit.continued]
-        if continued:
-            starts: dict[str, int] = {}
-            for unit in continued:
+        if state.picked:
+            published = await commits.head()
+        else:
+            published = await commits.published(worktree.branch, worktree.base)
+        numbers = {unit.ticket.number for unit in batch.units}
+        stray = []
+        for commit in await commits.since(published):
+            tag = UNIT_TAG.match(commit.subject)
+            if tag is None or int(tag[1]) not in numbers:
+                stray.append(f"{commit.sha[:7]} `{commit.subject}`")
+        if stray:
+            raise FlowError(
+                f"{worktree.branch} has commits that are not pushed and are not of this batch's "
+                f"units: {', '.join(stray)}. Push or sort them out in {worktree.path}, "
+                "then run again"
+            )
+        starts = {published: len(await commits.since(published))}
+        for unit in batch.units:
+            if unit.continued:
                 start, _ = await commits.unit_range(worktree.base, unit.ticket.number)
                 if start not in starts:
                     starts[start] = len(await commits.since(start))
-            state.base_head = max(starts, key=starts.__getitem__)
-        else:
-            state.base_head = await commits.head()
+        state.base_head = max(starts, key=starts.__getitem__)
 
         await PlanBatch(deps.github, deps.reporter).perform(
             batch,

@@ -127,7 +127,7 @@ class Runner:
         self.pr.link_issue.return_value = True
         self.pr.checks.return_value = []
         self.prepare = AsyncMock(return_value=self.worktree)
-        self.push = AsyncMock()
+        self.push = AsyncMock(side_effect=self.push_branch)
         monkeypatch.setattr(PrepareBranch, "perform", self.prepare)
         monkeypatch.setattr(Commits, "push", self.push)
         self.agents = Agents()
@@ -153,6 +153,11 @@ class Runner:
 
     def save_plan(self, number: int, name: str, body: str, *, type: str) -> None:
         self.saved_plans[number] = body
+
+    def push_branch(self, branch: str) -> None:
+        self.repo.references.create(
+            f"refs/remotes/origin/{branch}", self.repo.head.target, force=True
+        )
 
     def create_pull(self, title: str, body: str, *, head: str, base: str) -> PullRequest:
         self.pull = PullRequest(
@@ -477,14 +482,15 @@ def test_failed_write_releases_lock(runner: Runner, failure: str) -> None:
         runner.status[7] = runner.config.started_status
         runner.commit_unit(7)
 
-    with pytest.raises(FlowError, match=r"#5.*#6.*#7.*Cannot"):
+    order = r"#7, #5, #6" if failure == "done" else r"#5, #6, #7"
+    with pytest.raises(FlowError, match=rf"{order}.*Cannot"):
         runner.run()
 
     assert runner.lock.holder() is None
     head = runner.repo.head.target
     runner.github.artifact.put.side_effect = runner.save_plan
     runner.github.project.set.side_effect = runner.set_status
-    runner.push.side_effect = None
+    runner.push.side_effect = runner.push_branch
     developer = Developer()
     runner.run(developer)
 
@@ -498,3 +504,48 @@ def test_failed_write_releases_lock(runner: Runner, failure: str) -> None:
     else:
         assert runner.agents.plans.await_count == 1
         assert any(question.endswith("Continue them?") for question in developer.questions)
+
+
+def test_unpushed_stray_commit_refused(runner: Runner) -> None:
+    runner.units = runner.units[:1]
+    runner.status[5] = runner.config.ready_status
+    repo = runner.repo
+    (runner.worktree.path / "stray.txt").write_text("stray\n", encoding="utf-8")
+    repo.index.add("stray.txt")
+    repo.index.write()
+    author = pygit2.Signature("Developer", "developer@example.com")
+    stray = repo.create_commit(
+        "HEAD", author, author, "Add a stray file", repo.index.write_tree(), [repo.head.target]
+    )
+
+    with pytest.raises(FlowError, match=rf"not pushed.*{str(stray)[:7]} `Add a stray file`"):
+        runner.run()
+
+    runner.agents.plans.assert_not_awaited()
+    runner.push.assert_not_awaited()
+    runner.github.project.set.assert_not_awaited()
+    assert runner.lock.holder() is None
+
+
+def test_unpushed_commits_beyond_cap_continued_first(runner: Runner) -> None:
+    runner.units = [ticket(n, "Task") for n in UNITS[:5]]
+    for number in UNITS[1:5]:
+        runner.status[number] = runner.config.started_status
+        runner.commit_unit(number)
+    kept = runner.repo.head.target
+    developer = Developer()
+
+    runner.run(developer)
+
+    assert (
+        ", ".join(f"#{n} is {runner.config.started_status}" for n in UNITS[1:5])
+        + ". Continue them?"
+        in developer.questions
+    )
+    (planned,) = runner.agents.plans.await_args_list
+    assert [unit.ticket.number for unit in planned.args[0].units] == [5]
+    first, second = runner.agents.reviews
+    assert first[0] == runner.base
+    assert second[0] == first[1]
+    assert runner.repo.descendant_of(runner.repo.head.target, kept)
+    assert all(runner.status[number] == runner.config.done_status for number in UNITS[:5])

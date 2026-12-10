@@ -87,7 +87,8 @@ class PickBatch(Action):
             number: {dependency for dependency, _ in blocking if dependency is not None}
             for number, blocking in blockers.items()
         }
-        order = self._order(parent.number, dependencies)
+        continued = {number for number, unit in remaining.items() if unit.continued}
+        order = self._order(parent.number, dependencies, continued)
         selected: dict[int, BatchUnit] = {}
         blocked: list[BlockedUnit] = []
         for number in order:
@@ -109,7 +110,9 @@ class PickBatch(Action):
         return Batch(tuple(selected.values()), done_units, tuple(blocked))
 
     @classmethod
-    def _order(cls, parent: int, dependencies: dict[int, set[int]]) -> list[int]:
+    def _order(cls, parent: int, dependencies: dict[int, set[int]], first: set[int]) -> list[int]:
+        """Every unit after its blockers. Among the ready units, those in `first` come before
+        the rest: their unpushed commits can only be checked and pushed in the same batch."""
         graph = TopologicalSorter(dependencies)
         try:
             graph.prepare()
@@ -123,15 +126,15 @@ class PickBatch(Action):
                 f"the units of #{parent} block each other in a cycle: {cycle_units}"
             ) from None
 
-        ready = list(graph.get_ready())
+        ready = [(number not in first, number) for number in graph.get_ready()]
         heapify(ready)
         order = []
         while ready:
-            number = heappop(ready)
+            _, number = heappop(ready)
             order.append(number)
             graph.done(number)
             for released in graph.get_ready():
-                heappush(ready, released)
+                heappush(ready, (released not in first, released))
         return order
 
     @staticmethod

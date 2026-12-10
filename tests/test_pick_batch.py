@@ -108,8 +108,15 @@ def test_continued_marked(github: MagicMock) -> None:
     github.issue.sub_issues.return_value = [ticket(n) for n in range(1, 6)]
     set_statuses(github, dict(enumerate(statuses, 1)))
     batch = pick(github, batch_size=5)
-    assert [unit.status for unit in batch.units] == list(statuses)
-    assert [unit.continued for unit in batch.units] == [False, False, False, True, True]
+    assert [unit.status for unit in batch.units] == list(statuses[3:] + statuses[:3])
+    assert [unit.continued for unit in batch.units] == [True, True, False, False, False]
+
+
+def test_continued_units_picked_before_cap(github: MagicMock) -> None:
+    github.issue.sub_issues.return_value = [ticket(n) for n in range(1, 6)]
+    statuses = dict.fromkeys(range(2, 6), CONFIG.started_status)
+    set_statuses(github, {1: CONFIG.ready_status, **statuses})
+    assert [unit.ticket.number for unit in pick(github).units] == [2, 3, 4, 5]
 
 
 def test_all_done(github: MagicMock) -> None:
