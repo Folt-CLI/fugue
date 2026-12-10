@@ -30,27 +30,12 @@ GitHub Projects or repository process metadata. See
   for the pull request's checks.
 - Default policy keeps solution selection and merge approval with the developer.
   A waiting state is not consent. Any new head commit invalidates approval.
-  For a Question or Epic, `fugue run --authorise` lets the run approve and
-  merge each child into the feature branch at its exact head SHA, for that
-  invocation only; the feature pull request to `develop` always waits for your
-  approval. The earlier review, decision and approval commands are deprecated
+  The earlier review, decision and approval commands are deprecated
   aliases until 0.4.0; the run covers them.
 - In single-account GitHub use, reviews use COMMENT because the author cannot
   approve their own pull request. A clean required review and Fugue approval
   still have distinct purposes. See [reviewer identity setup](reviewer-identity.md)
   for the separate identity setting.
-- A Question or Epic is delivered through one feature branch and one feature
-  pull request; Fugue does not use `gh stack`. The feature branch starts at the
-  head of `develop` when it is created and is never updated from `develop`
-  afterwards: if `develop` moves on and the feature pull request then conflicts
-  or fails CI, the run stops at `blocked` and you resolve it on the feature
-  branch. A CI failure on the feature pull request is not repaired by the
-  implementer, because it has no scope of its own. Children stay open until
-  the feature pull request merges; run a child only through its parent, since
-  `fugue run N` of a child on its own does not target the feature branch.
-- A single ticket with an open blocker stops at `blocked` with
-  `Open blockers must merge first`. Merge the blocker first, or run the parent
-  of both.
 - Posting reviews as a reviewer app requires registration, installation for the
   repository, a saved local private key, OpenSSL and
   `github.reviewer_identity_separate = true`; see
@@ -70,19 +55,11 @@ GitHub Projects or repository process metadata. See
 
 ## Parallel runs
 
-- Runs of one ticket are exclusive: a second `fugue run` of the same ticket in
-  the same repository exits with code 3 and names the process holding the
-  ticket lock. After a killed process the next run recovers the lock and
-  resumes the unfinished run. If the lock file is held but its recorded process
-  is not running, stop any remaining processes holding the file; never delete it.
-- `fugue run` accepts several ticket numbers, runs at most
-  `limits.max_concurrent_runs` at once, labels progress lines `[#N]` and prints
-  a summary. A ticket with an open blocker is skipped. Skipped and
-  lock-conflicted tickets exit with code 3. A run of a Question or Epic works
-  its children on one feature branch, at most `limits.parallel_children` at
-  once; a Question child without an answer stops only the children that depend
-  on it, and the run exits with code 7 until you answer it with
-  `fugue question` and run again.
+- `fugue run N` takes the branch lock of M #N for the whole run. While a live
+  run holds it, a second `fugue run` of the M, or `fugue work` on one of its
+  units, is refused. A lock left by a run that is no longer running is taken
+  over only when you answer Yes. See
+  [Run an M in batches](workflow.md#run-an-m-in-batches).
 - Shared Git steps in the primary checkout are serialised across processes by a
   repository lock; agent work is not.
 - Concurrent runs in one process share the provider cool-down, so one run's
@@ -114,10 +91,6 @@ The CLI maps run outcomes to these codes:
 | `4` | Run failed or an execution error occurred |
 | `5` | Run provider-limited |
 | `6` | Run interrupted |
-
-For several tickets the highest-precedence code applies: interrupted (6), then
-failed or error (4), provider-limited (5), then blocked, skipped or
-lock-conflicted (3), otherwise 0.
 
 For `setup protection`, 0 means every checked rule is satisfied, 3 means a missing rule
 or an explicitly unprotected branch, and 4 means protection could not be read or
