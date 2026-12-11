@@ -2,13 +2,13 @@
 
 from dataclasses import dataclass, field
 
-from fugue.core.flow import DeliveryKind, ReadyToMerge, TicketState, UnitsCheck
+from fugue.core.flow import DeliveryKind, ReadyToMerge, UnitsCheck, WorktreeState
 from fugue.core.gitops import BranchLock
 from fugue.models import PullRequest, Ticket
 
 
 @dataclass
-class DeliveryState(TicketState):
+class DeliveryState(WorktreeState):
     kind: DeliveryKind | None = None
     lock: BranchLock | None = None
     pull_lock: BranchLock | None = None
@@ -17,3 +17,4 @@ class DeliveryState(TicketState):
     closing: list[tuple[Ticket, str]] = field(default_factory=list)
     ready: ReadyToMerge | None = None
     approved_sha: str | None = None
+    conflicted: tuple[str, ...] = ()

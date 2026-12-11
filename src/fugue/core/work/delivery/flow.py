@@ -12,6 +12,7 @@ from fugue.core.work.delivery.nodes import (
     FindPullRequestNode,
     LockBranchNode,
     MergeApprovedHeadNode,
+    MergeBaseNode,
     ReadTicketNode,
 )
 from fugue.core.work.delivery.state import DeliveryState
@@ -36,6 +37,7 @@ class DeliveryFlow(Flow[WorkConfig, DeliveryState, WorkResult]):
             CheckDoneNode,
             CheckClosableNode,
             CheckReadyToMergeNode,
+            MergeBaseNode,
             ApproveMergeNode,
             MergeApprovedHeadNode,
             CloseDeliveredNode,

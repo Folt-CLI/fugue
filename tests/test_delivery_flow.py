@@ -10,6 +10,7 @@ import pygit2
 import pytest
 from githubkit.exception import RequestTimeout
 from httpx2 import ReadTimeout, Request
+from test_merge_base import setup_origin
 from typer.testing import CliRunner
 
 from fugue.cli.app import app
@@ -218,8 +219,22 @@ def test_merge_command_delivers_m(merge_cli: CliRunner, delivery: Delivery) -> N
 
     assert result.exit_code == 0, result.output
     assert APPROVAL in result.output
+    assert not (delivery.github.repository.root / ".worktrees").exists()
     assert f"Closed #{FIRST}, #{SECOND}, #{M}" in result.output
     delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
+
+
+def test_conflict_stops_before_approval(delivery: Delivery, tmp_path: Path) -> None:
+    ours, _ = setup_origin(tmp_path / "origin", tmp_path, delivery.pull.head)
+    delivery.pull = delivery.pull.model_copy(update={"sha": str(ours), "mergeable": False})
+    delivery.github.config.token = SimpleNamespace(get_secret_value=lambda: "")
+    developer = Developer()
+
+    with pytest.raises(FlowError, match=r"a\.txt.*left unresolved"):
+        delivery.run(developer)
+
+    assert APPROVAL not in developer.questions
+    delivery.github.pr.merge_at.assert_not_awaited()
 
 
 def test_merge_command_auto_asks_approval(merge_cli: CliRunner, delivery: Delivery) -> None:

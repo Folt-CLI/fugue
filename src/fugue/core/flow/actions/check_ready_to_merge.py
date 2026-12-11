@@ -13,6 +13,7 @@ from fugue.models import ChecksResult, PullRequest
 class ReadyToMerge:
     sha: str
     checks: ChecksResult
+    conflict: bool = False
 
 
 class CheckReadyToMerge(Action):
@@ -44,7 +45,9 @@ class CheckReadyToMerge(Action):
                 if current.draft:
                     raise FlowError(f"{reference} is a draft")
                 if current.mergeable is False:
-                    raise FlowError(f"{reference} has conflicts with {target}")
+                    return ReadyToMerge(
+                        sha=current.sha, checks=ChecksResult(waited=False), conflict=True
+                    )
                 if current.mergeable is True:
                     break
 

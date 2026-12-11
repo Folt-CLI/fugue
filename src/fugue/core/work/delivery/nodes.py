@@ -19,6 +19,7 @@ from fugue.core.flow import (
     FlowDeps,
     LockBranch,
     MergeApprovedHead,
+    MergeBase,
     Naming,
     ReadTicket,
     Step,
@@ -177,9 +178,44 @@ class CheckReadyToMergeNode(DeliveryStep):
         state.pull = state.pull.model_copy(update={"base": base})
         return state.ready.sha
 
-    async def run(self, ctx: Context) -> ApproveMergeNode:
+    async def run(self, ctx: Context) -> ApproveMergeNode | MergeBaseNode:
         await self.execute(ctx)
+        assert ctx.state.ready is not None
+        if ctx.state.ready.conflict:
+            return MergeBaseNode()
         return ApproveMergeNode()
+
+
+@dataclass
+class MergeBaseNode(DeliveryStep):
+    name = "Merge the base branch"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return MergeBase.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        assert state.pull is not None
+        result = await MergeBase(deps.github, deps.reporter).perform(
+            state.read_ticket,
+            state.pull,
+            base=state.pull.base,
+            root=deps.config.worktree_root,
+            slug_length=deps.config.slug_length,
+        )
+        state.worktree = result.worktree
+        state.conflicted = result.conflicted
+        return result.worktree.branch
+
+    async def run(self, ctx: Context) -> End[WorkResult]:
+        await self.execute(ctx)
+        worktree = ctx.state.worktree
+        assert worktree is not None
+        files = ", ".join(ctx.state.conflicted) or "no conflicted files"
+        raise FlowError(
+            f"Merge of {worktree.base} into {worktree.branch} in {worktree.path} "
+            f"({files}) was left unresolved"
+        )
 
 
 @dataclass

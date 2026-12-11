@@ -112,6 +112,10 @@ class Commits:
         rewritten (a reset, a rebase)."""
         return await asyncio.to_thread(self._is_ancestor, base)
 
+    async def merge(self, base: str) -> list[str]:
+        """Merge origin's base into the worktree without committing and list conflicted paths."""
+        return await asyncio.to_thread(self._merge, base)
+
     def writable_git_paths(self, branch: str) -> tuple[Path, ...]:
         """The folders of Git's data that a commit on `branch` in this worktree has to write to.
 
@@ -141,6 +145,25 @@ class Commits:
 
     def _open(self) -> pygit2.Repository:
         return pygit2.Repository(str(self._path))
+
+    def _merge(self, base: str) -> list[str]:
+        repo = self._open()
+        if repo.state() != pygit2.enums.RepositoryState.NONE:
+            raise RepositoryError(f"{self._path} already has a Git operation in progress")
+        try:
+            target = repo.lookup_reference(f"refs/remotes/origin/{base}").peel(pygit2.Commit)
+            repo.merge(target.id)
+            conflicts = repo.index.conflicts
+            if conflicts is None:
+                return []
+            return sorted(
+                {
+                    next(entry.path for entry in conflict if entry is not None)
+                    for conflict in conflicts
+                }
+            )
+        except (KeyError, pygit2.GitError) as error:
+            raise RepositoryError(f"could not merge origin/{base}: {error}") from error
 
     def _since(self, base: str) -> list[CommitInfo]:
         repo = self._open()
