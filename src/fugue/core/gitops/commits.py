@@ -186,15 +186,20 @@ class Commits:
     def _sides(self, base: str, files: frozenset[str]) -> tuple[list[SideCommit], list[SideCommit]]:
         repo = self._open()
         head = repo.head.peel(pygit2.Commit)
-        target = repo.lookup_reference(f"refs/remotes/origin/{base}").peel(pygit2.Commit)
-        ancestor = repo.merge_base(head.id, target.id)
+        merge_heads = repo.listall_mergeheads()
+        target = (
+            merge_heads[0]
+            if merge_heads
+            else repo.lookup_reference(f"refs/remotes/origin/{base}").peel(pygit2.Commit).id
+        )
+        ancestor = repo.merge_base(head.id, target)
         if ancestor is None:
             raise RepositoryError(
                 f"{repo.head.shorthand} has no history in common with origin/{base}"
             )
         return (
             self._side_commits(repo, head.id, ancestor, files),
-            self._side_commits(repo, target.id, ancestor, files),
+            self._side_commits(repo, target, ancestor, files),
         )
 
     @staticmethod
@@ -205,7 +210,8 @@ class Commits:
         walker.hide(ancestor)
         found = []
         for commit in walker:
-            diff = repo.diff(commit.parents[0], commit)
+            parents = commit.parents
+            diff = repo.diff(parents[0], commit) if parents else commit.tree.diff_to_tree(swap=True)
             patches = []
             for index, delta in enumerate(diff.deltas):
                 if delta.old_file.path not in files and delta.new_file.path not in files:

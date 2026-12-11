@@ -66,6 +66,14 @@ def test_other_files_left_out(conflict: pygit2.Repository) -> None:
     assert "Only extra" not in rendered
 
 
+def test_uses_merge_head_after_base_advances(conflict: pygit2.Repository) -> None:
+    original = gather(conflict)
+    tip = conflict.lookup_reference(THEIRS).peel(pygit2.Commit)
+    add_commit(conflict, THEIRS, [tip.id], "Later base commit", {"a.txt": b"later\n"})
+
+    assert gather(conflict) == original
+
+
 def test_no_ticket_text(conflict: pygit2.Repository) -> None:
     assert "ticket" not in inspect.signature(ResolverInput.gather).parameters
     rendered = gather(conflict).render()
@@ -111,6 +119,21 @@ def test_merge_commit_on_branch(repo: pygit2.Repository) -> None:
     assert merge.subject == "Changed file"
     assert "-branch\n" in merge.diff
     assert "+merged\n" in merge.diff
+
+
+def test_merged_unrelated_root_is_diffed_against_empty_tree(repo: pygit2.Repository) -> None:
+    common = add_commit(repo, OURS, [], "Common", {})
+    topic = add_commit(
+        repo, None, [], "Unrelated root", {"a.txt": b"topic\n", "extra.txt": b"extra\n"}
+    )
+    add_commit(repo, OURS, [common, topic], "Merged topic", {"a.txt": b"branch\n"})
+    add_commit(repo, THEIRS, [common], "Base", {"a.txt": b"base\n"})
+
+    result = gather(repo)
+
+    assert [commit.subject for commit in result.ours] == ["Unrelated root", "Merged topic"]
+    assert "+topic\n" in result.ours[0].diff
+    assert "extra.txt" not in result.ours[0].diff
 
 
 def test_context_rendered() -> None:
