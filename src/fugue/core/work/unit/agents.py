@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from fugue.core.gitops import Worktree
 from fugue.core.reporting import Reporter
 from fugue.core.work.unit.custom_steps import CustomAgentStep
+from fugue.core.work.unit.decision import Decision
 from fugue.errors import FlowError
 from fugue.models import PullRequest, Ticket
 
@@ -26,6 +27,7 @@ class Review(BaseModel):
     blocking: tuple[str, ...] = ()
     non_blocking: tuple[str, ...] = ()
     by_unit: dict[int, tuple[str, ...]] = {}
+    decision: Decision | None = None
 
 
 class UnitAgents(ABC):

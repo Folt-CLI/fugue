@@ -21,6 +21,7 @@ from fugue.core.reporting import (
     DECISION,
     Answer,
     Ask,
+    Chat,
     Event,
     Message,
     Question,
@@ -101,7 +102,7 @@ class Developer(SilentReporter):
         self.resume = resume
         self.fix = fix
         self.push = push
-        self.asked: list[Ask] = []
+        self.asked: list[Ask | Chat] = []
         self.messages: list[Message] = []
 
     @property
@@ -113,8 +114,10 @@ class Developer(SilentReporter):
             self.messages.append(event)
 
     async def ask(self, question: Question) -> Answer:
-        assert isinstance(question, Ask)
+        assert isinstance(question, Ask | Chat)
         self.asked.append(question)
+        if isinstance(question, Chat):
+            return Answer(values=("Use disk",), other=True)
         if DECISION in question.tags:
             return Answer(values=(self.decision or question.default,))
         if question.text.endswith("Continue it?"):
@@ -154,6 +157,7 @@ class Project:
         self.verdicts: list[bool] = []
         self.review_answer = "## Non-blocking\n"
         self.implementation_answers: list[str] = []
+        self.review_answers: list[str] = []
         self.body = BODY
 
         github = MagicMock(spec=Github)
@@ -279,7 +283,7 @@ class Project:
             comments=(ThreadComment(id=1, author="reviewer", body=FINDING),),
         )
         self.threads = [thread]
-        return self.review_answer
+        return self.review_answers.pop(0) if self.review_answers else self.review_answer
 
 
 def add(name: str, **kwargs: Any) -> Callable[[Path], str]:
@@ -689,6 +693,7 @@ def test_not_permission(project: Project) -> None:
 
     (question,) = developer.asked
     assert question.text.endswith("Continue it?")
+    assert isinstance(question, Ask)
     assert question.options == ("yes", "no")
     assert question.default == "no"
     assert question.tags == ()
@@ -802,3 +807,93 @@ def test_implementation_prompt_decision() -> None:
     assert "## Needs a decision" in prompt
     assert "Decisions table" in prompt
     assert "re-sizing" not in prompt
+
+
+REVIEW_DECISION = "## Blocking\n\n- `first.txt:1`: the table is never closed\n\n" + DECISION_BLOCK
+
+
+def test_review_decision_with_findings(project: Project) -> None:
+    project.steps = [add("first.txt"), add("second.txt")]
+    project.verdicts = [True, False]
+    project.review_answers = [REVIEW_DECISION]
+    developer = Developer()
+
+    project.run(developer)
+
+    _, second = project.inputs(Role.IMPLEMENTATION)
+    assert "Answer: Disk" in second
+    assert FINDING in second
+    assert not [q for q in developer.asked if q.text.endswith("Continue with fixing?")]
+
+
+def test_review_decision_not_posted(project: Project) -> None:
+    project.steps = [add("first.txt"), add("second.txt")]
+    project.verdicts = [True, False]
+    project.review_answers = [REVIEW_DECISION]
+
+    project.run(Developer())
+
+    project.github.pr.edit.assert_not_awaited()
+    assert project.pull is not None and "Which storage?" not in project.pull.body
+    for call in project.github.issue.edit.await_args_list:
+        body = call.kwargs["body"]
+        assert all(
+            "Which storage?" not in line or line.startswith("|") for line in body.split("\n")
+        )
+
+
+def test_review_decision_only(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    project.verdicts = [False]
+    project.review_answers = [DECISION_BLOCK]
+
+    with pytest.raises(FlowStopped):
+        project.run(Developer(decision="Stop"))
+
+    assert project.status == project.config.review_status
+    done = [
+        call
+        for call in project.github.project.set.await_args_list
+        if call.args[2:] == (project.config.done_status,)
+    ]
+    assert done == []
+
+
+def test_review_no_decision(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    developer = Developer()
+
+    result = project.run(developer)
+
+    assert result.status == project.config.done_status
+    assert not [q for q in developer.asked if DECISION in q.tags]
+
+
+def test_review_blocking_no_decision(project: Project) -> None:
+    stop_at_review(project)
+
+    assert project.status == project.config.review_status
+
+
+def test_review_decision_malformed(project: Project) -> None:
+    project.steps = [add("first.txt"), add("second.txt")]
+    project.verdicts = [False, False]
+    project.review_answers = [
+        "## Needs a decision\n\n**Question:** Which storage?\n\n**Choices:**\n1. Memory\n"
+    ]
+    developer = Developer()
+
+    project.run(developer)
+
+    (chat,) = [q for q in developer.asked if isinstance(q, Chat)]
+    assert chat.tags == (DECISION,)
+    assert "Answer: Use disk" in project.inputs(Role.IMPLEMENTATION)[1]
+
+
+def test_reviewer_prompt_decision() -> None:
+    prompts = Prompts()
+    prompt = prompts.agent(Role.REVIEWER)
+    assert "## Needs a decision" in prompt
+    assert "never call `approve`" in prompt or "Never call `approve`" in prompt
+    assert prompts.review_response().missing("## Blocking\n\nNone.\n") == []
+    assert prompts.review_response().missing(REVIEW_DECISION) == []

@@ -623,6 +623,7 @@ class ReviewNode(PipelineStep):
     async def act(self, state: UnitState, deps: Deps) -> str:
         review = await state.agents.review(state, deps.reporter)
         state.non_blocking = review.non_blocking
+        state.decision = review.decision
         if not review.blocking:
             state.reason = ""
             if review.non_blocking:
@@ -634,7 +635,7 @@ class ReviewNode(PipelineStep):
                         level="warning",
                     )
                 )
-            return "no blocking findings"
+            return "needs a decision" if review.decision else "no blocking findings"
         state.reason = f"The review found {len(review.blocking)} blocking finding(s)"
         feedback = "\n\n".join(review.blocking)
         if review.non_blocking:
@@ -645,6 +646,8 @@ class ReviewNode(PipelineStep):
         return state.reason
 
     def after(self, state: UnitState) -> Next:
+        if state.decision is not None:
+            return DecisionNode()
         return FixNode() if state.reason else super().after(state)
 
 
