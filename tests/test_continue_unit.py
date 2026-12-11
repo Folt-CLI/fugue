@@ -31,6 +31,8 @@ from fugue.core.reporting import (
 from fugue.core.work import Work
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
+from fugue.core.work.unit.decision import Decision
+from fugue.core.work.unit.decision_table import DecisionTable
 from fugue.core.work.unit.sdk_agents import SdkUnitAgents
 from fugue.errors import FlowError, FlowStopped, RepositoryError
 from fugue.models import (
@@ -94,11 +96,13 @@ class Developer(SilentReporter):
         resume: str = "yes",
         fix: str = "no",
         push: str = "yes",
-        decision: str | None = None,
+        decision: str | list[str] | None = None,
+        converse: bool = True,
     ) -> None:
-        """`decision` is the answer to a decision question: None picks the recommendation, and
-        "Stop" stops the run."""
-        self.decision = decision
+        """`decision` is the answer to a decision question, or the answers to several in turn:
+        None picks the recommendation, and "Stop" stops the run."""
+        self.decisions = [decision] if isinstance(decision, str) else list(decision or [])
+        self.converse = converse
         self.resume = resume
         self.fix = fix
         self.push = push
@@ -107,7 +111,7 @@ class Developer(SilentReporter):
 
     @property
     def can_converse(self) -> bool:
-        return True
+        return self.converse
 
     async def report(self, event: Event) -> None:
         if isinstance(event, Message):
@@ -119,7 +123,7 @@ class Developer(SilentReporter):
         if isinstance(question, Chat):
             return Answer(values=("Use disk",), other=True)
         if DECISION in question.tags:
-            return Answer(values=(self.decision or question.default,))
+            return Answer(values=(self.decisions.pop(0) if self.decisions else question.default,))
         if question.text.endswith("Continue it?"):
             return Answer(values=(self.resume,))
         if question.text.endswith("Continue with fixing?"):
@@ -897,3 +901,99 @@ def test_reviewer_prompt_decision() -> None:
     assert "never call `approve`" in prompt or "Never call `approve`" in prompt
     assert prompts.review_response().missing("## Blocking\n\nNone.\n") == []
     assert prompts.review_response().missing(REVIEW_DECISION) == []
+
+
+def leave_pending(project: Project, *questions: str) -> None:
+    """A first run that commits and stops before any push, and decisions left `Pending` on the
+    unit's ticket, as a run that stopped at them would leave them."""
+    stop_before_push(project)
+    table = DecisionTable(project.github)
+    for question in questions:
+        raised = Decision.make(question, ("Memory", "Disk"), "Disk", "It survives.", None, "block")
+        asyncio.run(table.write_pending(UNIT, raised))
+
+
+def decision_questions(developer: Developer) -> list[str]:
+    return [question.text for question in developer.asked if DECISION in question.tags]
+
+
+def test_continue_one_pending(project: Project) -> None:
+    leave_pending(project, "Which storage?")
+    project.steps = [add("second.txt")]
+    developer = Developer()
+
+    project.run(developer)
+
+    texts = [question.text for question in developer.asked]
+    assert texts[0].endswith("Continue it?")
+    assert decision_questions(developer) == ["Which storage?"]
+    assert not any(
+        "Implement the change" in text for text in texts[: texts.index("Which storage?")]
+    )
+    (implementation,) = project.inputs(Role.IMPLEMENTATION)
+    assert "# Fix this\n\nDecision: Which storage?\nAnswer: Disk" in implementation
+    assert "| Answered (recommended) | Disk |" in project.body
+
+
+def test_continue_two_pending(project: Project) -> None:
+    leave_pending(project, "First?", "Second?")
+    project.steps = [add("second.txt")]
+    developer = Developer()
+
+    project.run(developer)
+
+    assert decision_questions(developer) == ["First?", "Second?"]
+    (implementation,) = project.inputs(Role.IMPLEMENTATION)
+    assert "Decision: First?" in implementation and "Decision: Second?" in implementation
+    assert project.body.count("| Answered (recommended) |") == 2
+
+
+def test_continue_stop_middle(project: Project) -> None:
+    leave_pending(project, "First?", "Second?")
+    project.steps = [add("second.txt")]
+
+    with pytest.raises(FlowStopped):
+        project.run(Developer(decision=["Disk", "Stop"]))
+
+    assert project.inputs(Role.IMPLEMENTATION) == []
+    assert project.body.count("| Answered (recommended) |") == 1
+    assert project.body.count("| Pending |") == 1
+    assert project.status == project.config.started_status
+
+
+def test_continue_no_person(project: Project) -> None:
+    leave_pending(project, "Which storage?")
+    developer = Developer(converse=False)
+
+    with pytest.raises(FlowStopped):
+        project.run(developer)
+
+    assert project.jobs == []
+    assert decision_questions(developer) == []
+    text = developer.messages[-1].text
+    assert "Decision for the developer" in text and "fugue work 5" in text
+    assert "| Pending |" in project.body
+
+
+def test_continue_killed_while_asking(project: Project) -> None:
+    leave_pending(project, "Which storage?")
+    with pytest.raises(FlowStopped):
+        project.run(Developer(decision="Stop"))
+    project.steps = [add("second.txt")]
+    developer = Developer()
+
+    project.run(developer)
+
+    assert decision_questions(developer) == ["Which storage?"]
+    assert project.body.count("Which storage?") == 1
+
+
+def test_continue_no_pending(project: Project) -> None:
+    stop_before_push(project)
+    project.steps = [add("second.txt")]
+    developer = Developer()
+
+    project.run(developer)
+
+    assert decision_questions(developer) == []
+    assert project.status == project.config.done_status

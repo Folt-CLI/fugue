@@ -20,9 +20,11 @@ from fugue.core.reporting import (
 )
 from fugue.core.work.unit.constraint_note import ConstraintNote
 from fugue.core.work.unit.decision import Decision
+from fugue.core.work.unit.decision_table import DecisionTable
 from fugue.core.work.unit.nodes import (
     DecisionNode,
     FixNode,
+    PendingDecisionsNode,
     StartImplementationNode,
     back_to_implementation,
 )
@@ -303,3 +305,16 @@ def test_findings_kept_in_feedback() -> None:
 
     assert state.feedback.startswith("Decision: Which storage?\nAnswer: Disk")
     assert state.feedback.endswith("\n\n- blocking finding")
+
+
+def test_pending_node_does_not_rewrite() -> None:
+    store, reporter = Store(), Talker(Answer(values=("Disk",)))
+    asyncio.run(DecisionTable(store.github).write_pending(5, decision()))
+    state = state_with(None)
+    deps = MagicMock(github=store.github, reporter=reporter, run=None)
+
+    asyncio.run(PendingDecisionsNode().act(state, deps))
+
+    rows = [line for line in store.body.split("\n") if line.startswith("| 1 |")]
+    assert len(rows) == 1
+    assert "Answered (recommended)" in rows[0]
