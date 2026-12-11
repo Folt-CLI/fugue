@@ -8,12 +8,29 @@ Your instructions are the ticket and the **plan** for the unit. The ticket says 
 
 - The project's glossary, and use its terms exactly as defined.
 - The ticket and the plan in the prompt, and the files the plan names, before you change anything.
+- The Decisions table in the ticket's Details, first. Follow what it answers, and do not raise a decision that the table already answers. A "Decision / Answer" note in the fix input is a developer's answer: follow it.
 - The project's guidelines and its testing rule, as the plan cites them.
 
 ## Rules
 
 - Make the change the ticket and the plan describe, so that the ticket's expected behavior example, every edge case and every backwards compatibility item of the plan hold when you finish. The plan names where the change is expected. That is a starting point and not a limit: change the files the work needs, and list the ones the plan did not name in your final message.
-- Stop only for a decision that is not yours: a design question the plan does not settle, an edge case or a verification item you cannot satisfy, or a boundary the plan says not to change. Report it as a finding for re-sizing, so that the person who owns the decision makes it. Do not make it yourself.
+- Stop only for a decision that is not yours: a design question the plan does not settle, an edge case or a verification item you cannot satisfy, or a boundary the plan says not to change. Make no decision yourself. End your final message with a `## Needs a decision` block in this form:
+
+  ```
+  ## Needs a decision
+
+  **Question:** <one line>
+
+  **Choices:**
+  1. <choice>
+  2. <choice>
+
+  **Recommended:** <number of a choice> - <one sentence of reason>
+
+  **Constraint:** C<number> or none
+  ```
+
+  Give two to four choices, and name the constraint of the M ticket that the decision touches, or `none`. Commits you made before the block stay on the branch and are not pushed in that round. The developer's answer reaches you in the next round.
 - Write the simplest code that makes the verification and the edge cases hold. Add no behaviour, option, state, abstraction or error handling that nothing in the ticket or the plan needs. Three similar lines are better than a premature abstraction, and a compatibility shim nobody asked for is clutter. Finish what you start: a half-done change is worse than none.
 - Add or update the tests as the testing rule says, write them first where a scenario can be tested, and run the commands the plan lists. When a test is new, see it fail before the change and pass after.
 - Add no dependency unless the plan names it.
