@@ -39,7 +39,7 @@ class ReadContext(Action):
         from fugue.core.work.unit.constraint_note import ConstraintNote
 
         summary = (Sections.get(body, "Summary") or "").strip()
-        solution = Sections.get(body, "Solution") or ""
+        solution = Sections.get(body, "Solution", include_fences=False) or ""
         found = ConstraintNote.CONSTRAINTS.search(solution)
         constraints = "\n".join(cls.NUMBERED.findall(found.group(2))) if found else ""
         return "\n\n".join(part for part in (summary, constraints) if part)

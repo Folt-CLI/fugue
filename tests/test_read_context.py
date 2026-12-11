@@ -74,6 +74,32 @@ def test_extract_has_summary_and_constraints() -> None:
     }
 
 
+@pytest.mark.parametrize("fence", ["```", "~~~", "````"])
+def test_fenced_examples_are_ignored(fence: str) -> None:
+    example = f"{fence}markdown\n### Constraints\n\n1. Example only.\n{fence}"
+    body = BODY.replace("Omit this introduction.", example)
+    body = body.replace("Omit this prose.", example)
+
+    result = read(AsyncMock(return_value=ticket(3, body)), (3,))
+
+    assert result.extracts == {
+        3: f"{SUMMARY}\n\n1. Keep the old result.\n   Keep this continuation.\n"
+        "2. Preserve the branch history."
+    }
+
+
+def test_shorter_fence_does_not_end_example() -> None:
+    body = BODY.replace(
+        "Omit this introduction.",
+        "````markdown\n```\n## Details\n### Constraints\n\n1. Example only.\n````",
+    )
+
+    result = read(AsyncMock(return_value=ticket(3, body)), (3,))
+
+    assert result.extracts[3].endswith("2. Preserve the branch history.")
+    assert "Example only" not in result.extracts[3]
+
+
 def test_only_named_tickets_read() -> None:
     get = AsyncMock(
         side_effect=lambda n: ticket(
