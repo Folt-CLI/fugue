@@ -179,6 +179,9 @@ Each is a question that is still to be settled, or a disagreement between the co
 19. **How a model is chosen per role,** and whether the tier is per ticket.
 20. **A Codex bridge for the question tools,** or Claude only for the roles that ask.
 21. **Triage:** a `fugue triage` that attaches backlog tickets to an M. Not planned.
+22. **The plan agent can still only ask for promotion** and cannot raise a decision.
+23. **A tool that fakes a terminal** gets past the check for a real terminal and is not defended against.
+24. **Repeated decisions are not detected.** The agents are only told to read the Decisions table first.
 
 ### Facts not yet verified
 
