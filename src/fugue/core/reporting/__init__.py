@@ -41,6 +41,7 @@ from fugue.core.reporting.events import (
 )
 from fugue.core.reporting.parts import Part
 from fugue.core.reporting.questions import (
+    DECISION,
     HOLD,
     PERMISSION,
     Answer,
@@ -53,6 +54,7 @@ from fugue.core.reporting.questions import (
 from fugue.core.reporting.reporter import ConversationReporter, Reporter, SilentReporter
 
 __all__ = [
+    "DECISION",
     "HOLD",
     "PERMISSION",
     "AgentFinished",
