@@ -1,6 +1,8 @@
 import asyncio
+import json
 from pathlib import Path
 
+import pygit2
 from claude_agent_sdk import PreToolUseHookInput
 
 from fugue.core.agents import Access, AgentRunner, FakeAdapter, Job, Prompts, Role
@@ -69,7 +71,35 @@ def test_claude_guard_denies_commit() -> None:
     asyncio.run(check())
 
 
+def test_claude_sandboxes_resolver_check_scripts(tmp_path: Path) -> None:
+    repo = pygit2.init_repository(str(tmp_path / "repo"))
+    signature = pygit2.Signature("Test", "test@example.com")
+    repo.create_commit("HEAD", signature, signature, "Initial", repo.index.write_tree(), [])
+    worktree = repo.add_worktree("delivery", str(tmp_path / "delivery"))
+    job = job_for(Role.RESOLVER).model_copy(update={"cwd": Path(worktree.path)})
+    options = ClaudeAdapter()._options(job)
+    assert isinstance(options.settings, str)
+    settings = json.loads(options.settings)
+    sandbox = settings["sandbox"]
+
+    assert sandbox["enabled"]
+    assert sandbox["failIfUnavailable"]
+    assert sandbox["allowUnsandboxedCommands"] is False
+    assert sandbox["excludedCommands"] == []
+    assert sandbox["network"]["allowedDomains"] == []
+    assert sandbox["network"]["allowAllUnixSockets"] is False
+    assert str(Path(repo.path).resolve()) in sandbox["filesystem"]["denyWrite"]
+    assert str((Path(worktree.path) / ".git").resolve()) in sandbox["filesystem"]["denyWrite"]
+    assert options.setting_sources == []
+    assert {"Edit", "Write", "Bash"} <= set(options.allowed_tools)
+    assert options.env["GIT_ALLOW_PROTOCOL"] == ""
+
+
 def test_codex_resolver_has_no_token() -> None:
-    assert CodexAdapter._config(job_for(Role.RESOLVER)) == {
-        "shell_environment_policy": {"set": {"GITHUB_TOKEN": "", "GH_TOKEN": ""}}
+    config = CodexAdapter._config(job_for(Role.RESOLVER), ("project",))
+    assert config is not None
+    assert config["shell_environment_policy"] == {
+        "set": {"GITHUB_TOKEN": "", "GH_TOKEN": "", "GIT_ALLOW_PROTOCOL": ""}
     }
+    assert config["sandbox_workspace_write"] == {"network_access": False}
+    assert config["mcp_servers"] == {"project": {"enabled": False}}

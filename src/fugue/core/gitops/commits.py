@@ -135,12 +135,7 @@ class Commits:
         folder, so a sandbox that only lets an agent write in the worktree refuses to commit. These
         are the narrowest folders that let it commit; they let it move the other branches of the
         same kind too, which Fugue's checks of what it committed would catch only on this one."""
-        repo = self._open()
-        gitdir = Path(repo.path)
-        common = gitdir
-        marker = gitdir / "commondir"
-        if marker.is_file():
-            common = (gitdir / marker.read_text(encoding="utf-8").strip()).resolve()
+        gitdir, common = self.git_dirs()
         parent = Path(branch).parent
         return (
             gitdir,
@@ -148,6 +143,17 @@ class Commits:
             common / "refs" / "heads" / parent,
             common / "logs" / "refs" / "heads" / parent,
         )
+
+    def git_dirs(self) -> tuple[Path, Path]:
+        """The worktree's Git directory and the repository's shared Git directory."""
+        gitdir = Path(self._open().path).resolve()
+        marker = gitdir / "commondir"
+        common = (
+            (gitdir / marker.read_text(encoding="utf-8").strip()).resolve()
+            if marker.is_file()
+            else gitdir
+        )
+        return gitdir, common
 
     async def head(self) -> str:
         """The id of the commit the worktree is on."""

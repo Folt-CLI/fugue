@@ -37,6 +37,7 @@ from fugue.core.agents.job import Access, Job
 from fugue.core.agents.prompts import Role
 from fugue.core.agents.tools import Tool
 from fugue.core.agents.web_research import WebResearch
+from fugue.core.gitops import Commits
 from fugue.core.reporting import ToolAction
 from fugue.errors import AgentError
 
@@ -260,6 +261,7 @@ class ClaudeAdapter(AgentAdapter):
     def _options(self, job: Job) -> ClaudeAgentOptions:
         writes = job.access is Access.WORKTREE
         custom = job.role is Role.CUSTOM
+        resolver = job.role is Role.RESOLVER
         read_tools_only = job.access is Access.READ_TOOLS or (custom and not writes)
         if writes:
             built_in = self.WRITE_TOOLS
@@ -278,7 +280,7 @@ class ClaudeAdapter(AgentAdapter):
             built_in = (*built_in, "WebSearch")
             allowed.append("WebSearch")
             hook = self._public_web_search(job)
-        elif writes and job.role is Role.RESOLVER:
+        elif writes and resolver:
             hook = HookMatcher(
                 matcher="Bash", hooks=[partial(self._guard, resolver=True)], on_failure="block"
             )
@@ -297,19 +299,31 @@ class ClaudeAdapter(AgentAdapter):
             }
             allowed.append(f"mcp__{server.name}")
         settings = self.SETTINGS
-        if custom and writes:
-            settings = json.dumps(
-                {
-                    **json.loads(settings),
-                    "sandbox": {
-                        "enabled": True,
-                        "failIfUnavailable": True,
-                        "autoAllowBashIfSandboxed": False,
-                        "allowUnsandboxedCommands": False,
-                        "network": {"allowedDomains": []},
-                    },
+        env = {"GITHUB_TOKEN": "", "GH_TOKEN": ""} if writes else {}
+        if writes and (custom or resolver):
+            sandbox: dict[str, Any] = {
+                "enabled": True,
+                "failIfUnavailable": True,
+                "autoAllowBashIfSandboxed": False,
+                "allowUnsandboxedCommands": False,
+                "network": {"allowedDomains": []},
+            }
+            settings_data = {**json.loads(settings), "sandbox": sandbox}
+            if resolver:
+                git_dirs = Commits(job.cwd).git_dirs()
+                git_paths = list(
+                    dict.fromkeys(str(path) for path in (job.cwd.resolve() / ".git", *git_dirs))
+                )
+                sandbox["excludedCommands"] = []
+                sandbox["filesystem"] = {"denyWrite": git_paths}
+                sandbox["network"].update(allowAllUnixSockets=False, allowUnixSockets=[])
+                settings_data["permissions"] = {
+                    "deny": [
+                        f"Edit(/{path}{suffix})" for path in git_paths for suffix in ("", "/**")
+                    ]
                 }
-            )
+                env["GIT_ALLOW_PROTOCOL"] = ""
+            settings = json.dumps(settings_data)
         return ClaudeAgentOptions(
             system_prompt={"type": "preset", "preset": "claude_code", "append": job.instructions},
             cwd=job.cwd,
@@ -318,12 +332,12 @@ class ClaudeAdapter(AgentAdapter):
             permission_mode="dontAsk",
             mcp_servers=servers,
             strict_mcp_config=True,
-            # The reviewer reads a branch it must not trust to configure it.
+            # Project hooks run outside the sandbox.
             setting_sources=[]
-            if read_tools_only or custom or job.role is Role.REVIEWER
+            if read_tools_only or custom or resolver or job.role is Role.REVIEWER
             else ["project"],
             # The SDK passes on Fugue's environment, so the tokens are blanked for a writer.
-            env={"GITHUB_TOKEN": "", "GH_TOKEN": ""} if writes else {},
+            env=env,
             settings=settings,
             model=job.model,
             max_turns=job.max_turns,
