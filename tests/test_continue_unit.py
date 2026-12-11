@@ -17,7 +17,16 @@ from fugue.cli.reporter import RichReporter
 from fugue.core.agents import AgentRunner, Job, Prompts, Role
 from fugue.core.github import Github
 from fugue.core.gitops import Commits, Repository
-from fugue.core.reporting import Answer, Ask, Event, Message, Question, Reporter, SilentReporter
+from fugue.core.reporting import (
+    DECISION,
+    Answer,
+    Ask,
+    Event,
+    Message,
+    Question,
+    Reporter,
+    SilentReporter,
+)
 from fugue.core.work import Work
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
@@ -38,6 +47,12 @@ NOW = datetime(2026, 12, 1, tzinfo=UTC)
 UNIT = 5
 FINDING = "**Blocking** the table is never closed"
 PUSH_QUESTION = "Continue with “Push and open the pull request”?"
+BODY = "## Summary\n\nx\n\n## Details\n\n_Pending._\n"
+DECISION_BLOCK = (
+    "Stopped.\n\n## Needs a decision\n\n**Question:** Which storage?\n\n**Choices:**\n"
+    "1. Memory\n2. Disk\n\n**Recommended:** 2 - It survives a restart.\n\n"
+    "**Constraint:** none\n"
+)
 
 
 def ticket(number: int, issue_type: str) -> Ticket:
@@ -72,12 +87,26 @@ def push(path: Path, branch: str) -> None:
 class Developer(SilentReporter):
     """Answers the questions of a run: whether to continue it, and whether to fix."""
 
-    def __init__(self, *, resume: str = "yes", fix: str = "no", push: str = "yes") -> None:
+    def __init__(
+        self,
+        *,
+        resume: str = "yes",
+        fix: str = "no",
+        push: str = "yes",
+        decision: str | None = None,
+    ) -> None:
+        """`decision` is the answer to a decision question: None picks the recommendation, and
+        "Stop" stops the run."""
+        self.decision = decision
         self.resume = resume
         self.fix = fix
         self.push = push
         self.asked: list[Ask] = []
         self.messages: list[Message] = []
+
+    @property
+    def can_converse(self) -> bool:
+        return True
 
     async def report(self, event: Event) -> None:
         if isinstance(event, Message):
@@ -86,6 +115,8 @@ class Developer(SilentReporter):
     async def ask(self, question: Question) -> Answer:
         assert isinstance(question, Ask)
         self.asked.append(question)
+        if DECISION in question.tags:
+            return Answer(values=(self.decision or question.default,))
         if question.text.endswith("Continue it?"):
             return Answer(values=(self.resume,))
         if question.text.endswith("Continue with fixing?"):
@@ -122,6 +153,8 @@ class Project:
         self.steps: list[Callable[[Path], object]] = []
         self.verdicts: list[bool] = []
         self.review_answer = "## Non-blocking\n"
+        self.implementation_answers: list[str] = []
+        self.body = BODY
 
         github = MagicMock(spec=Github)
         github.slug = "Folt-CLI/fugue"
@@ -129,7 +162,12 @@ class Project:
         github.config = MagicMock(project=1)
         github.config.token.get_secret_value.return_value = "token"
         github.issue = SimpleNamespace(
-            get=AsyncMock(return_value=ticket(UNIT, "Task")),
+            get=AsyncMock(
+                side_effect=lambda number: ticket(UNIT, "Task").model_copy(
+                    update={"body": self.body}
+                )
+            ),
+            edit=AsyncMock(side_effect=self._edit),
             blocked_by=AsyncMock(return_value=[]),
             parent=AsyncMock(side_effect=lambda number: self.parent),
         )
@@ -188,6 +226,10 @@ class Project:
             id=1, kind="issue", title="Ticket", fields={"Status": self.status, "Size": "S"}
         )
 
+    def _edit(self, number: int, *, body: str) -> Ticket:
+        self.body = body
+        return ticket(UNIT, "Task").model_copy(update={"body": body})
+
     def _set(self, number: int, field: str, to: str) -> FieldChange:
         if number == UNIT:
             self.status = to
@@ -227,7 +269,7 @@ class Project:
         if job.role is Role.IMPLEMENTATION:
             if self.steps:
                 self.steps.pop(0)(job.cwd)
-            return "done"
+            return self.implementation_answers.pop(0) if self.implementation_answers else "done"
         blocked = self.verdicts.pop(0) if self.verdicts else False
         thread = ReviewThread(
             id="thread-1",
@@ -683,3 +725,80 @@ def test_other_status(project: Project) -> None:
         project.run(developer)
 
     assert developer.asked == []
+
+
+def test_implementation_decision_asks(project: Project) -> None:
+    project.implementation_answers = [DECISION_BLOCK]
+    project.steps = [add("first.txt"), add("second.txt")]
+    developer = Developer()
+
+    result = project.run(developer)
+
+    first, second = project.inputs(Role.IMPLEMENTATION)
+    assert "# Fix this" not in first
+    assert "Decision: Which storage?\nAnswer: Disk" in second
+    assert "# Fix this" in second
+    assert result.status == project.config.done_status
+    assert project.remote_head() == project.local_head()
+
+
+def test_implementation_decision_not_pushed(project: Project) -> None:
+    project.implementation_answers = [DECISION_BLOCK]
+    project.steps = [add("first.txt")]
+
+    with pytest.raises(FlowStopped):
+        project.run(Developer(decision="Stop"))
+
+    assert project.pull is None
+    with pytest.raises(KeyError):
+        project.remote_head()
+    assert project.local_head() != str(project.origin.lookup_reference("refs/heads/develop").target)
+
+
+def test_implementation_decision_keeps_commits(project: Project) -> None:
+    project.implementation_answers = [DECISION_BLOCK]
+    first = ""
+
+    def commit_first(path: Path) -> None:
+        nonlocal first
+        first = commit_file(path, "first.txt")
+
+    project.steps = [commit_first, add("second.txt")]
+
+    project.run(Developer())
+
+    repo = pygit2.Repository(str(project.worktree))
+    assert repo.descendant_of(repo.head.target, pygit2.Oid(hex=first))
+    (review,) = project.inputs(Role.REVIEWER)
+    assert "+first.txt" in review
+
+
+def test_implementation_no_decision(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    developer = Developer()
+
+    result = project.run(developer)
+
+    assert result.status == project.config.done_status
+    assert project.remote_head() == project.local_head()
+    assert len(project.inputs(Role.REVIEWER)) == 1
+    assert not [question for question in developer.asked if DECISION in question.tags]
+
+
+def test_implementation_decision_keep_code(project: Project) -> None:
+    project.implementation_answers = [DECISION_BLOCK]
+    project.steps = [add("first.txt")]
+
+    result = project.run(Developer(decision="Memory"))
+
+    assert len(project.inputs(Role.IMPLEMENTATION)) == 2
+    assert result.status == project.config.done_status
+    assert project.remote_head() == project.local_head()
+
+
+def test_implementation_prompt_decision() -> None:
+    prompt = Prompts().agent(Role.IMPLEMENTATION)
+
+    assert "## Needs a decision" in prompt
+    assert "Decisions table" in prompt
+    assert "re-sizing" not in prompt

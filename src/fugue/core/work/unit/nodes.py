@@ -394,9 +394,17 @@ class ImplementNode(PipelineStep):
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         async with self.part(deps, self.PARTS[0]):
-            await state.agents.implement(state, state.feedback, deps.reporter)
+            message = await state.agents.implement(state, state.feedback, deps.reporter)
+        state.decision = Decision.parse(message)
+        if state.decision is not None:
+            return "needs a decision"
         state.feedback = ""
         return ""
+
+    def after(self, state: UnitState) -> Next:
+        if state.decision is not None:
+            return DecisionNode()
+        return super().after(state)
 
 
 @dataclass
