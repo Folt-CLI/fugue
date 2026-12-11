@@ -20,6 +20,7 @@ DEFAULT_PROVIDERS: Mapping[Role, str] = {
     Role.PLAN: "claude",
     Role.IMPLEMENTATION: "codex",
     Role.REVIEWER: "codex",
+    Role.RESOLVER: "claude",
     Role.CONVERSATION: "claude",
     Role.CUSTOM: "codex",
 }

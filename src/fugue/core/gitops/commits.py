@@ -23,6 +23,12 @@ class CommitInfo(BaseModel):
     body: str
 
 
+class SideCommit(CommitInfo):
+    """A commit on one side of a merge and its diff for the conflicted files."""
+
+    diff: str
+
+
 class _Rejections(pygit2.RemoteCallbacks):
     """Remembers why a remote refused a pushed branch: a push can fail without raising."""
 
@@ -112,6 +118,16 @@ class Commits:
         rewritten (a reset, a rebase)."""
         return await asyncio.to_thread(self._is_ancestor, base)
 
+    async def merge(self, base: str) -> list[str]:
+        """Merge origin's base into the worktree without committing and list conflicted paths."""
+        return await asyncio.to_thread(self._merge, base)
+
+    async def sides(
+        self, base: str, files: Sequence[str]
+    ) -> tuple[list[SideCommit], list[SideCommit]]:
+        """The commits unique to each side, restricted to these paths."""
+        return await asyncio.to_thread(self._sides, base, frozenset(files))
+
     def writable_git_paths(self, branch: str) -> tuple[Path, ...]:
         """The folders of Git's data that a commit on `branch` in this worktree has to write to.
 
@@ -119,12 +135,7 @@ class Commits:
         folder, so a sandbox that only lets an agent write in the worktree refuses to commit. These
         are the narrowest folders that let it commit; they let it move the other branches of the
         same kind too, which Fugue's checks of what it committed would catch only on this one."""
-        repo = self._open()
-        gitdir = Path(repo.path)
-        common = gitdir
-        marker = gitdir / "commondir"
-        if marker.is_file():
-            common = (gitdir / marker.read_text(encoding="utf-8").strip()).resolve()
+        gitdir, common = self.git_dirs()
         parent = Path(branch).parent
         return (
             gitdir,
@@ -132,6 +143,17 @@ class Commits:
             common / "refs" / "heads" / parent,
             common / "logs" / "refs" / "heads" / parent,
         )
+
+    def git_dirs(self) -> tuple[Path, Path]:
+        """The worktree's Git directory and the repository's shared Git directory."""
+        gitdir = Path(self._open().path).resolve()
+        marker = gitdir / "commondir"
+        common = (
+            (gitdir / marker.read_text(encoding="utf-8").strip()).resolve()
+            if marker.is_file()
+            else gitdir
+        )
+        return gitdir, common
 
     async def head(self) -> str:
         """The id of the commit the worktree is on."""
@@ -141,6 +163,86 @@ class Commits:
 
     def _open(self) -> pygit2.Repository:
         return pygit2.Repository(str(self._path))
+
+    def _merge(self, base: str) -> list[str]:
+        repo = self._open()
+        if repo.state() != pygit2.enums.RepositoryState.NONE:
+            raise RepositoryError(f"{self._path} already has a Git operation in progress")
+        try:
+            target = repo.lookup_reference(f"refs/remotes/origin/{base}").peel(pygit2.Commit)
+            # Repository.merge does not expose the checkout strategy.
+            if any(
+                status & pygit2.enums.FileStatus.IGNORED
+                for status in repo.status(ignored=True).values()
+            ):
+                preview = repo.merge_commits(repo.head.peel(pygit2.Commit), target)
+                repo.checkout_index(  # type: ignore[no-untyped-call]
+                    preview,
+                    strategy=(
+                        pygit2.enums.CheckoutStrategy.DRY_RUN
+                        | pygit2.enums.CheckoutStrategy.RECREATE_MISSING
+                        | pygit2.enums.CheckoutStrategy.DONT_OVERWRITE_IGNORED
+                    ),
+                )
+            repo.merge(target.id)
+            conflicts = repo.index.conflicts
+            if conflicts is None:
+                return []
+            return sorted(
+                {
+                    next(entry.path for entry in conflict if entry is not None)
+                    for conflict in conflicts
+                }
+            )
+        except (KeyError, pygit2.GitError) as error:
+            raise RepositoryError(f"could not merge origin/{base}: {error}") from error
+
+    def _sides(self, base: str, files: frozenset[str]) -> tuple[list[SideCommit], list[SideCommit]]:
+        repo = self._open()
+        head = repo.head.peel(pygit2.Commit)
+        merge_heads = repo.listall_mergeheads()
+        target = (
+            merge_heads[0]
+            if merge_heads
+            else repo.lookup_reference(f"refs/remotes/origin/{base}").peel(pygit2.Commit).id
+        )
+        if repo.merge_base(head.id, target) is None:
+            raise RepositoryError(
+                f"{repo.head.shorthand} has no history in common with origin/{base}"
+            )
+        return (
+            self._side_commits(repo, head.id, target, files),
+            self._side_commits(repo, target, head.id, files),
+        )
+
+    @staticmethod
+    def _side_commits(
+        repo: pygit2.Repository, tip: pygit2.Oid, opposite: pygit2.Oid, files: frozenset[str]
+    ) -> list[SideCommit]:
+        walker = repo.walk(tip, pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.REVERSE)
+        walker.hide(opposite)
+        found = []
+        for commit in walker:
+            parents = commit.parents
+            diff = repo.diff(parents[0], commit) if parents else commit.tree.diff_to_tree(swap=True)
+            patches = []
+            for index, delta in enumerate(diff.deltas):
+                if delta.old_file.path not in files and delta.new_file.path not in files:
+                    continue
+                patch = diff[index]
+                if patch is not None:
+                    patches.append(patch.text or "")
+            if patches:
+                subject, _, body = commit.message.partition("\n")
+                found.append(
+                    SideCommit(
+                        sha=str(commit.id),
+                        subject=subject,
+                        body=body.strip(),
+                        diff="".join(patches),
+                    )
+                )
+        return found
 
     def _since(self, base: str) -> list[CommitInfo]:
         repo = self._open()

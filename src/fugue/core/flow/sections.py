@@ -1,6 +1,7 @@
 """The sections of a ticket body: the parts under a `## Heading`."""
 
 import re
+from collections.abc import Iterator
 
 
 class Sections:
@@ -18,14 +19,25 @@ class Sections:
         return re.sub(r"\s+", " ", text).strip().replace("\\", "\\\\").replace("|", "\\|")
 
     @classmethod
-    def get(cls, body: str, name: str) -> str | None:
+    def get(cls, body: str, name: str, *, include_fences: bool = True) -> str | None:
         """The text under the heading, without surrounding blank lines, or None if the body has
-        no such section."""
+        no such section. Omit fenced blocks when reading a section's Markdown structure."""
         found = cls._find(body.splitlines(keepends=True), name)
         if found is None:
             return None
         lines, start, end = found
-        return "".join(lines[start + 1 : end]).strip("\n")
+        section = lines[start + 1 : end]
+        return "".join(section if include_fences else cls._without_fences(section)).strip("\n")
+
+    @classmethod
+    def count(cls, body: str, name: str) -> int:
+        """Count sections with this heading, ignoring fenced blocks."""
+        lines = body.splitlines(keepends=True)
+        count = 0
+        while (found := cls._find(lines, name)) is not None:
+            count += 1
+            lines = lines[found[2] :]
+        return count
 
     @classmethod
     def put(cls, body: str, name: str, text: str) -> str:
@@ -47,13 +59,7 @@ class Sections:
     @classmethod
     def _find(cls, lines: list[str], name: str) -> tuple[list[str], int, int] | None:
         start: int | None = None
-        fenced = False
-        for number, line in enumerate(lines):
-            if re.match(r"^\s*(```|~~~)", line):
-                fenced = not fenced
-                continue
-            if fenced:
-                continue
+        for number, line in enumerate(cls._without_fences(lines)):
             heading = re.match(r"^##\s+(.*\S)\s*$", line)
             if heading is None:
                 continue
@@ -62,3 +68,18 @@ class Sections:
             if heading.group(1).casefold() == name.casefold():
                 start = number
         return (lines, start, len(lines)) if start is not None else None
+
+    @staticmethod
+    def _without_fences(lines: list[str]) -> Iterator[str]:
+        fence = ""
+        for line in lines:
+            marker = re.match(r"^[ \t]*(`{3,}|~{3,})(.*)", line)
+            if fence:
+                if marker and marker[1].startswith(fence) and not marker[2].strip():
+                    fence = ""
+                yield "\n"
+            elif marker:
+                fence = marker[1]
+                yield "\n"
+            else:
+                yield line

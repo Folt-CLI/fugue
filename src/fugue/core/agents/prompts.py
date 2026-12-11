@@ -44,6 +44,7 @@ class Role(StrEnum):
     PLAN = "plan"  # S and XS: reads the M ticket and plans the unit, automatically
     IMPLEMENTATION = "implementation"
     REVIEWER = "reviewer"
+    RESOLVER = "resolver"
     CONVERSATION = "conversation"
     QUESTION = "question"
     CUSTOM = "custom"

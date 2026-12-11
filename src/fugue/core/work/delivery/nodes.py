@@ -19,13 +19,18 @@ from fugue.core.flow import (
     FlowDeps,
     LockBranch,
     MergeApprovedHead,
+    MergeBase,
     Naming,
+    ReadContext,
     ReadTicket,
     Step,
     UnitsCheck,
 )
+from fugue.core.gitops import Commits
 from fugue.core.reporting import Message, PullRequestReady
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.delivery.resolution import Outcome, Resolution
+from fugue.core.work.delivery.resolver_input import ResolverInput
 from fugue.core.work.delivery.state import DeliveryState
 from fugue.core.work.result import WorkResult
 from fugue.errors import FlowError, GitHubError
@@ -177,9 +182,106 @@ class CheckReadyToMergeNode(DeliveryStep):
         state.pull = state.pull.model_copy(update={"base": base})
         return state.ready.sha
 
-    async def run(self, ctx: Context) -> ApproveMergeNode:
+    async def run(self, ctx: Context) -> ApproveMergeNode | MergeBaseNode:
         await self.execute(ctx)
+        assert ctx.state.ready is not None
+        if ctx.state.ready.conflict:
+            return MergeBaseNode()
         return ApproveMergeNode()
+
+
+@dataclass
+class MergeBaseNode(DeliveryStep):
+    name = "Merge the base branch"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return MergeBase.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        assert state.pull is not None
+        result = await MergeBase(deps.github, deps.reporter).perform(
+            state.read_ticket,
+            state.pull,
+            base=state.pull.base,
+            root=deps.config.worktree_root,
+            slug_length=deps.config.slug_length,
+        )
+        state.worktree = result.worktree
+        state.conflicted = result.conflicted
+        state.context_fetched = False
+        state.context = None
+        return result.worktree.branch
+
+    async def run(self, ctx: Context) -> ResolveConflictsNode:
+        await self.execute(ctx)
+        return ResolveConflictsNode()
+
+
+@dataclass
+class ResolveConflictsNode(DeliveryStep):
+    name = "Resolve the conflicts"
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        worktree = state.worktree
+        assert worktree is not None and state.resolver is not None
+        state.resolver_runs += 1
+        commits = Commits(worktree.path)
+        resolver_input = await ResolverInput.gather(
+            commits, worktree.base, state.conflicted, context=state.context
+        )
+        before = await commits.head()
+        try:
+            state.resolution = await state.resolver.run(
+                worktree, resolver_input.render(), state.resolver_runs, deps.reporter
+            )
+        finally:
+            if await commits.head() != before:
+                raise FlowError(f"The resolver changed the worktree head in {worktree.path}")
+        if state.resolution.outcome is Outcome.FAILED:
+            raise FlowError(
+                "The resolver must give one outcome and name any tickets it needs for context"
+            )
+        return state.resolution.outcome.value
+
+    async def run(self, ctx: Context) -> FetchContextNode | End[WorkResult]:
+        await self.execute(ctx)
+        state = ctx.state
+        resolution = state.resolution
+        assert resolution is not None
+        if resolution.outcome is Outcome.NEEDS_CONTEXT:
+            if not state.context_fetched:
+                return FetchContextNode()
+            resolution = state.resolution = Resolution(
+                outcome=Outcome.NEEDS_DECISION, decision=resolution.as_decision()
+            )
+        if resolution.outcome is Outcome.NEEDS_DECISION:
+            assert resolution.decision is not None
+            raise FlowError(
+                "The next step for a resolver decision is not implemented\n\n"
+                f"{resolution.decision.body}"
+            )
+        raise FlowError("The next step for resolved conflicts is not implemented")
+
+
+@dataclass
+class FetchContextNode(DeliveryStep):
+    name = "Fetch the tickets for the resolver"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return ReadContext.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        assert state.resolution is not None
+        tickets = state.resolution.tickets
+        state.context = await ReadContext(deps.github, deps.reporter).perform(tickets)
+        state.context_fetched = True
+        return ", ".join(f"#{number}" for number in tickets)
+
+    async def run(self, ctx: Context) -> ResolveConflictsNode:
+        await self.execute(ctx)
+        return ResolveConflictsNode()
 
 
 @dataclass

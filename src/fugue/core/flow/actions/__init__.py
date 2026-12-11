@@ -14,11 +14,13 @@ from fugue.core.flow.actions.decide_delivery import DecideDelivery, DeliveryKind
 from fugue.core.flow.actions.gather_builds_on import GatherBuildsOn
 from fugue.core.flow.actions.lock_branch import LockBranch
 from fugue.core.flow.actions.merge_approved_head import MergeApprovedHead
+from fugue.core.flow.actions.merge_base import BaseMerge, MergeBase
 from fugue.core.flow.actions.move_status import MoveStatus
 from fugue.core.flow.actions.open_pull_request import OpenPullRequest
 from fugue.core.flow.actions.prepare_branch import PrepareBranch
 from fugue.core.flow.actions.publish_documents import PublishDocuments
 from fugue.core.flow.actions.read_blockers import ReadBlockers
+from fugue.core.flow.actions.read_context import ReadContext, TicketContext
 from fugue.core.flow.actions.read_details import ReadDetails
 from fugue.core.flow.actions.read_parent import ReadParent
 from fugue.core.flow.actions.read_ticket import ReadTicket
@@ -32,6 +34,7 @@ __all__ = [
     "Action",
     "ApproveMerge",
     "AskToFix",
+    "BaseMerge",
     "CheckClosable",
     "CheckNoUnits",
     "CheckReadyToMerge",
@@ -44,12 +47,14 @@ __all__ = [
     "GatherBuildsOn",
     "LockBranch",
     "MergeApprovedHead",
+    "MergeBase",
     "MoveStatus",
     "NewTicket",
     "OpenPullRequest",
     "PrepareBranch",
     "PublishDocuments",
     "ReadBlockers",
+    "ReadContext",
     "ReadDetails",
     "ReadParent",
     "ReadTicket",
@@ -57,6 +62,7 @@ __all__ = [
     "RecordAnswer",
     "RunCommand",
     "StartParent",
+    "TicketContext",
     "UnitsCheck",
     "WaitForChecks",
     "WriteSection",

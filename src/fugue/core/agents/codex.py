@@ -127,8 +127,8 @@ class CodexSession(AgentSession):
 
     async def _send(self, message: str, pending: PendingReply) -> Reply:
         sandbox: Sandbox | None = self._sandbox
-        if self._job.role is Role.CUSTOM and sandbox is Sandbox.workspace_write:
-            sandbox = None  # inherit the custom thread's network policy and writable roots
+        if self._job.role in (Role.CUSTOM, Role.RESOLVER) and sandbox is Sandbox.workspace_write:
+            sandbox = None  # inherit the thread's network policy and writable roots
         try:
             turn = await self._thread.turn(
                 message,
@@ -278,9 +278,11 @@ class CodexAdapter(AgentAdapter):
                 }
                 for server in job.servers
             }
-        if job.role is Role.IMPLEMENTATION:
+        if job.role in (Role.IMPLEMENTATION, Role.RESOLVER):
             config["shell_environment_policy"] = {"set": {"GITHUB_TOKEN": "", "GH_TOKEN": ""}}
-        if job.role is Role.CUSTOM:
+        if job.role is Role.RESOLVER:
+            config["shell_environment_policy"]["set"]["GIT_ALLOW_PROTOCOL"] = ""
+        if job.role in (Role.CUSTOM, Role.RESOLVER):
             config.setdefault("sandbox_workspace_write", {})["network_access"] = False
             config["features"] = dict.fromkeys(_EXTERNAL_FEATURES, False)
             config["web_search"] = "disabled"
@@ -303,7 +305,7 @@ class CodexAdapter(AgentAdapter):
             ):
                 raise AgentError("Codex is not signed in: run `codex login` and try again")
             servers: tuple[str, ...] = ()
-            if job.role is Role.CUSTOM:
+            if job.role in (Role.CUSTOM, Role.RESOLVER):
                 config = await codex._client.request(
                     "config/read", {"cwd": str(job.cwd)}, response_model=ConfigReadResponse
                 )

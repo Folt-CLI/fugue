@@ -59,6 +59,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [repair limit](#repair-limit)
 - [repository overview](#repository-overview)
 - [repository lock](#repository-lock)
+- [resolver](#resolver)
 - [reviewer app](#reviewer-app)
 - [reviewer identity](#reviewer-identity)
 - [role](#role)
@@ -468,6 +469,14 @@ the single report of open tickets, pull requests and unfinished runs for the cur
 
 Status: decided.
 
+### resolver
+
+the agent that edits conflicted files in a delivery's worktree, runs the repository's checks,
+and reports that the conflicts are resolved, that it needs ticket context, or that it needs a
+decision. Fugue owns the merge commit and push.
+
+Status: decided.
+
 ### reviewer app
 
 a private GitHub App registered to provide a reviewer identity, owned by a person or organization. Registration and local key storage do not themselves enable Fugue to post reviews as that app.
@@ -482,7 +491,7 @@ Status: decided.
 
 ### role
 
-a named job for an agent in a run: analyst, implementer, reviewer, stand-in or conversation agent.
+a named job for an agent in a run: analyst, implementer, reviewer, resolver, stand-in or conversation agent.
 
 Status: decided.
 

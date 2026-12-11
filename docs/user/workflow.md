@@ -359,13 +359,29 @@ When Fugue pushes a unit, it links the pull request under **Development** on the
 
 Fugue finds the pull request by the ticket type and number in the branch name, so it still finds it after the ticket is renamed. It locks the pull request's head branch too if it differs from the branch name derived from the current title. It uses the newest open pull request, or the most recently merged one if none is open. A pull request closed without merging does not count. If there is no open or merged match, delivery stops before any ticket changes.
 
-An open pull request must be ready for review, free of conflicts and target `work.base_branch` or, if unset, the repository's default branch. If GitHub is still calculating whether it can merge, Fugue checks again a few times and leaves the final decision to GitHub at the merge attempt.
+An open pull request must be ready for review and target `work.base_branch` or, if unset, the repository's default branch. Fugue [resolves conflicts with the base](#resolve-a-conflict) before asking for approval. If GitHub is still calculating whether it can merge, Fugue checks again a few times and leaves the final decision to GitHub at the merge attempt.
 
 Fugue waits for checks on the head commit using `work.ci_timeout` and `work.ci_interval`. Failed checks or a timeout stop delivery before approval. If no checks appear within `work.ci_grace`, Fugue says so in the approval question.
+
+### Resolve a conflict
+
+When the pull request conflicts with the base, Fugue merges the base branch into the ticket's branch in its worktree. It never rebases or force pushes. Resolution takes place before the approval question.
+
+The resolver edits the conflicted files and runs the checks listed in the repository's agent instructions. Fugue makes the merge commit, has the resolution reviewed, pushes it after the review passes, and waits for checks on the new head. The resolver, parent-ticket reading, review and push run unattended. Your answer to `Approve the merge?` gates the merge of the pull request.
+
+When both sides changed the same behavior in ways that cannot both hold, the resolver raises a decision. It can ask once for the text of named tickets before raising it. Fugue reads the delivery's parent tickets for an answer, starting with the nearest. This search covers only the M, the tickets it builds on, and the Epic or L grouping parent, where applicable. Fugue skips ticket comments. If a ticket settles the decision, Fugue uses the answer and records the ticket number and an exact quote. If Fugue finds no answer, it asks you a [decision question](#when-an-agent-needs-a-decision).
+
+With no terminal or under `--headless`, resolution continues when a parent ticket supplies the answer. Otherwise Fugue prints the decision and stops with the pull request unchanged. Run `fugue merge N` again in an interactive terminal to answer it.
+
+If the base moves after the push and conflicts again, Fugue runs a new resolution before asking for approval. A run allows up to two fix rounds and two resolutions. If it needs another fix round or resolution, it stops and leaves the remote untouched at that point.
+
+Fugue stores the settlement record in the merge commit message with one entry per conflicted file. For a ticket answer, it records the ticket number and quote. For a decision you answer, it records that the answer came from you. To read the record, run `git show <merge commit>` or `git log -1 <merge commit>` for the commit that merged the base into the ticket's branch.
 
 ### Approval, merge and closing
 
 Fugue always asks you `Approve the merge?` before it attempts a merge, with No preselected. The question shows the pull request, base branch, full head commit SHA, check results, unresolved review conversations, tickets and their Dispositions, and any units left out.
+
+If Fugue resolved conflicts, the question also shows the conflicted files, how each was settled, and the ticket answers with their quotes. Fugue takes these details from the settlement record in the merge commit message. Check the quotes before approving to catch any ticket answer that was used to settle the wrong case.
 
 `--auto`, `FUGUE_WORK_AUTO` and `work.auto` answer only the step checkpoints. You still have to answer the merge question yourself. Choose Yes to approve this head for this invocation. No or unavailable input leaves the pull request open.
 
@@ -382,7 +398,7 @@ Set `work.unit_disposition` or `work.parent_disposition` to change the Dispositi
 Running `fugue merge N` again is safe. Fugue checks the current state and asks for fresh approval if it will attempt a merge.
 
 - **Refusal.** Fix what the message names and run the command again. A refusal or answering No exits with code 1.
-- **Conflict.** Resolve it on the pull request's branch, push and run the command again.
+- **Conflict.** Fugue [resolves conflicts with the base during delivery](#resolve-a-conflict). If the run stops at a fix or resolution limit, resolve the remaining conflict on the pull request's branch, push and run `fugue merge N` again. If the run stops with an unanswered decision, run `fugue merge N` again in an interactive terminal.
 - **Merge made on GitHub.** Run the command again. The Done and closing checks still apply. Fugue then closes the tickets without a merge question.
 - **Closing stopped partway through.** Fugue reports `Closing stopped at #N: <reason>. Closed: ... Left: ...`. Completed updates stay in place. Fix the reported problem and run the command again to finish the remaining updates.
 - **Already delivered.** Fugue reports `#N is already delivered`.

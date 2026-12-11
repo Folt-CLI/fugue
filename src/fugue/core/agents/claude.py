@@ -9,6 +9,7 @@ import json
 import os
 import re
 from collections.abc import Sequence
+from functools import partial
 from typing import Any, ClassVar, cast
 
 from claude_agent_sdk import (
@@ -36,6 +37,7 @@ from fugue.core.agents.job import Access, Job
 from fugue.core.agents.prompts import Role
 from fugue.core.agents.tools import Tool
 from fugue.core.agents.web_research import WebResearch
+from fugue.core.gitops import Commits
 from fugue.core.reporting import ToolAction
 from fugue.errors import AgentError
 
@@ -226,6 +228,9 @@ class ClaudeAdapter(AgentAdapter):
     FORBIDDEN: ClassVar[re.Pattern[str]] = re.compile(r"\bgit\b[^;&|]*\bpush\b|(^|[;&|\s])gh\b")
     """What an agent that may write must never run: pushing is Fugue's job, and `gh` reaches
     GitHub with the person's own login."""
+    FORBIDDEN_RESOLVER: ClassVar[re.Pattern[str]] = re.compile(
+        r"\bgit\b[^;&|\n]*\b(?:commit|merge\b[^;&|\n]*--continue)\b"
+    )
     SETTINGS: ClassVar[str] = json.dumps({"attribution": {"commit": "", "pr": ""}})
     """No `Co-Authored-By` line on commits, and no footer on pull requests."""
 
@@ -256,6 +261,7 @@ class ClaudeAdapter(AgentAdapter):
     def _options(self, job: Job) -> ClaudeAgentOptions:
         writes = job.access is Access.WORKTREE
         custom = job.role is Role.CUSTOM
+        resolver = job.role is Role.RESOLVER
         read_tools_only = job.access is Access.READ_TOOLS or (custom and not writes)
         if writes:
             built_in = self.WRITE_TOOLS
@@ -274,6 +280,10 @@ class ClaudeAdapter(AgentAdapter):
             built_in = (*built_in, "WebSearch")
             allowed.append("WebSearch")
             hook = self._public_web_search(job)
+        elif writes and resolver:
+            hook = HookMatcher(
+                matcher="Bash", hooks=[partial(self._guard, resolver=True)], on_failure="block"
+            )
         elif writes:
             hook = HookMatcher(matcher="Bash", hooks=[self._guard])
         servers: dict[str, Any] = {}
@@ -289,19 +299,31 @@ class ClaudeAdapter(AgentAdapter):
             }
             allowed.append(f"mcp__{server.name}")
         settings = self.SETTINGS
-        if custom and writes:
-            settings = json.dumps(
-                {
-                    **json.loads(settings),
-                    "sandbox": {
-                        "enabled": True,
-                        "failIfUnavailable": True,
-                        "autoAllowBashIfSandboxed": False,
-                        "allowUnsandboxedCommands": False,
-                        "network": {"allowedDomains": []},
-                    },
+        env = {"GITHUB_TOKEN": "", "GH_TOKEN": ""} if writes else {}
+        if writes and (custom or resolver):
+            sandbox: dict[str, Any] = {
+                "enabled": True,
+                "failIfUnavailable": True,
+                "autoAllowBashIfSandboxed": False,
+                "allowUnsandboxedCommands": False,
+                "network": {"allowedDomains": []},
+            }
+            settings_data = {**json.loads(settings), "sandbox": sandbox}
+            if resolver:
+                git_dirs = Commits(job.cwd).git_dirs()
+                git_paths = list(
+                    dict.fromkeys(str(path) for path in (job.cwd.resolve() / ".git", *git_dirs))
+                )
+                sandbox["excludedCommands"] = []
+                sandbox["filesystem"] = {"denyWrite": git_paths}
+                sandbox["network"].update(allowAllUnixSockets=False, allowUnixSockets=[])
+                settings_data["permissions"] = {
+                    "deny": [
+                        f"Edit(/{path}{suffix})" for path in git_paths for suffix in ("", "/**")
+                    ]
                 }
-            )
+                env["GIT_ALLOW_PROTOCOL"] = ""
+            settings = json.dumps(settings_data)
         return ClaudeAgentOptions(
             system_prompt={"type": "preset", "preset": "claude_code", "append": job.instructions},
             cwd=job.cwd,
@@ -310,12 +332,12 @@ class ClaudeAdapter(AgentAdapter):
             permission_mode="dontAsk",
             mcp_servers=servers,
             strict_mcp_config=True,
-            # The reviewer reads a branch it must not trust to configure it.
+            # Project hooks run outside the sandbox.
             setting_sources=[]
-            if read_tools_only or custom or job.role is Role.REVIEWER
+            if read_tools_only or custom or resolver or job.role is Role.REVIEWER
             else ["project"],
             # The SDK passes on Fugue's environment, so the tokens are blanked for a writer.
-            env={"GITHUB_TOKEN": "", "GH_TOKEN": ""} if writes else {},
+            env=env,
             settings=settings,
             model=job.model,
             max_turns=job.max_turns,
@@ -346,19 +368,28 @@ class ClaudeAdapter(AgentAdapter):
         return HookMatcher(matcher="WebSearch", hooks=[guard], on_failure="block")
 
     async def _guard(
-        self, data: HookInput, tool_use_id: str | None, context: HookContext
+        self,
+        data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+        *,
+        resolver: bool = False,
     ) -> HookJSONOutput:
-        """Refuse a command that pushes or reaches GitHub."""
+        """Guard shell commands that write to Git or reach GitHub."""
         command = str((cast(dict[str, Any], data).get("tool_input") or {}).get("command", ""))
-        if self.FORBIDDEN.search(command):
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": "Pushing and GitHub are done by Fugue, not by you.",
-                }
+        if resolver and self.FORBIDDEN_RESOLVER.search(command):
+            reason = "Fugue commits the merge."
+        elif self.FORBIDDEN.search(command):
+            reason = "Pushing and GitHub are done by Fugue, not by you."
+        else:
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
             }
-        return {}
+        }
 
     @staticmethod
     def tool_server(tools: Sequence[Tool]) -> Any:
