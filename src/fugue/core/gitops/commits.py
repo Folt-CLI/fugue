@@ -23,6 +23,12 @@ class CommitInfo(BaseModel):
     body: str
 
 
+class SideCommit(CommitInfo):
+    """A commit on one side of a merge and its diff for the conflicted files."""
+
+    diff: str
+
+
 class _Rejections(pygit2.RemoteCallbacks):
     """Remembers why a remote refused a pushed branch: a push can fail without raising."""
 
@@ -116,6 +122,12 @@ class Commits:
         """Merge origin's base into the worktree without committing and list conflicted paths."""
         return await asyncio.to_thread(self._merge, base)
 
+    async def sides(
+        self, base: str, files: Sequence[str]
+    ) -> tuple[list[SideCommit], list[SideCommit]]:
+        """The branch and base histories since their merge base, restricted to these paths."""
+        return await asyncio.to_thread(self._sides, base, frozenset(files))
+
     def writable_git_paths(self, branch: str) -> tuple[Path, ...]:
         """The folders of Git's data that a commit on `branch` in this worktree has to write to.
 
@@ -164,6 +176,48 @@ class Commits:
             )
         except (KeyError, pygit2.GitError) as error:
             raise RepositoryError(f"could not merge origin/{base}: {error}") from error
+
+    def _sides(self, base: str, files: frozenset[str]) -> tuple[list[SideCommit], list[SideCommit]]:
+        repo = self._open()
+        head = repo.head.peel(pygit2.Commit)
+        target = repo.lookup_reference(f"refs/remotes/origin/{base}").peel(pygit2.Commit)
+        ancestor = repo.merge_base(head.id, target.id)
+        if ancestor is None:
+            raise RepositoryError(
+                f"{repo.head.shorthand} has no history in common with origin/{base}"
+            )
+        return (
+            self._side_commits(repo, head.id, ancestor, files),
+            self._side_commits(repo, target.id, ancestor, files),
+        )
+
+    @staticmethod
+    def _side_commits(
+        repo: pygit2.Repository, tip: pygit2.Oid, ancestor: pygit2.Oid, files: frozenset[str]
+    ) -> list[SideCommit]:
+        walker = repo.walk(tip, pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.REVERSE)
+        walker.hide(ancestor)
+        found = []
+        for commit in walker:
+            diff = repo.diff(commit.parents[0], commit)
+            patches = []
+            for index, delta in enumerate(diff.deltas):
+                if delta.old_file.path not in files and delta.new_file.path not in files:
+                    continue
+                patch = diff[index]
+                if patch is not None:
+                    patches.append(patch.text or "")
+            if patches:
+                subject, _, body = commit.message.partition("\n")
+                found.append(
+                    SideCommit(
+                        sha=str(commit.id),
+                        subject=subject,
+                        body=body.strip(),
+                        diff="".join(patches),
+                    )
+                )
+        return found
 
     def _since(self, base: str) -> list[CommitInfo]:
         repo = self._open()
