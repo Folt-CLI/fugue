@@ -4,6 +4,20 @@
 
 <One line for each blocking finding that is open on the pull request (new or from an earlier round), with its file and line, or "None.">
 
+## Needs a decision
+
+<!-- optional -->
+
+**Question:** <one line>
+
+**Choices:**
+1. <choice>
+2. <choice>
+
+**Recommended:** <number of a choice> - <one sentence of reason>
+
+**Constraint:** C<number> or none
+
 ## Non-blocking
 
 <!-- optional -->

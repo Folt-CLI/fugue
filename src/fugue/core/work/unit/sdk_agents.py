@@ -32,6 +32,7 @@ from fugue.core.work.size import Size
 from fugue.core.work.unit.agents import Review, UnitAgents
 from fugue.core.work.unit.commit import CommitMessage
 from fugue.core.work.unit.custom_steps import CustomAgentStep
+from fugue.core.work.unit.decision import Decision
 from fugue.errors import FlowError, GitHubError
 from fugue.models import PullRequest, ReviewThread, Ticket
 
@@ -313,7 +314,7 @@ class SdkUnitAgents(UnitAgents):
         non_blocking = await self._assign_non_blocking(
             self._non_blocking(answer, units), worktree, pull, units
         )
-        return Review(blocking=blocking, non_blocking=non_blocking)
+        return Review(blocking=blocking, non_blocking=non_blocking, decision=Decision.parse(answer))
 
     async def review_batch(
         self,

@@ -26,6 +26,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [conversation thread](#conversation-thread)
 - [cool-down](#cool-down)
 - [custom step](#custom-step)
+- [decision](#decision)
 - [delivery](#delivery)
 - [Disposition](#disposition)
 - [Epic](#epic)
@@ -318,6 +319,12 @@ Status: unresolved.
 ### custom step
 
 A step the developer adds for one unit run. A custom agent step has a title, an instruction and read-only or write access. A custom command step has a name and a command that runs in the worktree.
+
+Status: decided.
+
+### decision
+
+A question an implementation agent or reviewer raises at the end of its job, recorded on the unit's ticket and answered only by a person.
 
 Status: decided.
 

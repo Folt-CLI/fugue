@@ -8,6 +8,7 @@ from fugue.core.gitops import BranchLock, CommitInfo
 from fugue.core.work.size import Size
 from fugue.core.work.unit.agents import UnitAgents, UnsetAgents
 from fugue.core.work.unit.custom_steps import ScheduledStep
+from fugue.core.work.unit.decision import Decision
 from fugue.core.work.unit.verification import Verification
 from fugue.models import ChecksResult, PullRequest, Ticket
 
@@ -25,7 +26,8 @@ class UnitState(WorktreeState):
     before the unit's first commit, `commits` include those of earlier runs, and `others` are the
     commits after `base_head` that are not this unit's. `feedback` is what the next
     implementation has to fix, and `reason` says in a line why the run goes back (it is empty when
-    nothing failed). `lock` is held while the run works in the worktree."""
+    nothing failed). `decision` is the one the last agent raised, until a person answers it.
+    `lock` is held while the run works in the worktree."""
 
     parent: Ticket | None = None
     lock: BranchLock | None = None
@@ -54,6 +56,7 @@ class UnitState(WorktreeState):
     reviews: int = 0
     custom_agent_attempts: dict[int, int] = field(default_factory=dict)
     non_blocking: tuple[str, ...] = ()
+    decision: Decision | None = None
 
     def stage_occurrence(self, stage: str) -> int:
         """Number the stage at the current pipeline position."""

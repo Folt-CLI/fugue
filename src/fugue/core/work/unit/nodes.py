@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, ClassVar, cast
 
+from githubkit.exception import RequestError
 from pydantic_graph import BaseNode, End, GraphRunContext
 
 from fugue.core.flow import (
@@ -32,16 +34,26 @@ from fugue.core.flow import (
     WaitForChecks,
 )
 from fugue.core.gitops import Commits
-from fugue.core.reporting import Ask, Message, OutlineChanged, PullRequestReady
+from fugue.core.reporting import (
+    DECISION,
+    Ask,
+    Chat,
+    Message,
+    OutlineChanged,
+    PullRequestReady,
+)
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
 from fugue.core.work.route import Route, Tier
 from fugue.core.work.size import UNIT_SIZES, Size
 from fugue.core.work.unit.commit import CommitMessage
+from fugue.core.work.unit.constraint_note import ConstraintNote
 from fugue.core.work.unit.custom_steps import CustomAgentStep, CustomCommandStep
+from fugue.core.work.unit.decision import Decision
+from fugue.core.work.unit.decision_table import DecisionTable, RecordedDecision
 from fugue.core.work.unit.state import UnitState
 from fugue.core.work.unit.verification import Verification
-from fugue.errors import FlowError, FlowStopped
+from fugue.errors import FlowError, FlowStopped, GitHubError
 
 Deps = FlowDeps[WorkConfig]
 Context = GraphRunContext[UnitState, Deps]
@@ -291,6 +303,8 @@ class PrepareBranchNode(UnitStep):
 
     async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
+        if ctx.state.continuing:
+            return PendingDecisionsNode()
         return self.next_at(ctx.state, 0)
 
 
@@ -382,9 +396,17 @@ class ImplementNode(PipelineStep):
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         async with self.part(deps, self.PARTS[0]):
-            await state.agents.implement(state, state.feedback, deps.reporter)
+            message = await state.agents.implement(state, state.feedback, deps.reporter)
+        state.decision = Decision.parse(message)
+        if state.decision is not None:
+            return "needs a decision"
         state.feedback = ""
         return ""
+
+    def after(self, state: UnitState) -> Next:
+        if state.decision is not None:
+            return DecisionNode()
+        return super().after(state)
 
 
 @dataclass
@@ -471,6 +493,20 @@ class CheckCommitsNode(PipelineStep):
         )
 
 
+def back_to_implementation(state: UnitState) -> Next:
+    """The step the run goes back to for another implementation: the status stage before it,
+    or the implementation itself."""
+    position = state.implementation_position
+    for index in reversed(range(position)):
+        stage = state.pipeline[index]
+        if stage == ImplementNode.stage:
+            break
+        if stage == StartImplementationNode.stage:
+            position = index
+            break
+    return UnitStep.next_at(state, position)
+
+
 @dataclass
 class FixNode(UnitStep):
     """Ask whether to go back and fix a failed custom command, review finding or CI check. The
@@ -489,16 +525,123 @@ class FixNode(UnitStep):
 
     async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
-        state = ctx.state
-        position = state.implementation_position
-        for index in reversed(range(position)):
-            stage = state.pipeline[index]
-            if stage == ImplementNode.stage:
-                break
-            if stage == StartImplementationNode.stage:
-                position = index
-                break
-        return self.next_at(state, position)
+        return back_to_implementation(ctx.state)
+
+
+@dataclass
+class DecisionNode(UnitStep):
+    """Record a decision an agent raised, ask the developer, and go back to the implementation
+    with the answer. The row on the unit's ticket is written first. With nobody to ask, the run
+    prints the decision and stops. The step does not move the unit's status."""
+
+    name = "Decision for the developer"
+    checkpoint = False  # it asks its own question
+    STOP = "Stop"
+    OTHER = "Write an answer"
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        decision = state.decision
+        if decision is None:
+            raise FlowError("there is no decision to ask")
+        reporter = deps.reporter
+        table = DecisionTable(deps.github)
+        try:
+            recorded = await table.write_pending(state.number, decision)
+        except (GitHubError, RequestError) as error:
+            await reporter.report(Message(text=self.printed(state.number, decision)))
+            raise FlowError(f"the decision is not on #{state.number}: {error}") from error
+        await self.settle(state, deps, decision, recorded)
+        state.decision = None
+        return "answered"
+
+    async def settle(
+        self, state: UnitState, deps: Deps, decision: Decision, recorded: RecordedDecision
+    ) -> None:
+        """Ask a recorded decision, or print it and stop when nobody can answer. Record the
+        answer, add it under its M constraint and put it in the feedback."""
+        reporter = deps.reporter
+        table = DecisionTable(deps.github)
+        if not reporter.can_converse:
+            await reporter.report(Message(text=self.printed(state.number, decision)))
+            raise FlowStopped(f"Stopped: #{state.number} waits for the developer's decision.")
+        question: Ask | Chat
+        if decision.malformed:
+            question = Chat(
+                text=decision.question or self.name, body=decision.body, tags=(DECISION,)
+            )
+        else:
+            detail = [f"Recommended: {decision.recommended}. {decision.reason}".strip()]
+            if decision.constraint is not None:
+                detail.append(f"This touches constraint C{decision.constraint} of the M.")
+            question = Ask(
+                text=decision.question,
+                body="\n\n".join(detail),
+                options=(*decision.choices, self.STOP),
+                default=decision.recommended or "",
+                other=self.OTHER,
+                tags=(DECISION,),
+            )
+        answer = await reporter.ask(question)
+        if isinstance(question, Ask) and not answer.other and answer.value == self.STOP:
+            raise FlowStopped(f"Stopped: the decision on #{state.number} stays pending.")
+        text = answer.value
+        recommended = not decision.malformed and not answer.other and text == decision.recommended
+        try:
+            await table.answer(state.number, recorded, text, recommended)
+        except (GitHubError, RequestError, FlowError) as error:
+            await reporter.report(
+                Message(
+                    text=f"The answer to “{decision.question}” was not recorded on "
+                    f"#{state.number}: {error}",
+                    level="warning",
+                )
+            )
+        if decision.constraint is not None:
+            await ConstraintNote(deps.github, reporter).add(
+                state.number, state.parent, decision.constraint, text, date.today()
+            )
+        state.ticket = await deps.github.issue.get(state.number)
+        note = f"Decision: {decision.question or 'the agent raised a decision'}\nAnswer: {text}"
+        state.feedback = f"{note}\n\n{state.feedback}" if state.feedback else note
+
+    @staticmethod
+    def printed(number: int, decision: Decision) -> str:
+        """The decision as text, with the command that answers it."""
+        lines = ["Decision for the developer", ""]
+        if decision.malformed:
+            lines += [decision.body or "(the agent's decision block is empty)"]
+        else:
+            lines += [decision.question, ""]
+            lines += [f"{n}. {choice}" for n, choice in enumerate(decision.choices, 1)]
+            lines += ["", f"Recommended: {decision.recommended}. {decision.reason}".strip()]
+            if decision.constraint is not None:
+                lines += [f"Constraint: C{decision.constraint}"]
+        lines += ["", f"Answer it by running `fugue work {number}` in a terminal."]
+        return "\n".join(lines)
+
+    async def run(self, ctx: Context) -> Next:
+        await self.execute(ctx)
+        return back_to_implementation(ctx.state)
+
+
+@dataclass
+class PendingDecisionsNode(UnitStep):
+    """In a continued run, ask every decision still pending on the unit's ticket, oldest first,
+    before any agent runs. Each row is already on the ticket, so none is written again. With
+    nobody to ask, or when the developer stops, the rest stay pending."""
+
+    name = "Pending decisions"
+    checkpoint = False  # it asks its own questions
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        pending = await DecisionTable(deps.github).pending(state.number)
+        for recorded in pending:
+            await DecisionNode().settle(state, deps, recorded.decision, recorded)
+        return f"answered {len(pending)}" if pending else "none"
+
+    async def run(self, ctx: Context) -> Next:
+        await self.execute(ctx)
+        return self.next_at(ctx.state, 0)
 
 
 @dataclass
@@ -511,6 +654,7 @@ class ReviewNode(PipelineStep):
     async def act(self, state: UnitState, deps: Deps) -> str:
         review = await state.agents.review(state, deps.reporter)
         state.non_blocking = review.non_blocking
+        state.decision = review.decision
         if not review.blocking:
             state.reason = ""
             if review.non_blocking:
@@ -522,7 +666,7 @@ class ReviewNode(PipelineStep):
                         level="warning",
                     )
                 )
-            return "no blocking findings"
+            return "needs a decision" if review.decision else "no blocking findings"
         state.reason = f"The review found {len(review.blocking)} blocking finding(s)"
         feedback = "\n\n".join(review.blocking)
         if review.non_blocking:
@@ -533,6 +677,8 @@ class ReviewNode(PipelineStep):
         return state.reason
 
     def after(self, state: UnitState) -> Next:
+        if state.decision is not None:
+            return DecisionNode()
         return FixNode() if state.reason else super().after(state)
 
 
@@ -693,6 +839,8 @@ Next = (
     | WaitForChecksNode
     | MarkDoneNode
     | FixNode
+    | DecisionNode
+    | PendingDecisionsNode
     | StartReviewNode
     | ReviewNode
     | Finish
@@ -745,12 +893,14 @@ __all__: list[Any] = [
     "PREFIX",
     "STAGES",
     "CheckCommitsNode",
+    "DecisionNode",
     "Finish",
     "FixNode",
     "ImplementNode",
     "LockBranchNode",
     "MarkDoneNode",
     "MarkReadyNode",
+    "PendingDecisionsNode",
     "PlanNode",
     "PrepareBranchNode",
     "PushNode",

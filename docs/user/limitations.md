@@ -79,6 +79,14 @@ GitHub Projects or repository process metadata. See
 
 See [Work a Question](workflow.md#work-a-question) for the confirmation and recovery flow.
 
+## Decision limitations
+
+- A tool that fakes a terminal passes the check for a real terminal and can answer a decision. Fugue does not defend against it.
+- A decision that the ticket already answers is asked again. The agents are told to read the Decisions table first, and Fugue does not detect repeats.
+- The plan agent cannot raise a decision. It can only ask for promotion, so a missing decision found while planning is not covered.
+
+See [When an agent needs a decision](workflow.md#when-an-agent-needs-a-decision).
+
 ## Exit codes
 
 The CLI maps run outcomes to these codes:

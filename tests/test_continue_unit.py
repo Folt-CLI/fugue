@@ -17,10 +17,22 @@ from fugue.cli.reporter import RichReporter
 from fugue.core.agents import AgentRunner, Job, Prompts, Role
 from fugue.core.github import Github
 from fugue.core.gitops import Commits, Repository
-from fugue.core.reporting import Answer, Ask, Event, Message, Question, Reporter, SilentReporter
+from fugue.core.reporting import (
+    DECISION,
+    Answer,
+    Ask,
+    Chat,
+    Event,
+    Message,
+    Question,
+    Reporter,
+    SilentReporter,
+)
 from fugue.core.work import Work
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
+from fugue.core.work.unit.decision import Decision
+from fugue.core.work.unit.decision_table import DecisionTable
 from fugue.core.work.unit.sdk_agents import SdkUnitAgents
 from fugue.errors import FlowError, FlowStopped, RepositoryError
 from fugue.models import (
@@ -38,6 +50,12 @@ NOW = datetime(2026, 12, 1, tzinfo=UTC)
 UNIT = 5
 FINDING = "**Blocking** the table is never closed"
 PUSH_QUESTION = "Continue with “Push and open the pull request”?"
+BODY = "## Summary\n\nx\n\n## Details\n\n_Pending._\n"
+DECISION_BLOCK = (
+    "Stopped.\n\n## Needs a decision\n\n**Question:** Which storage?\n\n**Choices:**\n"
+    "1. Memory\n2. Disk\n\n**Recommended:** 2 - It survives a restart.\n\n"
+    "**Constraint:** none\n"
+)
 
 
 def ticket(number: int, issue_type: str) -> Ticket:
@@ -72,20 +90,40 @@ def push(path: Path, branch: str) -> None:
 class Developer(SilentReporter):
     """Answers the questions of a run: whether to continue it, and whether to fix."""
 
-    def __init__(self, *, resume: str = "yes", fix: str = "no", push: str = "yes") -> None:
+    def __init__(
+        self,
+        *,
+        resume: str = "yes",
+        fix: str = "no",
+        push: str = "yes",
+        decision: str | list[str] | None = None,
+        converse: bool = True,
+    ) -> None:
+        """`decision` is the answer to a decision question, or the answers to several in turn:
+        None picks the recommendation, and "Stop" stops the run."""
+        self.decisions = [decision] if isinstance(decision, str) else list(decision or [])
+        self.converse = converse
         self.resume = resume
         self.fix = fix
         self.push = push
-        self.asked: list[Ask] = []
+        self.asked: list[Ask | Chat] = []
         self.messages: list[Message] = []
+
+    @property
+    def can_converse(self) -> bool:
+        return self.converse
 
     async def report(self, event: Event) -> None:
         if isinstance(event, Message):
             self.messages.append(event)
 
     async def ask(self, question: Question) -> Answer:
-        assert isinstance(question, Ask)
+        assert isinstance(question, Ask | Chat)
         self.asked.append(question)
+        if isinstance(question, Chat):
+            return Answer(values=("Use disk",), other=True)
+        if DECISION in question.tags:
+            return Answer(values=(self.decisions.pop(0) if self.decisions else question.default,))
         if question.text.endswith("Continue it?"):
             return Answer(values=(self.resume,))
         if question.text.endswith("Continue with fixing?"):
@@ -122,6 +160,9 @@ class Project:
         self.steps: list[Callable[[Path], object]] = []
         self.verdicts: list[bool] = []
         self.review_answer = "## Non-blocking\n"
+        self.implementation_answers: list[str] = []
+        self.review_answers: list[str] = []
+        self.body = BODY
 
         github = MagicMock(spec=Github)
         github.slug = "Folt-CLI/fugue"
@@ -129,7 +170,12 @@ class Project:
         github.config = MagicMock(project=1)
         github.config.token.get_secret_value.return_value = "token"
         github.issue = SimpleNamespace(
-            get=AsyncMock(return_value=ticket(UNIT, "Task")),
+            get=AsyncMock(
+                side_effect=lambda number: ticket(UNIT, "Task").model_copy(
+                    update={"body": self.body}
+                )
+            ),
+            edit=AsyncMock(side_effect=self._edit),
             blocked_by=AsyncMock(return_value=[]),
             parent=AsyncMock(side_effect=lambda number: self.parent),
         )
@@ -188,6 +234,10 @@ class Project:
             id=1, kind="issue", title="Ticket", fields={"Status": self.status, "Size": "S"}
         )
 
+    def _edit(self, number: int, *, body: str) -> Ticket:
+        self.body = body
+        return ticket(UNIT, "Task").model_copy(update={"body": body})
+
     def _set(self, number: int, field: str, to: str) -> FieldChange:
         if number == UNIT:
             self.status = to
@@ -227,7 +277,7 @@ class Project:
         if job.role is Role.IMPLEMENTATION:
             if self.steps:
                 self.steps.pop(0)(job.cwd)
-            return "done"
+            return self.implementation_answers.pop(0) if self.implementation_answers else "done"
         blocked = self.verdicts.pop(0) if self.verdicts else False
         thread = ReviewThread(
             id="thread-1",
@@ -237,7 +287,7 @@ class Project:
             comments=(ThreadComment(id=1, author="reviewer", body=FINDING),),
         )
         self.threads = [thread]
-        return self.review_answer
+        return self.review_answers.pop(0) if self.review_answers else self.review_answer
 
 
 def add(name: str, **kwargs: Any) -> Callable[[Path], str]:
@@ -647,6 +697,7 @@ def test_not_permission(project: Project) -> None:
 
     (question,) = developer.asked
     assert question.text.endswith("Continue it?")
+    assert isinstance(question, Ask)
     assert question.options == ("yes", "no")
     assert question.default == "no"
     assert question.tags == ()
@@ -683,3 +734,266 @@ def test_other_status(project: Project) -> None:
         project.run(developer)
 
     assert developer.asked == []
+
+
+def test_implementation_decision_asks(project: Project) -> None:
+    project.implementation_answers = [DECISION_BLOCK]
+    project.steps = [add("first.txt"), add("second.txt")]
+    developer = Developer()
+
+    result = project.run(developer)
+
+    first, second = project.inputs(Role.IMPLEMENTATION)
+    assert "# Fix this" not in first
+    assert "Decision: Which storage?\nAnswer: Disk" in second
+    assert "# Fix this" in second
+    assert result.status == project.config.done_status
+    assert project.remote_head() == project.local_head()
+
+
+def test_implementation_decision_not_pushed(project: Project) -> None:
+    project.implementation_answers = [DECISION_BLOCK]
+    project.steps = [add("first.txt")]
+
+    with pytest.raises(FlowStopped):
+        project.run(Developer(decision="Stop"))
+
+    assert project.pull is None
+    with pytest.raises(KeyError):
+        project.remote_head()
+    assert project.local_head() != str(project.origin.lookup_reference("refs/heads/develop").target)
+
+
+def test_implementation_decision_keeps_commits(project: Project) -> None:
+    project.implementation_answers = [DECISION_BLOCK]
+    first = ""
+
+    def commit_first(path: Path) -> None:
+        nonlocal first
+        first = commit_file(path, "first.txt")
+
+    project.steps = [commit_first, add("second.txt")]
+
+    project.run(Developer())
+
+    repo = pygit2.Repository(str(project.worktree))
+    assert repo.descendant_of(repo.head.target, pygit2.Oid(hex=first))
+    (review,) = project.inputs(Role.REVIEWER)
+    assert "+first.txt" in review
+
+
+def test_implementation_no_decision(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    developer = Developer()
+
+    result = project.run(developer)
+
+    assert result.status == project.config.done_status
+    assert project.remote_head() == project.local_head()
+    assert len(project.inputs(Role.REVIEWER)) == 1
+    assert not [question for question in developer.asked if DECISION in question.tags]
+
+
+def test_implementation_decision_keep_code(project: Project) -> None:
+    project.implementation_answers = [DECISION_BLOCK]
+    project.steps = [add("first.txt")]
+
+    result = project.run(Developer(decision="Memory"))
+
+    assert len(project.inputs(Role.IMPLEMENTATION)) == 2
+    assert result.status == project.config.done_status
+    assert project.remote_head() == project.local_head()
+
+
+def test_implementation_prompt_decision() -> None:
+    prompt = Prompts().agent(Role.IMPLEMENTATION)
+
+    assert "## Needs a decision" in prompt
+    assert "Decisions table" in prompt
+    assert "re-sizing" not in prompt
+
+
+REVIEW_DECISION = "## Blocking\n\n- `first.txt:1`: the table is never closed\n\n" + DECISION_BLOCK
+
+
+def test_review_decision_with_findings(project: Project) -> None:
+    project.steps = [add("first.txt"), add("second.txt")]
+    project.verdicts = [True, False]
+    project.review_answers = [REVIEW_DECISION]
+    developer = Developer()
+
+    project.run(developer)
+
+    _, second = project.inputs(Role.IMPLEMENTATION)
+    assert "Answer: Disk" in second
+    assert FINDING in second
+    assert not [q for q in developer.asked if q.text.endswith("Continue with fixing?")]
+
+
+def test_review_decision_not_posted(project: Project) -> None:
+    project.steps = [add("first.txt"), add("second.txt")]
+    project.verdicts = [True, False]
+    project.review_answers = [REVIEW_DECISION]
+
+    project.run(Developer())
+
+    project.github.pr.edit.assert_not_awaited()
+    assert project.pull is not None and "Which storage?" not in project.pull.body
+    for call in project.github.issue.edit.await_args_list:
+        body = call.kwargs["body"]
+        assert all(
+            "Which storage?" not in line or line.startswith("|") for line in body.split("\n")
+        )
+
+
+def test_review_decision_only(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    project.verdicts = [False]
+    project.review_answers = [DECISION_BLOCK]
+
+    with pytest.raises(FlowStopped):
+        project.run(Developer(decision="Stop"))
+
+    assert project.status == project.config.review_status
+    done = [
+        call
+        for call in project.github.project.set.await_args_list
+        if call.args[2:] == (project.config.done_status,)
+    ]
+    assert done == []
+
+
+def test_review_no_decision(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    developer = Developer()
+
+    result = project.run(developer)
+
+    assert result.status == project.config.done_status
+    assert not [q for q in developer.asked if DECISION in q.tags]
+
+
+def test_review_blocking_no_decision(project: Project) -> None:
+    stop_at_review(project)
+
+    assert project.status == project.config.review_status
+
+
+def test_review_decision_malformed(project: Project) -> None:
+    project.steps = [add("first.txt"), add("second.txt")]
+    project.verdicts = [False, False]
+    project.review_answers = [
+        "## Needs a decision\n\n**Question:** Which storage?\n\n**Choices:**\n1. Memory\n"
+    ]
+    developer = Developer()
+
+    project.run(developer)
+
+    (chat,) = [q for q in developer.asked if isinstance(q, Chat)]
+    assert chat.tags == (DECISION,)
+    assert "Answer: Use disk" in project.inputs(Role.IMPLEMENTATION)[1]
+
+
+def test_reviewer_prompt_decision() -> None:
+    prompts = Prompts()
+    prompt = prompts.agent(Role.REVIEWER)
+    assert "## Needs a decision" in prompt
+    assert "never call `approve`" in prompt or "Never call `approve`" in prompt
+    assert prompts.review_response().missing("## Blocking\n\nNone.\n") == []
+    assert prompts.review_response().missing(REVIEW_DECISION) == []
+
+
+def leave_pending(project: Project, *questions: str) -> None:
+    """A first run that commits and stops before any push, and decisions left `Pending` on the
+    unit's ticket, as a run that stopped at them would leave them."""
+    stop_before_push(project)
+    table = DecisionTable(project.github)
+    for question in questions:
+        raised = Decision.make(question, ("Memory", "Disk"), "Disk", "It survives.", None, "block")
+        asyncio.run(table.write_pending(UNIT, raised))
+
+
+def decision_questions(developer: Developer) -> list[str]:
+    return [question.text for question in developer.asked if DECISION in question.tags]
+
+
+def test_continue_one_pending(project: Project) -> None:
+    leave_pending(project, "Which storage?")
+    project.steps = [add("second.txt")]
+    developer = Developer()
+
+    project.run(developer)
+
+    texts = [question.text for question in developer.asked]
+    assert texts[0].endswith("Continue it?")
+    assert decision_questions(developer) == ["Which storage?"]
+    assert not any(
+        "Implement the change" in text for text in texts[: texts.index("Which storage?")]
+    )
+    (implementation,) = project.inputs(Role.IMPLEMENTATION)
+    assert "# Fix this\n\nDecision: Which storage?\nAnswer: Disk" in implementation
+    assert "| Answered (recommended) | Disk |" in project.body
+
+
+def test_continue_two_pending(project: Project) -> None:
+    leave_pending(project, "First?", "Second?")
+    project.steps = [add("second.txt")]
+    developer = Developer()
+
+    project.run(developer)
+
+    assert decision_questions(developer) == ["First?", "Second?"]
+    (implementation,) = project.inputs(Role.IMPLEMENTATION)
+    assert "Decision: First?" in implementation and "Decision: Second?" in implementation
+    assert project.body.count("| Answered (recommended) |") == 2
+
+
+def test_continue_stop_middle(project: Project) -> None:
+    leave_pending(project, "First?", "Second?")
+    project.steps = [add("second.txt")]
+
+    with pytest.raises(FlowStopped):
+        project.run(Developer(decision=["Disk", "Stop"]))
+
+    assert project.inputs(Role.IMPLEMENTATION) == []
+    assert project.body.count("| Answered (recommended) |") == 1
+    assert project.body.count("| Pending |") == 1
+    assert project.status == project.config.started_status
+
+
+def test_continue_no_person(project: Project) -> None:
+    leave_pending(project, "Which storage?")
+    developer = Developer(converse=False)
+
+    with pytest.raises(FlowStopped):
+        project.run(developer)
+
+    assert project.jobs == []
+    assert decision_questions(developer) == []
+    text = developer.messages[-1].text
+    assert "Decision for the developer" in text and "fugue work 5" in text
+    assert "| Pending |" in project.body
+
+
+def test_continue_killed_while_asking(project: Project) -> None:
+    leave_pending(project, "Which storage?")
+    with pytest.raises(FlowStopped):
+        project.run(Developer(decision="Stop"))
+    project.steps = [add("second.txt")]
+    developer = Developer()
+
+    project.run(developer)
+
+    assert decision_questions(developer) == ["Which storage?"]
+    assert project.body.count("Which storage?") == 1
+
+
+def test_continue_no_pending(project: Project) -> None:
+    stop_before_push(project)
+    project.steps = [add("second.txt")]
+    developer = Developer()
+
+    project.run(developer)
+
+    assert decision_questions(developer) == []
+    assert project.status == project.config.done_status
