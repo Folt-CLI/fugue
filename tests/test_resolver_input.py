@@ -6,6 +6,7 @@ import pygit2
 import pytest
 from test_merge_base import add_commit
 
+from fugue.core.flow import TicketContext
 from fugue.core.gitops import Commits
 from fugue.core.work.delivery.resolver_input import ResolverInput
 
@@ -66,7 +67,7 @@ def test_other_files_left_out(conflict: pygit2.Repository) -> None:
 
 
 def test_no_ticket_text(conflict: pygit2.Repository) -> None:
-    assert tuple(inspect.signature(ResolverInput.gather).parameters) == ("commits", "base", "files")
+    assert "ticket" not in inspect.signature(ResolverInput.gather).parameters
     rendered = gather(conflict).render()
     assert "Ticket" not in rendered
 
@@ -110,3 +111,12 @@ def test_merge_commit_on_branch(repo: pygit2.Repository) -> None:
     assert merge.subject == "Changed file"
     assert "-branch\n" in merge.diff
     assert "+merged\n" in merge.diff
+
+
+def test_context_rendered() -> None:
+    context = TicketContext(extracts={4: "Summary\n\n1. Keep approvals."}, unreadable=(19,))
+    rendered = ResolverInput(("a.txt",), (), (), context=context).render()
+
+    assert "# Tickets you asked for" in rendered
+    assert "# Ticket #4\n\nSummary\n\n1. Keep approvals." in rendered
+    assert "#19 could not be read" in rendered

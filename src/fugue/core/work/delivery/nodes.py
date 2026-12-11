@@ -21,6 +21,7 @@ from fugue.core.flow import (
     MergeApprovedHead,
     MergeBase,
     Naming,
+    ReadContext,
     ReadTicket,
     Step,
     UnitsCheck,
@@ -28,7 +29,7 @@ from fugue.core.flow import (
 from fugue.core.gitops import Commits
 from fugue.core.reporting import Message, PullRequestReady
 from fugue.core.work.config import WorkConfig
-from fugue.core.work.delivery.resolution import Outcome
+from fugue.core.work.delivery.resolution import Outcome, Resolution
 from fugue.core.work.delivery.resolver_input import ResolverInput
 from fugue.core.work.delivery.state import DeliveryState
 from fugue.core.work.result import WorkResult
@@ -208,6 +209,8 @@ class MergeBaseNode(DeliveryStep):
         )
         state.worktree = result.worktree
         state.conflicted = result.conflicted
+        state.context_fetched = False
+        state.context = None
         return result.worktree.branch
 
     async def run(self, ctx: Context) -> ResolveConflictsNode:
@@ -224,11 +227,13 @@ class ResolveConflictsNode(DeliveryStep):
         assert worktree is not None and state.resolver is not None
         state.resolver_runs += 1
         commits = Commits(worktree.path)
-        context = await ResolverInput.gather(commits, worktree.base, state.conflicted)
+        resolver_input = await ResolverInput.gather(
+            commits, worktree.base, state.conflicted, context=state.context
+        )
         before = await commits.head()
         try:
             state.resolution = await state.resolver.run(
-                worktree, context.render(), state.resolver_runs, deps.reporter
+                worktree, resolver_input.render(), state.resolver_runs, deps.reporter
             )
         finally:
             if await commits.head() != before:
@@ -239,17 +244,44 @@ class ResolveConflictsNode(DeliveryStep):
             )
         return state.resolution.outcome.value
 
-    async def run(self, ctx: Context) -> End[WorkResult]:
+    async def run(self, ctx: Context) -> FetchContextNode | End[WorkResult]:
         await self.execute(ctx)
-        resolution = ctx.state.resolution
+        state = ctx.state
+        resolution = state.resolution
         assert resolution is not None
-        match resolution.outcome:
-            case Outcome.RESOLVED:
-                raise FlowError("The next step for resolved conflicts is not implemented")
-            case Outcome.NEEDS_DECISION:
-                raise FlowError("The next step for a resolver decision is not implemented")
-            case _:
-                raise FlowError("The next step for resolver context is not implemented")
+        if resolution.outcome is Outcome.NEEDS_CONTEXT:
+            if not state.context_fetched:
+                return FetchContextNode()
+            resolution = state.resolution = Resolution(
+                outcome=Outcome.NEEDS_DECISION, decision=resolution.as_decision()
+            )
+        if resolution.outcome is Outcome.NEEDS_DECISION:
+            assert resolution.decision is not None
+            raise FlowError(
+                "The next step for a resolver decision is not implemented\n\n"
+                f"{resolution.decision.body}"
+            )
+        raise FlowError("The next step for resolved conflicts is not implemented")
+
+
+@dataclass
+class FetchContextNode(DeliveryStep):
+    name = "Fetch the tickets for the resolver"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return ReadContext.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        assert state.resolution is not None
+        tickets = state.resolution.tickets
+        state.context = await ReadContext(deps.github, deps.reporter).perform(tickets)
+        state.context_fetched = True
+        return ", ".join(f"#{number}" for number in tickets)
+
+    async def run(self, ctx: Context) -> ResolveConflictsNode:
+        await self.execute(ctx)
+        return ResolveConflictsNode()
 
 
 @dataclass

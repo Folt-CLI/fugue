@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from fugue.core.flow import TicketContext
 from fugue.core.gitops.commits import Commits, SideCommit
 
 
@@ -11,11 +12,19 @@ class ResolverInput:
     files: tuple[str, ...]
     ours: tuple[SideCommit, ...]
     theirs: tuple[SideCommit, ...]
+    context: TicketContext | None = None
 
     @classmethod
-    async def gather(cls, commits: Commits, base: str, files: Sequence[str]) -> "ResolverInput":
+    async def gather(
+        cls,
+        commits: Commits,
+        base: str,
+        files: Sequence[str],
+        *,
+        context: TicketContext | None = None,
+    ) -> "ResolverInput":
         ours, theirs = await commits.sides(base, files)
-        return cls(tuple(files), tuple(ours), tuple(theirs))
+        return cls(tuple(files), tuple(ours), tuple(theirs), context)
 
     def render(self) -> str:
         files = "\n".join(f"- {path}" for path in self.files) or "No conflicted files"
@@ -30,4 +39,9 @@ class ResolverInput:
                     sections.append(commit.body)
                 diff = commit.diff.rstrip("\n")
                 sections.append(f"```diff\n{diff}\n```")
+        if self.context is not None:
+            sections.append("# Tickets you asked for")
+            for number, extract in self.context.extracts.items():
+                sections.append(f"# Ticket #{number}\n\n{extract or 'no Summary or constraints'}")
+            sections.extend(f"#{number} could not be read" for number in self.context.unreadable)
         return "\n\n".join(sections)

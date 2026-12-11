@@ -61,3 +61,21 @@ def test_malformed_decision() -> None:
 
 def test_repeated_outcome_failed() -> None:
     assert Resolution.parse("## Resolved\n\n## Resolved").outcome is Outcome.FAILED
+
+
+def test_as_decision() -> None:
+    result = Resolution.parse("## Needs context\n\n- #12\n- #7").as_decision()
+
+    assert not result.malformed
+    assert result.question == (
+        "The resolver asked for the tickets #12, #7 again after Fugue had read the tickets "
+        "it first named. What should it do?"
+    )
+    assert result.choices == (
+        "Resolve with the context it already has",
+        "Stop and leave the conflict to the developer",
+    )
+    assert result.recommended == result.choices[0]
+    assert result.constraint is None
+    assert result.question in result.body
+    assert all(choice in result.body for choice in result.choices)

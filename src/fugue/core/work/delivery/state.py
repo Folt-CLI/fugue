@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from fugue.core.flow import DeliveryKind, ReadyToMerge, UnitsCheck, WorktreeState
+from fugue.core.flow import DeliveryKind, ReadyToMerge, TicketContext, UnitsCheck, WorktreeState
 from fugue.core.gitops import BranchLock
 from fugue.core.work.delivery.resolution import Resolution
 from fugue.core.work.delivery.resolver import Resolver
@@ -23,3 +23,5 @@ class DeliveryState(WorktreeState):
     resolver: Resolver | None = None
     resolution: Resolution | None = None
     resolver_runs: int = 0
+    context_fetched: bool = False
+    context: TicketContext | None = None

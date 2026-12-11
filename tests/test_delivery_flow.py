@@ -11,6 +11,7 @@ import pytest
 from githubkit.exception import RequestTimeout
 from httpx2 import ReadTimeout, Request
 from test_merge_base import add_commit, setup_origin
+from test_resolution import DECISION
 from typer.testing import CliRunner
 
 from fugue.cli.app import app
@@ -307,6 +308,54 @@ def test_resolver_error_leaves_merge_in_progress(conflicting_delivery: Delivery)
     repo = pygit2.Repository(str(adapter.sessions[0].job.cwd))
     assert repo.state() == pygit2.enums.RepositoryState.MERGE
     assert str(repo.head.target) == conflicting_delivery.pull.sha
+
+
+def test_context_fetched_once(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    delivery.tickets[FIRST] = delivery.tickets[FIRST].model_copy(
+        update={"body": "## Summary\n\nUse the old behavior.\n\n## Details\n\nKeep private."}
+    )
+    answers = iter((f"## Needs context\n\n- #{FIRST}\n- #{FIRST}", "## Resolved"))
+    adapter = FakeAdapter(lambda job, count, message: next(answers))
+    developer = Developer()
+
+    with pytest.raises(FlowError, match="next step for resolved conflicts"):
+        delivery.run(developer, resolver=sdk_resolver(adapter))
+
+    first, second = [session.job for session in adapter.sessions]
+    assert first.name == "resolver"
+    assert second.name == "resolver 2"
+    assert "# Tickets you asked for" not in first.input
+    assert f"# Ticket #{FIRST}\n\nUse the old behavior." in second.input
+    assert "Keep private." not in second.input
+    assert delivery.github.issue.get.await_args_list == [call(M), call(FIRST)]
+    assert APPROVAL not in developer.questions
+
+
+def test_second_context_request_becomes_decision(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    answers = iter((f"## Needs context\n\n- #{FIRST}", f"## Needs context\n\n- #{SECOND}"))
+    adapter = FakeAdapter(lambda job, count, message: next(answers))
+
+    with pytest.raises(FlowError, match="next step for a resolver decision") as raised:
+        delivery.run(Developer(), resolver=sdk_resolver(adapter))
+
+    assert f"The resolver asked for the tickets #{SECOND} again" in str(raised.value)
+    assert delivery.github.issue.get.await_args_list == [call(M), call(FIRST)]
+    assert len(adapter.sessions) == 2
+
+
+def test_fetch_then_decision(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    answers = iter((f"## Needs context\n\n- #{FIRST}", DECISION))
+    adapter = FakeAdapter(lambda job, count, message: next(answers))
+
+    with pytest.raises(FlowError, match="next step for a resolver decision") as raised:
+        delivery.run(Developer(), resolver=sdk_resolver(adapter))
+
+    assert "Which behavior should the merge preserve?" in str(raised.value)
+    assert delivery.github.issue.get.await_args_list == [call(M), call(FIRST)]
+    assert f"# Ticket #{FIRST}" in adapter.sessions[1].job.input
 
 
 def test_merge_command_auto_asks_approval(merge_cli: CliRunner, delivery: Delivery) -> None:

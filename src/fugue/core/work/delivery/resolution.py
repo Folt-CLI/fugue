@@ -38,3 +38,23 @@ class Resolution(BaseModel):
                 return cls(outcome=Outcome.NEEDS_CONTEXT, tickets=tickets)
             return cls(outcome=Outcome.FAILED)
         return cls(outcome=Outcome.NEEDS_DECISION, decision=Decision.parse(message))
+
+    def as_decision(self) -> Decision:
+        tickets = ", ".join(f"#{number}" for number in self.tickets)
+        question = (
+            f"The resolver asked for the tickets {tickets} again after Fugue had read the tickets "
+            "it first named. What should it do?"
+        )
+        choices = (
+            "Resolve with the context it already has",
+            "Stop and leave the conflict to the developer",
+        )
+        body = f"{question}\n\n1. {choices[0]}\n2. {choices[1]}"
+        return Decision.make(
+            question=question,
+            choices=choices,
+            recommended=choices[0],
+            reason="Fugue fetches ticket context once per resolution.",
+            constraint=None,
+            body=body,
+        )
