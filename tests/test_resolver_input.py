@@ -121,6 +121,19 @@ def test_merge_commit_on_branch(repo: pygit2.Repository) -> None:
     assert "+merged\n" in merge.diff
 
 
+def test_multiple_merge_bases_are_excluded_from_both_sides(repo: pygit2.Repository) -> None:
+    common = add_commit(repo, OURS, [], "Common", {"a.txt": b"common\n"})
+    left = add_commit(repo, OURS, [common], "Shared left", {"a.txt": b"left\n"})
+    right = add_commit(repo, THEIRS, [common], "Shared right", {"a.txt": b"right\n"})
+    add_commit(repo, OURS, [left, right], "Branch merge", {"a.txt": b"branch\n"})
+    add_commit(repo, THEIRS, [right, left], "Base merge", {"a.txt": b"base\n"})
+
+    result = gather(repo)
+
+    assert [commit.subject for commit in result.ours] == ["Branch merge"]
+    assert [commit.subject for commit in result.theirs] == ["Base merge"]
+
+
 def test_merged_unrelated_root_is_diffed_against_empty_tree(repo: pygit2.Repository) -> None:
     common = add_commit(repo, OURS, [], "Common", {})
     topic = add_commit(

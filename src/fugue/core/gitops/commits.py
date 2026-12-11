@@ -125,7 +125,7 @@ class Commits:
     async def sides(
         self, base: str, files: Sequence[str]
     ) -> tuple[list[SideCommit], list[SideCommit]]:
-        """The branch and base histories since their merge base, restricted to these paths."""
+        """The commits unique to each side, restricted to these paths."""
         return await asyncio.to_thread(self._sides, base, frozenset(files))
 
     def writable_git_paths(self, branch: str) -> tuple[Path, ...]:
@@ -206,22 +206,21 @@ class Commits:
             if merge_heads
             else repo.lookup_reference(f"refs/remotes/origin/{base}").peel(pygit2.Commit).id
         )
-        ancestor = repo.merge_base(head.id, target)
-        if ancestor is None:
+        if repo.merge_base(head.id, target) is None:
             raise RepositoryError(
                 f"{repo.head.shorthand} has no history in common with origin/{base}"
             )
         return (
-            self._side_commits(repo, head.id, ancestor, files),
-            self._side_commits(repo, target, ancestor, files),
+            self._side_commits(repo, head.id, target, files),
+            self._side_commits(repo, target, head.id, files),
         )
 
     @staticmethod
     def _side_commits(
-        repo: pygit2.Repository, tip: pygit2.Oid, ancestor: pygit2.Oid, files: frozenset[str]
+        repo: pygit2.Repository, tip: pygit2.Oid, opposite: pygit2.Oid, files: frozenset[str]
     ) -> list[SideCommit]:
         walker = repo.walk(tip, pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.REVERSE)
-        walker.hide(ancestor)
+        walker.hide(opposite)
         found = []
         for commit in walker:
             parents = commit.parents
