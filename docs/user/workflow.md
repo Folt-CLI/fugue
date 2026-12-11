@@ -251,6 +251,36 @@ Yes goes on from the implementation, without a new plan:
 - The commit check and the review cover all of the unit's commits, including those of earlier runs. Commits of other units on the same M branch are left out.
 - A local branch with commits that origin does not have is kept as it is, and the next push sends them. On an M branch this includes another unit's unpushed commits. A branch that has diverged from origin is refused, and so is a pushed branch whose worktree has uncommitted changes.
 
+Decisions still pending on the unit's ticket are asked right after `Continue it?`, before the implementation. See [When an agent needs a decision](#when-an-agent-needs-a-decision).
+
+## When an agent needs a decision
+
+The implementation agent or the reviewer may end with a decision instead of deciding. A reviewer that asks for one never approves, and the decision is never posted on the pull request. Commits made before it stay on the branch and are not pushed in that round.
+
+- The question shows the agent's choices with its recommendation preselected, plus `Write an answer` and `Stop`. If the agent's decision block is malformed, the question shows the agent's own text and takes a written answer only.
+- It is asked only at the screen or in a terminal. Automatic mode (`--auto`), piped input, `--headless` without a terminal and orchestrators never answer it.
+- The unit's ticket gets a row in its Decisions table, `Pending` before the question and filled in after the answer, with whether it was the recommendation. When the decision names a constraint, the answer is also added under that constraint of the M as `Changed on <date> during #<unit>: <answer>`. The constraint's number and text do not change. A unit with no M is recorded on the unit only. The unit's status does not change.
+- After the answer, the run goes back to the implementation, which reads the decision in the ticket and in its feedback.
+- If the decision cannot be written to the ticket, the run stops with the decision printed and an error saying it is not on the ticket. A failed write of the answer or of the M's note is a warning, and the answer still reaches the implementation.
+
+With no person present, such as under an orchestrator or with no terminal, the run prints the decision and stops with everything kept:
+
+```text
+Decision for the developer
+
+Which cache should the lookup use?
+
+1. In memory
+2. On disk
+
+Recommended: In memory. It is simpler.
+Constraint: C2
+
+Answer it by running `fugue work 42` in a terminal.
+```
+
+To answer it, run `fugue work <N>` in a terminal. Fugue asks `Continue it?` and then each pending decision, oldest first, before any agent runs. Choosing `Stop` keeps the decision pending.
+
 ## Run an M in batches
 
 ```sh
