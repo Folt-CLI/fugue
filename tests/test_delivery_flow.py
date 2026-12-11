@@ -10,18 +10,20 @@ import pygit2
 import pytest
 from githubkit.exception import RequestTimeout
 from httpx2 import ReadTimeout, Request
-from test_merge_base import setup_origin
+from test_merge_base import add_commit, setup_origin
 from typer.testing import CliRunner
 
 from fugue.cli.app import app
 from fugue.cli.tui import WorkApp
 from fugue.cli.tui.action import ActionWindow
+from fugue.core.agents import AgentRunner, FakeAdapter, Job, Prompts
 from fugue.core.github import Github
 from fugue.core.gitops import BranchLock, Repository
 from fugue.core.gitops.lock import LockHolder
 from fugue.core.reporting import Answer, Ask, Event, Message, Question, SilentReporter
 from fugue.core.work import DeliveryFlow, WorkConfig, WorkResult
-from fugue.errors import FlowError, FlowStopped, GitHubError
+from fugue.core.work.delivery.resolver import Resolver, SdkResolver
+from fugue.errors import AgentError, FlowError, FlowStopped, GitHubError
 from fugue.models import ProjectField, ProjectItem, ProjectOption, PullRequest, Ticket
 
 M = 273
@@ -186,9 +188,16 @@ class Delivery:
     def lock(self) -> BranchLock:
         return BranchLock(self.github.repository, f"feature/{M}-ticket-{M}")
 
-    def run(self, developer: Developer, *, number: int = M, auto: bool = False) -> WorkResult:
+    def run(
+        self,
+        developer: Developer,
+        *,
+        number: int = M,
+        auto: bool = False,
+        resolver: Resolver | None = None,
+    ) -> WorkResult:
         config = self.config.model_copy(update={"auto": auto})
-        return asyncio.run(DeliveryFlow(self.github, config).run(number, developer))
+        return asyncio.run(DeliveryFlow(self.github, config, resolver).run(number, developer))
 
     def assert_no_ticket_writes(self) -> None:
         self.github.project.set.assert_not_awaited()
@@ -224,17 +233,80 @@ def test_merge_command_delivers_m(merge_cli: CliRunner, delivery: Delivery) -> N
     delivery.github.pr.merge_at.assert_awaited_once_with(PULL, HEAD)
 
 
-def test_conflict_stops_before_approval(delivery: Delivery, tmp_path: Path) -> None:
+@pytest.fixture
+def conflicting_delivery(delivery: Delivery, tmp_path: Path) -> Delivery:
     ours, _ = setup_origin(tmp_path / "origin", tmp_path, delivery.pull.head)
     delivery.pull = delivery.pull.model_copy(update={"sha": str(ours), "mergeable": False})
     delivery.github.config.token = SimpleNamespace(get_secret_value=lambda: "")
+    return delivery
+
+
+def sdk_resolver(adapter: FakeAdapter) -> SdkResolver:
+    return SdkResolver(AgentRunner({"claude": adapter}), Prompts())
+
+
+def test_conflict_stops_before_approval(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
     developer = Developer()
+    adapter = FakeAdapter(["## Resolved"])
+    with pytest.raises(FlowError, match="next step for resolved conflicts"):
+        delivery.run(developer, resolver=sdk_resolver(adapter))
 
-    with pytest.raises(FlowError, match=r"a\.txt.*left unresolved"):
-        delivery.run(developer)
-
+    assert "a.txt" in adapter.sessions[0].job.input
     assert APPROVAL not in developer.questions
     delivery.github.pr.merge_at.assert_not_awaited()
+
+
+def test_resolver_leaves_no_commit(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+
+    def resolve(job: Job, count: int, message: str) -> str:
+        (job.cwd / "a.txt").write_text("resolved\n")
+        return "## Resolved"
+
+    adapter = FakeAdapter(resolve)
+    with pytest.raises(FlowError, match="next step for resolved conflicts"):
+        delivery.run(Developer(), resolver=sdk_resolver(adapter))
+
+    cwd = adapter.sessions[0].job.cwd
+    repo = pygit2.Repository(str(cwd))
+    assert str(repo.head.target) == delivery.pull.sha
+    assert repo.state() == pygit2.enums.RepositoryState.MERGE
+    assert (cwd / "a.txt").read_text() == "resolved\n"
+
+
+def test_resolver_commit_is_detected(conflicting_delivery: Delivery) -> None:
+    def commit(job: Job, count: int, message: str) -> str:
+        repo = pygit2.Repository(str(job.cwd))
+        head = repo.head.peel(pygit2.Commit)
+        add_commit(repo, "HEAD", [head.id, *repo.listall_mergeheads()], "Committed", {})
+        return "## Resolved"
+
+    adapter = FakeAdapter(commit)
+    with pytest.raises(FlowError, match="resolver changed the worktree head"):
+        conflicting_delivery.run(Developer(), resolver=sdk_resolver(adapter))
+
+
+def test_resolver_without_outcome_stops_delivery(conflicting_delivery: Delivery) -> None:
+    developer = Developer()
+    resolver = sdk_resolver(FakeAdapter(["The files were edited."]))
+    with pytest.raises(FlowError, match="The resolver must give one outcome"):
+        conflicting_delivery.run(developer, resolver=resolver)
+
+    assert APPROVAL not in developer.questions
+
+
+def test_resolver_error_leaves_merge_in_progress(conflicting_delivery: Delivery) -> None:
+    def fail(job: Job, count: int, message: str) -> str:
+        raise AgentError("resolver unavailable")
+
+    adapter = FakeAdapter(fail)
+    with pytest.raises(AgentError, match="resolver unavailable"):
+        conflicting_delivery.run(Developer(), resolver=sdk_resolver(adapter))
+
+    repo = pygit2.Repository(str(adapter.sessions[0].job.cwd))
+    assert repo.state() == pygit2.enums.RepositoryState.MERGE
+    assert str(repo.head.target) == conflicting_delivery.pull.sha
 
 
 def test_merge_command_auto_asks_approval(merge_cli: CliRunner, delivery: Delivery) -> None:

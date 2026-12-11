@@ -28,6 +28,16 @@ class Sections:
         return "".join(lines[start + 1 : end]).strip("\n")
 
     @classmethod
+    def count(cls, body: str, name: str) -> int:
+        """Count sections with this heading, ignoring fenced blocks."""
+        lines = body.splitlines(keepends=True)
+        count = 0
+        while (found := cls._find(lines, name)) is not None:
+            count += 1
+            lines = lines[found[2] :]
+        return count
+
+    @classmethod
     def put(cls, body: str, name: str, text: str) -> str:
         """The body with the section's text replaced. A section the body lacks is added at the
         end."""

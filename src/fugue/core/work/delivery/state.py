@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 
 from fugue.core.flow import DeliveryKind, ReadyToMerge, UnitsCheck, WorktreeState
 from fugue.core.gitops import BranchLock
+from fugue.core.work.delivery.resolution import Resolution
+from fugue.core.work.delivery.resolver import Resolver
 from fugue.models import PullRequest, Ticket
 
 
@@ -18,3 +20,6 @@ class DeliveryState(WorktreeState):
     ready: ReadyToMerge | None = None
     approved_sha: str | None = None
     conflicted: tuple[str, ...] = ()
+    resolver: Resolver | None = None
+    resolution: Resolution | None = None
+    resolver_runs: int = 0

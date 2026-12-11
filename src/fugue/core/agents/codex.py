@@ -278,7 +278,7 @@ class CodexAdapter(AgentAdapter):
                 }
                 for server in job.servers
             }
-        if job.role is Role.IMPLEMENTATION:
+        if job.role in (Role.IMPLEMENTATION, Role.RESOLVER):
             config["shell_environment_policy"] = {"set": {"GITHUB_TOKEN": "", "GH_TOKEN": ""}}
         if job.role is Role.CUSTOM:
             config.setdefault("sandbox_workspace_write", {})["network_access"] = False

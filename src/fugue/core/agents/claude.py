@@ -9,6 +9,7 @@ import json
 import os
 import re
 from collections.abc import Sequence
+from functools import partial
 from typing import Any, ClassVar, cast
 
 from claude_agent_sdk import (
@@ -226,6 +227,9 @@ class ClaudeAdapter(AgentAdapter):
     FORBIDDEN: ClassVar[re.Pattern[str]] = re.compile(r"\bgit\b[^;&|]*\bpush\b|(^|[;&|\s])gh\b")
     """What an agent that may write must never run: pushing is Fugue's job, and `gh` reaches
     GitHub with the person's own login."""
+    FORBIDDEN_RESOLVER: ClassVar[re.Pattern[str]] = re.compile(
+        r"\bgit\b[^;&|\n]*\b(?:commit|merge\b[^;&|\n]*--continue)\b"
+    )
     SETTINGS: ClassVar[str] = json.dumps({"attribution": {"commit": "", "pr": ""}})
     """No `Co-Authored-By` line on commits, and no footer on pull requests."""
 
@@ -274,6 +278,10 @@ class ClaudeAdapter(AgentAdapter):
             built_in = (*built_in, "WebSearch")
             allowed.append("WebSearch")
             hook = self._public_web_search(job)
+        elif writes and job.role is Role.RESOLVER:
+            hook = HookMatcher(
+                matcher="Bash", hooks=[partial(self._guard, resolver=True)], on_failure="block"
+            )
         elif writes:
             hook = HookMatcher(matcher="Bash", hooks=[self._guard])
         servers: dict[str, Any] = {}
@@ -346,19 +354,28 @@ class ClaudeAdapter(AgentAdapter):
         return HookMatcher(matcher="WebSearch", hooks=[guard], on_failure="block")
 
     async def _guard(
-        self, data: HookInput, tool_use_id: str | None, context: HookContext
+        self,
+        data: HookInput,
+        tool_use_id: str | None,
+        context: HookContext,
+        *,
+        resolver: bool = False,
     ) -> HookJSONOutput:
-        """Refuse a command that pushes or reaches GitHub."""
+        """Guard shell commands that write to Git or reach GitHub."""
         command = str((cast(dict[str, Any], data).get("tool_input") or {}).get("command", ""))
-        if self.FORBIDDEN.search(command):
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": "Pushing and GitHub are done by Fugue, not by you.",
-                }
+        if resolver and self.FORBIDDEN_RESOLVER.search(command):
+            reason = "Fugue commits the merge."
+        elif self.FORBIDDEN.search(command):
+            reason = "Pushing and GitHub are done by Fugue, not by you."
+        else:
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
             }
-        return {}
+        }
 
     @staticmethod
     def tool_server(tools: Sequence[Tool]) -> Any:

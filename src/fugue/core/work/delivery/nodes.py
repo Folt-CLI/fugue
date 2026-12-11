@@ -25,8 +25,11 @@ from fugue.core.flow import (
     Step,
     UnitsCheck,
 )
+from fugue.core.gitops import Commits
 from fugue.core.reporting import Message, PullRequestReady
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.delivery.resolution import Outcome
+from fugue.core.work.delivery.resolver_input import ResolverInput
 from fugue.core.work.delivery.state import DeliveryState
 from fugue.core.work.result import WorkResult
 from fugue.errors import FlowError, GitHubError
@@ -207,15 +210,46 @@ class MergeBaseNode(DeliveryStep):
         state.conflicted = result.conflicted
         return result.worktree.branch
 
+    async def run(self, ctx: Context) -> ResolveConflictsNode:
+        await self.execute(ctx)
+        return ResolveConflictsNode()
+
+
+@dataclass
+class ResolveConflictsNode(DeliveryStep):
+    name = "Resolve the conflicts"
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        worktree = state.worktree
+        assert worktree is not None and state.resolver is not None
+        state.resolver_runs += 1
+        commits = Commits(worktree.path)
+        context = await ResolverInput.gather(commits, worktree.base, state.conflicted)
+        before = await commits.head()
+        try:
+            state.resolution = await state.resolver.run(
+                worktree, context.render(), state.resolver_runs, deps.reporter
+            )
+        finally:
+            if await commits.head() != before:
+                raise FlowError(f"The resolver changed the worktree head in {worktree.path}")
+        if state.resolution.outcome is Outcome.FAILED:
+            raise FlowError(
+                "The resolver must give one outcome and name any tickets it needs for context"
+            )
+        return state.resolution.outcome.value
+
     async def run(self, ctx: Context) -> End[WorkResult]:
         await self.execute(ctx)
-        worktree = ctx.state.worktree
-        assert worktree is not None
-        files = ", ".join(ctx.state.conflicted) or "no conflicted files"
-        raise FlowError(
-            f"Merge of {worktree.base} into {worktree.branch} in {worktree.path} "
-            f"({files}) was left unresolved"
-        )
+        resolution = ctx.state.resolution
+        assert resolution is not None
+        match resolution.outcome:
+            case Outcome.RESOLVED:
+                raise FlowError("The next step for resolved conflicts is not implemented")
+            case Outcome.NEEDS_DECISION:
+                raise FlowError("The next step for a resolver decision is not implemented")
+            case _:
+                raise FlowError("The next step for resolver context is not implemented")
 
 
 @dataclass
