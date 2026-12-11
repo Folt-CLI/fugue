@@ -151,7 +151,16 @@ class Worktrees:
                 f"{branch} has commits that origin/{branch} does not have, or has diverged "
                 f"from it: push or sort them out in {path}, then run again"
             )
-        inside.checkout_tree(inside[remote.id])  # type: ignore[no-untyped-call]
+        try:
+            inside.checkout_tree(  # type: ignore[no-untyped-call]
+                inside[remote.id],
+                strategy=(
+                    pygit2.enums.CheckoutStrategy.RECREATE_MISSING
+                    | pygit2.enums.CheckoutStrategy.DONT_OVERWRITE_IGNORED
+                ),
+            )
+        except pygit2.GitError as error:
+            raise RepositoryError(f"could not fast-forward {branch} in {path}: {error}") from error
         inside.head.set_target(remote.id)
 
     def _move_branch(

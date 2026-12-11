@@ -140,6 +140,11 @@ def test_fast_forwards_existing_worktree_before_merge(tmp_path: Path, pull: Pull
     worktree = asyncio.run(
         Worktrees(repo).start(pull.head, pull.base, main / ".worktrees" / pull.head)
     )
+    exclude = main / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.write_text("local.txt\n")
+    local = worktree.path / "local.txt"
+    local.write_text("ignored local contents\n")
     origin = pygit2.Repository(str(tmp_path / "origin"))
     updated = add_commit(
         origin, f"refs/heads/{pull.head}", [ours], "Remote update", {"update.txt": b"update\n"}
@@ -151,3 +156,39 @@ def test_fast_forwards_existing_worktree_before_merge(tmp_path: Path, pull: Pull
     assert result.conflicted == ("a.txt",)
     assert asyncio.run(Commits(worktree.path).head()) == str(updated)
     assert (worktree.path / "update.txt").read_text() == "update\n"
+    assert local.read_text() == "ignored local contents\n"
+
+
+@pytest.mark.parametrize("incoming", ["base", "head"])
+@pytest.mark.parametrize("local_path", ["local.txt", "local.txt/keep.txt"])
+def test_ignored_file_is_preserved(
+    tmp_path: Path, pull: PullRequest, incoming: str, local_path: str
+) -> None:
+    main = tmp_path / "main"
+    ours, theirs = setup_origin(tmp_path / "origin", main, pull.head)
+    repo = Repository(root=main, owner="o", name="r")
+    worktree = asyncio.run(
+        Worktrees(repo).start(pull.head, pull.base, main / ".worktrees" / pull.head)
+    )
+    exclude = main / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.write_text("local.txt\n")
+    local = worktree.path / local_path
+    local.parent.mkdir(exist_ok=True)
+    local.write_text("ignored local contents\n")
+    inside = pygit2.Repository(str(worktree.path))
+    assert not inside.status()
+
+    branch, parent = (pull.base, theirs) if incoming == "base" else (pull.head, ours)
+    origin = pygit2.Repository(str(tmp_path / "origin"))
+    add_commit(
+        origin, f"refs/heads/{branch}", [parent], "Track local.txt", {"local.txt": b"incoming\n"}
+    )
+
+    with pytest.raises(RepositoryError, match="conflict"):
+        merge(main, pull)
+
+    assert local.read_text() == "ignored local contents\n"
+    assert inside.head.target == ours
+    assert inside.state() == pygit2.enums.RepositoryState.NONE
+    assert not inside.status()

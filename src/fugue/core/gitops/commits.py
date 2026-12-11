@@ -170,6 +170,20 @@ class Commits:
             raise RepositoryError(f"{self._path} already has a Git operation in progress")
         try:
             target = repo.lookup_reference(f"refs/remotes/origin/{base}").peel(pygit2.Commit)
+            # Repository.merge does not expose the checkout strategy.
+            if any(
+                status & pygit2.enums.FileStatus.IGNORED
+                for status in repo.status(ignored=True).values()
+            ):
+                preview = repo.merge_commits(repo.head.peel(pygit2.Commit), target)
+                repo.checkout_index(  # type: ignore[no-untyped-call]
+                    preview,
+                    strategy=(
+                        pygit2.enums.CheckoutStrategy.DRY_RUN
+                        | pygit2.enums.CheckoutStrategy.RECREATE_MISSING
+                        | pygit2.enums.CheckoutStrategy.DONT_OVERWRITE_IGNORED
+                    ),
+                )
             repo.merge(target.id)
             conflicts = repo.index.conflicts
             if conflicts is None:
