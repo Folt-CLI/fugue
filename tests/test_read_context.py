@@ -74,6 +74,22 @@ def test_extract_has_summary_and_constraints() -> None:
     }
 
 
+def test_extract_keeps_constraint_paragraphs() -> None:
+    body = BODY.replace(
+        "   Keep this continuation.",
+        "   Keep this continuation.\n\n   Reject unsigned releases.\n\n   Keep audit records.",
+    )
+    body = body.replace("Omit this prose.", "Omit this prose.\n\n   Omit this paragraph too.")
+
+    result = read(AsyncMock(return_value=ticket(3, body)), (3,))
+
+    assert result.extracts == {
+        3: f"{SUMMARY}\n\n1. Keep the old result.\n   Keep this continuation.\n\n"
+        "   Reject unsigned releases.\n\n   Keep audit records.\n"
+        "2. Preserve the branch history."
+    }
+
+
 @pytest.mark.parametrize("fence", ["```", "~~~", "````"])
 def test_fenced_examples_are_ignored(fence: str) -> None:
     example = f"{fence}markdown\n### Constraints\n\n1. Example only.\n{fence}"

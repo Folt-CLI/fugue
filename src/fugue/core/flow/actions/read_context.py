@@ -19,7 +19,7 @@ class TicketContext:
 
 class ReadContext(Action):
     PARTS = ("Read the named tickets",)
-    NUMBERED = re.compile(r"^\d+\.[ \t]+[^\n]+(?:\n[ \t]+\S[^\n]*)*", re.MULTILINE)
+    NUMBERED = re.compile(r"^\d+\.[ \t]+[^\n]+(?:\n(?:[ \t\r]*\n)*[ \t]+\S[^\n]*)*", re.MULTILINE)
 
     async def perform(self, numbers: Sequence[int]) -> TicketContext:
         extracts: dict[int, str] = {}
