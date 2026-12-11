@@ -171,9 +171,9 @@ a finding is rejected.
 Use `gh stack` from the [stacked pull request guide](stacked-prs.md). These
 commands require the `github/gh-stack` extension, gh >= 2.90.0 and Git >= 2.36.
 These commands are for working on this repository by hand. Fugue itself no
-longer uses `gh stack`: `fugue run` on a Question or Epic collects the children
-on a [feature branch](../../GLOSSARY.md#feature-branch) instead; see the
-[user workflow](../user/workflow.md#run-a-question-or-epic-on-a-feature-branch).
+longer uses `gh stack`: `fugue run` works an M's units in batches on the M's
+one branch and pull request instead; see the
+[user workflow](../user/workflow.md#run-an-m-in-batches).
 
 Supported native commands:
 

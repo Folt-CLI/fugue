@@ -31,7 +31,8 @@ class Job(BaseModel):
     plan agent saying a unit must be promoted. `writable` are folders outside `cwd` that a job
     with write access may also write to, such as the git data a commit in a worktree needs.
     `check` finds what is wrong with an answer beyond its template: it returns the problems, or
-    none. `servers` are tool servers started for the agent: Fugue's own tools, over MCP.
+    none. `retries` overrides the runner's limit for corrections. `servers` are tool servers
+    started for the agent: Fugue's own tools, over MCP.
     """
 
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
@@ -51,6 +52,7 @@ class Job(BaseModel):
     writable: tuple[Path, ...] = ()
     servers: tuple[McpServer, ...] = ()
     check: Callable[[str], list[str]] | None = None
+    retries: int | None = None
 
     def available_tools(self) -> tuple[Tool, ...]:
         """The tools currently offered to the agent."""

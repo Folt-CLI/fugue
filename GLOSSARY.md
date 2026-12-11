@@ -257,7 +257,7 @@ Status: decided.
 
 ### batch
 
-one `fugue run` invocation naming several tickets.
+up to `work.batch_size` eligible units of an M that one `fugue run` plans, builds, pushes, reviews and checks together; the next batch is picked only after this one is Done. Distinct from an analysis batch.
 
 Status: decided.
 

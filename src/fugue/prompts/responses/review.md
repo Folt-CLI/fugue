@@ -8,8 +8,8 @@
 
 <!-- optional -->
 
-- **Nit** `<path>:<line>`: <what is wrong, the current text and the exact new text.>
-- **Gap** `<path>:<line>`: <which case, what happens now, what should happen, and one or two example fixes.>
+- **Nit** (#<unit>) `<path>:<line>`: <what is wrong, the current text and the exact new text.>
+- **Gap** (#<unit>) `<path>:<line>`: <which case, what happens now, what should happen, and one or two example fixes.>
 
 ## Outside the change
 

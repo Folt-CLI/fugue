@@ -1,4 +1,4 @@
-"""The screen `fugue work` and `fugue merge` run in."""
+"""The screen for Fugue work, run and merge flows."""
 
 import asyncio
 from pathlib import Path
@@ -62,7 +62,7 @@ from fugue.core.reporting import (
     TicketRead,
     WorktreeReady,
 )
-from fugue.core.work import DeliveryFlow, Work, WorkResult
+from fugue.core.work import DeliveryFlow, RunFlow, Work, WorkResult
 from fugue.errors import FlowError, FlowStopped, FugueError
 
 PAGES: tuple[type[Window], ...] = (TicketWindow, StdoutWindow, StderrWindow, AiWindow, TalkWindow)
@@ -95,7 +95,7 @@ class WorkApp(App[None]):
         Binding("q", "quit", "Quit"),
     ]
 
-    def __init__(self, work: Work | DeliveryFlow, number: int) -> None:
+    def __init__(self, work: Work | DeliveryFlow | RunFlow, number: int) -> None:
         super().__init__()
         self._work = work
         self._number = number
@@ -131,6 +131,8 @@ class WorkApp(App[None]):
 
     def on_mount(self) -> None:
         command = "merge" if isinstance(self._work, DeliveryFlow) else "work"
+        if isinstance(self._work, RunFlow):
+            command = "run"
         self.title = f"fugue {command} #{self._number}"
         self.run_worker(self._run_until_closed(), exit_on_error=False)
 

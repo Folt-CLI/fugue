@@ -2,6 +2,7 @@ import asyncio
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -9,11 +10,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pygit2
 import pytest
+import typer
+from rich.console import Console
 
+from fugue.cli.reporter import RichReporter
 from fugue.core.agents import AgentRunner, Job, Prompts, Role
 from fugue.core.github import Github
 from fugue.core.gitops import Commits, Repository
-from fugue.core.reporting import Answer, Ask, Question, SilentReporter
+from fugue.core.reporting import Answer, Ask, Event, Message, Question, Reporter, SilentReporter
 from fugue.core.work import Work
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.result import WorkResult
@@ -73,6 +77,11 @@ class Developer(SilentReporter):
         self.fix = fix
         self.push = push
         self.asked: list[Ask] = []
+        self.messages: list[Message] = []
+
+    async def report(self, event: Event) -> None:
+        if isinstance(event, Message):
+            self.messages.append(event)
 
     async def ask(self, question: Question) -> Answer:
         assert isinstance(question, Ask)
@@ -112,6 +121,7 @@ class Project:
         self.jobs: list[Job] = []
         self.steps: list[Callable[[Path], object]] = []
         self.verdicts: list[bool] = []
+        self.review_answer = "## Non-blocking\n"
 
         github = MagicMock(spec=Github)
         github.slug = "Folt-CLI/fugue"
@@ -143,7 +153,7 @@ class Project:
         github.review = SimpleNamespace(threads=AsyncMock(side_effect=lambda number: self.threads))
         self.github = github
 
-    def run(self, developer: Developer, **config: Any) -> WorkResult:
+    def run(self, developer: Reporter, **config: Any) -> WorkResult:
         runner = MagicMock(spec=AgentRunner, run=AsyncMock(side_effect=self._agent))
         flow = Work(
             self.github,
@@ -227,7 +237,7 @@ class Project:
             comments=(ThreadComment(id=1, author="reviewer", body=FINDING),),
         )
         self.threads = [thread]
-        return "## Non-blocking\n"
+        return self.review_answer
 
 
 def add(name: str, **kwargs: Any) -> Callable[[Path], str]:
@@ -282,6 +292,50 @@ def test_stopped_at_fix(project: Project) -> None:
     assert "+second.txt" in review
     assert project.status == project.config.done_status
     assert project.remote_head() == project.local_head()
+
+
+def test_review_names_unit(project: Project) -> None:
+    project.steps = [add("first.txt")]
+
+    project.run(Developer())
+
+    (review,) = [job for job in project.jobs if job.role is Role.REVIEWER]
+    assert "Units under review: #5. Name one of them on every finding." in review.input
+    (server,) = review.servers
+    assert server.args[-2:] == ("--unit", "5")
+
+
+def test_non_blocking_reported(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    project.review_answer = "## Non-blocking\n\n- **Nit** `a.py:1`: typo."
+    developer = Developer()
+
+    project.run(developer)
+
+    assert any(
+        message.level == "warning"
+        and message.text
+        == "1 non-blocking findings to file later (filing them is not built yet):\n"
+        "- **Nit** (#5) `a.py:1`: typo."
+        for message in developer.messages
+    )
+
+
+def test_non_blocking_rendered_literally(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    project.steps = [add("first.txt")]
+    finding = "- **Nit** (#5) `app.py:1`: Replace the stray `[/bold]` tag."
+    project.review_answer = f"## Non-blocking\n\n{finding}"
+    monkeypatch.setattr(typer, "prompt", lambda *args, **kwargs: "yes")
+    output = StringIO()
+    reporter = RichReporter(Console(file=output, width=120))
+
+    result = project.run(reporter, headless=True)
+
+    assert result.status == project.config.done_status
+    assert (
+        f"1 non-blocking findings to file later (filing them is not built yet):\n{finding}\n"
+        in output.getvalue()
+    )
 
 
 def test_review_solution(project: Project) -> None:
@@ -398,6 +452,19 @@ def test_failed_checks(project: Project) -> None:
     assert project.status == project.config.done_status
 
 
+def test_cancelled_check_keeps_single_unit_behavior(project: Project) -> None:
+    project.steps = [add("first.txt")]
+    project.github.pr.checks.return_value = [
+        Check(name="CI", status="completed", conclusion="cancelled")
+    ]
+    developer = Developer()
+
+    project.run(developer)
+
+    assert not any(ask.text.endswith("Continue with fixing?") for ask in developer.asked)
+    assert project.status == project.config.done_status
+
+
 def stop_before_push(project: Project) -> None:
     """A first run that commits and stops before any push."""
     project.steps = [add("first.txt")]
@@ -468,6 +535,39 @@ def test_other_unit(project: Project) -> None:
     assert "other.txt" not in review
     project.github.pr.checks.assert_awaited_once_with(9, sha=other)
     assert project.status == project.config.done_status
+
+
+def test_findings_by_named_unit(project: Project) -> None:
+    project.parent = ticket(4, "Feature")
+    project.steps = [add("first.txt", tag="Feature")]
+    project.verdicts = [True]
+    with pytest.raises(FlowStopped):
+        project.run(Developer())
+    project.jobs.clear()
+    commit_file(project.worktree, "other.txt", unit=6, tag="Feature")
+    push(project.worktree, project.branch)
+    project.threads = [
+        ReviewThread(
+            id="other-unit",
+            resolved=False,
+            path="first.txt",
+            line=1,
+            comments=(ThreadComment(id=1, author="reviewer", body="**Blocking** (#6): a"),),
+        ),
+        ReviewThread(
+            id="this-unit",
+            resolved=False,
+            path="other.txt",
+            line=1,
+            comments=(ThreadComment(id=2, author="reviewer", body="**Blocking** (#5): b"),),
+        ),
+    ]
+
+    project.run(Developer())
+
+    (implementation,) = project.inputs(Role.IMPLEMENTATION)
+    assert "reviewer: **Blocking** (#5): b" in implementation
+    assert "reviewer: **Blocking** (#6): a" not in implementation
 
 
 def test_files_follow_renames(project: Project) -> None:

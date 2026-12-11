@@ -48,16 +48,13 @@ Pass the target repository explicitly when running outside its checkout:
 
 ```sh
 fugue setup config --repo-root /path/to/repository
-fugue run 47 --repo-root /path/to/repository
 ```
 
-These examples assume ticket 47 exists and is ready for the workflow. `run` can
-invoke providers, create a worktree, commit and push changes, and open a pull
-request. Read the ticket's scope and effective configuration first. The selected
-solution for a Size M or L ticket requires a developer decision. On a Question
-or Epic, `run` works the children on one feature branch and ends with one
-feature pull request to `develop` that waits for your approval; `--authorise`
-lets the run merge each green, reviewed child into the feature branch itself.
+`fugue run N` runs the units of M #N in batches. Run it from inside the target
+repository; it has no `--repo-root` option. It can invoke providers, create a
+worktree, commit and push changes, and open the M's pull request. Read the M's
+units and the effective configuration first. See
+[Run an M in batches](workflow.md#run-an-m-in-batches).
 
 ## Follow the run
 

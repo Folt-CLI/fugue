@@ -77,11 +77,9 @@ or status.
 
 ## Fugue and gh stack
 
-Fugue does not use `gh stack`. A `fugue run` of a Question or Epic delivers its
-children through one [feature branch](../../GLOSSARY.md#feature-branch) and a
-single feature pull request; see the
-[user workflow](../user/workflow.md#run-a-question-or-epic-on-a-feature-branch).
-A single ticket with an open blocker stops until the blocker merges. When
+Fugue does not use `gh stack`. `fugue run` works an M's units in batches on the
+M's one branch and pull request; see the
+[user workflow](../user/workflow.md#run-an-m-in-batches). When
 `gh stack` is unavailable for manual work here, install the required versions
 and extension or enable the feature for the repository; do not emulate a stack
 with chained plain pull request bases.

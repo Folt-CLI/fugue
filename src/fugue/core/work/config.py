@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from pydantic import PositiveInt
 from pydantic_settings import SettingsConfigDict
 
 from fugue.core.flow import FlowConfig
@@ -20,6 +21,7 @@ class WorkConfig(FlowConfig):
     FUGUE_WORK_CI_INTERVAL: how often to look at them, in seconds.
     FUGUE_WORK_CI_GRACE: how long to wait for the first check to appear before taking the
     repository to have none, in seconds.
+    FUGUE_WORK_BATCH_SIZE: the most units one batch of `fugue run` holds; default 4.
     FUGUE_WORK_AUTO, FUGUE_WORK_RECORD_RUNS and FUGUE_WORK_RUNS_DIR: see FlowConfig.
     FUGUE_WORK_HEADLESS: print progress as lines instead of using the screen.
     FUGUE_WORK_QUIET: show only the final line.
@@ -51,3 +53,4 @@ class WorkConfig(FlowConfig):
     ci_timeout: float = 1800.0
     ci_interval: float = 15.0
     ci_grace: float = 60.0
+    batch_size: PositiveInt = 4

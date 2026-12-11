@@ -22,10 +22,11 @@ fugue setup config
 ```
 
 After configuring the target repository and signing in to the required CLIs,
-start a ticket and inspect the returned run id:
+run M #47's units in batches from inside the target repository, then inspect
+the local runs:
 
 ```sh
-fugue run 47 --repo-root /path/to/repository
+fugue run 47
 fugue report runs 1 --repo-root /path/to/repository
 ```
 

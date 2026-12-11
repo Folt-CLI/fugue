@@ -1,5 +1,7 @@
 """Push an M's branch and open its pull request, or add a unit to the one that is open."""
 
+from collections.abc import Sequence
+
 from fugue.core.flow.actions.action import Action
 from fugue.core.flow.pull_body import PullBody
 from fugue.core.gitops import Commits
@@ -16,7 +18,14 @@ class OpenPullRequest(Action):
     )
 
     async def perform(
-        self, commits: Commits, *, branch: str, base: str, owner: Ticket, unit: Ticket
+        self,
+        commits: Commits,
+        *,
+        branch: str,
+        base: str,
+        owner: Ticket,
+        unit: Ticket,
+        more_units: Sequence[Ticket] = (),
     ) -> PullRequest:
         """Push `branch`, update its pull request and link `owner` in Development.
 
@@ -32,9 +41,13 @@ class OpenPullRequest(Action):
             pull = await self.github.pr.for_branch(branch)
         async with self.part(self.PARTS[2]) as part:
             if pull is None:
+                body = PullBody.empty(owner, unit)
+                if owner.number != unit.number:
+                    for extra in more_units:
+                        body = PullBody.with_unit(body, extra)
                 pull = await self.github.pr.create(
                     PullBody.title(owner),
-                    PullBody.empty(owner, unit),
+                    body,
                     head=branch,
                     base=base,
                 )
@@ -42,17 +55,24 @@ class OpenPullRequest(Action):
             elif owner.number == unit.number:
                 part.detail = f"#{pull.number} updated by the push"
             else:
-                body = PullBody.with_unit(pull.body, unit)
-                if body == pull.body:
+                body = pull.body
+                added = []
+                for listed_unit in (unit, *more_units):
+                    updated = PullBody.with_unit(body, listed_unit)
+                    if updated != body:
+                        added.append(f"#{listed_unit.number}")
+                        body = updated
+                if not added:
                     part.detail = f"#{pull.number} already lists it"
                 else:
                     try:
                         pull = await self.github.pr.edit(pull.number, body=body)
                         part.detail = f"#{pull.number} updated"
                     except Exception as error:
+                        numbers = ", ".join(added)
                         await self.reporter.report(
                             Message(
-                                text=f"Could not list #{unit.number} in the pull request: {error}",
+                                text=f"Could not list {numbers} in the pull request: {error}",
                                 level="warning",
                             )
                         )

@@ -36,7 +36,7 @@ class AgentRunner:
     The adapter is chosen by the job's role. The agent is reported as started and finished, and
     what it writes is passed on as it is written. When the job has a template and the answer
     does not follow it, the agent is told what is missing in the same session and asked for the
-    whole answer again, up to `RETRIES` times; after that the job fails.
+    whole answer again, up to the job's retry limit or `RETRIES` by default.
     """
 
     RETRIES = 3
@@ -104,16 +104,17 @@ class AgentRunner:
             await reporter.report(AgentStarted(agent=job.name, role=job.role.value))
             session = await adapter.open(job, thread.show)
             answer = await thread.answer(session, job.input)
-            for attempt in range(self.RETRIES + 1):
+            retries = self.RETRIES if job.retries is None else job.retries
+            for attempt in range(retries + 1):
                 problems = self._problems(job, answer)
                 if not problems:
                     failed = False
                     return answer
-                if attempt == self.RETRIES:
+                if attempt == retries:
                     raise AgentError(
                         f"the {job.name} agent's answer still does not follow "
                         f"{job.template.name if job.template else 'its template'} after "
-                        f"{self.RETRIES} tries: {'; '.join(problems)}"
+                        f"{retries} retries: {'; '.join(problems)}"
                     )
                 answer = await thread.answer(session, self._correction(problems))
             raise AssertionError("unreachable")  # the loop always returns or raises

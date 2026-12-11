@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict
 
 from fugue.errors import RepositoryError
 
+UNIT_TAG = re.compile(r"[^\[\n]*\[#(\d+)\]: ")
+
 
 class CommitInfo(BaseModel):
     """A commit as it is in the history: its id, its subject (the first line) and its body."""
@@ -87,6 +89,23 @@ class Commits:
         and those tagged for another ticket). With no `number`, every commit but a merge is the
         unit's. With no commit of the unit, the start is the head."""
         return await asyncio.to_thread(self._unit_range, base, number)
+
+    async def published(self, branch: str, base: str) -> str:
+        """The last commit of the branch that origin has: `origin/<branch>`, or where the branch
+        left `origin/<base>` when origin has no such branch."""
+        return await asyncio.to_thread(self._published, branch, base)
+
+    async def last_unit(
+        self, branch: str, base: str, path: str, line: int | None, units: Sequence[int]
+    ) -> int | None:
+        """Find the batch unit that last changed the line, or the file if the line has none."""
+        return await asyncio.to_thread(self._last_unit, branch, base, path, line, units)
+
+    async def removed_review_lines(
+        self, branch: str, base: str, anchors: set[tuple[str, int]]
+    ) -> set[tuple[str, int]]:
+        """Find requested lines that can only be anchored on the left of the pull request diff."""
+        return await asyncio.to_thread(self._removed_review_lines, branch, base, anchors)
 
     async def is_ancestor(self, base: str) -> bool:
         """Whether `base` is still part of the branch: false when the history before it was
@@ -176,7 +195,7 @@ class Commits:
         walker.hide(repo.lookup_reference(f"refs/remotes/origin/{base}").target)
         own = []
         for commit in walker:
-            tag = re.match(r"[^\[\n]*\[#(\d+)\]: ", commit.message)
+            tag = UNIT_TAG.match(commit.message)
             other = number is not None and tag is not None and int(tag[1]) != number
             if len(commit.parents) == 1 and not other:
                 own.append(commit)
@@ -185,6 +204,71 @@ class Commits:
         start = str(own[0].parent_ids[0])
         mine = {str(commit.id) for commit in own}
         return start, frozenset(c.sha for c in self._since(start) if c.sha not in mine)
+
+    def _published(self, branch: str, base: str) -> str:
+        repo = self._open()
+        name = f"refs/remotes/origin/{branch}"
+        if name in repo.references:
+            return str(repo.lookup_reference(name).target)
+        target = repo.lookup_reference(f"refs/remotes/origin/{base}").target
+        ancestor = repo.merge_base(repo.head.target, target)
+        if ancestor is None:
+            raise RepositoryError(f"{branch} has no history in common with origin/{base}")
+        return str(ancestor)
+
+    def _last_unit(
+        self, branch: str, base: str, path: str, line: int | None, units: Sequence[int]
+    ) -> int | None:
+        repo = self._open()
+        head = repo.lookup_reference(f"refs/heads/{branch}").target
+        walker = repo.walk(head, pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.TIME)
+        walker.hide(repo.lookup_reference(f"refs/remotes/origin/{base}").target)
+        batch = {}
+        for commit in walker:
+            tag = UNIT_TAG.match(commit.message)
+            if len(commit.parent_ids) == 1 and tag and (unit := int(tag[1])) in units:
+                batch[commit.id] = (unit, commit)
+
+        if line is not None and line > 0:
+            try:
+                hunk = repo.blame(path, newest_commit=head).for_line(line)
+            except (KeyError, IndexError, pygit2.GitError):
+                pass
+            else:
+                if hunk.final_commit_id in batch:
+                    return batch[hunk.final_commit_id][0]
+
+        for unit, commit in batch.values():
+            diff = repo.diff(commit.parents[0], commit)
+            if any(path in (delta.old_file.path, delta.new_file.path) for delta in diff.deltas):
+                return unit
+        return None
+
+    def _removed_review_lines(
+        self, branch: str, base: str, anchors: set[tuple[str, int]]
+    ) -> set[tuple[str, int]]:
+        repo = self._open()
+        head = repo.lookup_reference(f"refs/heads/{branch}").peel(pygit2.Commit)
+        target = repo.lookup_reference(f"refs/remotes/origin/{base}").target
+        ancestor = repo.merge_base(head.id, target)
+        if ancestor is None:
+            return set()
+        diff = repo.diff(ancestor, head)
+        diff.find_similar()
+        paths = {path for path, _ in anchors}
+        removed: set[tuple[str, int]] = set()
+        right: set[tuple[str, int]] = set()
+        for index, delta in enumerate(diff.deltas):
+            path = delta.new_file.path
+            if path not in paths or (patch := diff[index]) is None:
+                continue
+            for hunk in patch.hunks:
+                for line in hunk.lines:
+                    if line.origin == "-":
+                        removed.add((path, line.old_lineno))
+                    elif line.new_lineno > 0:
+                        right.add((path, line.new_lineno))
+        return (anchors & removed) - right
 
     def _is_ancestor(self, base: str) -> bool:
         repo = self._open()
