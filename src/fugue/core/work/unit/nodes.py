@@ -50,7 +50,7 @@ from fugue.core.work.unit.commit import CommitMessage
 from fugue.core.work.unit.constraint_note import ConstraintNote
 from fugue.core.work.unit.custom_steps import CustomAgentStep, CustomCommandStep
 from fugue.core.work.unit.decision import Decision
-from fugue.core.work.unit.decision_table import DecisionTable
+from fugue.core.work.unit.decision_table import DecisionTable, RecordedDecision
 from fugue.core.work.unit.state import UnitState
 from fugue.core.work.unit.verification import Verification
 from fugue.errors import FlowError, FlowStopped, GitHubError
@@ -303,6 +303,8 @@ class PrepareBranchNode(UnitStep):
 
     async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
+        if ctx.state.continuing:
+            return PendingDecisionsNode()
         return self.next_at(ctx.state, 0)
 
 
@@ -548,6 +550,17 @@ class DecisionNode(UnitStep):
         except (GitHubError, RequestError) as error:
             await reporter.report(Message(text=self.printed(state.number, decision)))
             raise FlowError(f"the decision is not on #{state.number}: {error}") from error
+        await self.settle(state, deps, decision, recorded)
+        state.decision = None
+        return "answered"
+
+    async def settle(
+        self, state: UnitState, deps: Deps, decision: Decision, recorded: RecordedDecision
+    ) -> None:
+        """Ask a recorded decision, or print it and stop when nobody can answer. Record the
+        answer, add it under its M constraint and put it in the feedback."""
+        reporter = deps.reporter
+        table = DecisionTable(deps.github)
         if not reporter.can_converse:
             await reporter.report(Message(text=self.printed(state.number, decision)))
             raise FlowStopped(f"Stopped: #{state.number} waits for the developer's decision.")
@@ -590,8 +603,6 @@ class DecisionNode(UnitStep):
         state.ticket = await deps.github.issue.get(state.number)
         note = f"Decision: {decision.question or 'the agent raised a decision'}\nAnswer: {text}"
         state.feedback = f"{note}\n\n{state.feedback}" if state.feedback else note
-        state.decision = None
-        return "answered"
 
     @staticmethod
     def printed(number: int, decision: Decision) -> str:
@@ -611,6 +622,26 @@ class DecisionNode(UnitStep):
     async def run(self, ctx: Context) -> Next:
         await self.execute(ctx)
         return back_to_implementation(ctx.state)
+
+
+@dataclass
+class PendingDecisionsNode(UnitStep):
+    """In a continued run, ask every decision still pending on the unit's ticket, oldest first,
+    before any agent runs. Each row is already on the ticket, so none is written again. With
+    nobody to ask, or when the developer stops, the rest stay pending."""
+
+    name = "Pending decisions"
+    checkpoint = False  # it asks its own questions
+
+    async def act(self, state: UnitState, deps: Deps) -> str:
+        pending = await DecisionTable(deps.github).pending(state.number)
+        for recorded in pending:
+            await DecisionNode().settle(state, deps, recorded.decision, recorded)
+        return f"answered {len(pending)}" if pending else "none"
+
+    async def run(self, ctx: Context) -> Next:
+        await self.execute(ctx)
+        return self.next_at(ctx.state, 0)
 
 
 @dataclass
@@ -809,6 +840,7 @@ Next = (
     | MarkDoneNode
     | FixNode
     | DecisionNode
+    | PendingDecisionsNode
     | StartReviewNode
     | ReviewNode
     | Finish
@@ -868,6 +900,7 @@ __all__: list[Any] = [
     "LockBranchNode",
     "MarkDoneNode",
     "MarkReadyNode",
+    "PendingDecisionsNode",
     "PlanNode",
     "PrepareBranchNode",
     "PushNode",
