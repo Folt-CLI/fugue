@@ -71,6 +71,6 @@ def test_record_reads_back_from_commit(tmp_path: Path, pull: PullRequest) -> Non
     )
     commits = Commits(worktree)
     message = f"Task[#1]: Merge develop into task/1\n\nSummary: Merge develop.\n\n{record.render()}"
-    sha = asyncio.run(commits.commit_merge(message))
+    sha = asyncio.run(commits.commit_merge(message, result.conflicted))
 
     assert SettlementRecord.parse(asyncio.run(commits.message(sha))) == record

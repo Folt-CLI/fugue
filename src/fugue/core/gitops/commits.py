@@ -67,9 +67,9 @@ class Commits:
         refused, because a unit that changes nothing has failed."""
         return await asyncio.to_thread(self._commit, message)
 
-    async def commit_merge(self, message: str) -> str:
-        """Commit the merge in progress and return the new commit's id."""
-        return await asyncio.to_thread(self._commit_merge, message)
+    async def commit_merge(self, message: str, conflicted: Sequence[str]) -> str:
+        """Stage the resolved paths, commit the merge in progress and return the new id."""
+        return await asyncio.to_thread(self._commit_merge, message, conflicted)
 
     async def message(self, sha: str) -> str:
         """Read a commit's full message."""
@@ -394,17 +394,33 @@ class Commits:
         if not status:
             raise RepositoryError(f"there is nothing to commit in {self._path}")
         parents = [] if repo.head_is_unborn else [repo.head.target]
-        return self._commit_changes(repo, message, status, parents)
+        index = repo.index
+        for path, flags in status.items():
+            if flags & (pygit2.enums.FileStatus.WT_DELETED | pygit2.enums.FileStatus.INDEX_DELETED):
+                index.remove(path)
+        index.add_all()
+        return self._commit_index(repo, index, message, parents)
 
-    def _commit_merge(self, message: str) -> str:
+    def _commit_merge(self, message: str, conflicted: Sequence[str]) -> str:
         repo = self._open()
         if repo.state() != pygit2.enums.RepositoryState.MERGE:
             raise RepositoryError(f"{self._path} has no merge in progress")
         parents = [repo.head.target, *repo.listall_mergeheads()]
         try:
-            sha = self._commit_changes(repo, message, repo.status(), parents)
+            index = repo.index
+            for path in conflicted:
+                file = self._path / path
+                if file.is_symlink() or file.exists():
+                    index.add(path)
+                else:
+                    conflicts = index.conflicts
+                    if conflicts is not None and path in conflicts:
+                        del conflicts[path]
+                    if path in index:
+                        index.remove(path)
+            sha = self._commit_index(repo, index, message, parents)
             repo.state_cleanup()
-        except pygit2.GitError as error:
+        except (pygit2.GitError, OSError) as error:
             raise RepositoryError(f"could not commit the merge in {self._path}: {error}") from error
         return sha
 
@@ -415,10 +431,10 @@ class Commits:
         return commit.message
 
     @staticmethod
-    def _commit_changes(
+    def _commit_index(
         repo: pygit2.Repository,
+        index: pygit2.Index,
         message: str,
-        status: dict[str, int],
         parents: list[pygit2.Oid | str],
     ) -> str:
         try:
@@ -427,11 +443,6 @@ class Commits:
             raise RepositoryError(
                 "Git has no identity to commit with: set user.name and user.email"
             ) from None
-        index = repo.index
-        for path, flags in status.items():
-            if flags & (pygit2.enums.FileStatus.WT_DELETED | pygit2.enums.FileStatus.INDEX_DELETED):
-                index.remove(path)
-        index.add_all()
         index.write()
         tree = index.write_tree()
         return str(repo.create_commit("HEAD", author, author, message, tree, parents))

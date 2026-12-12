@@ -214,7 +214,7 @@ def test_commit_merge_has_two_parents(
         repo.index.write()
         assert not repo.status()
 
-    sha = asyncio.run(Commits(path).commit_merge("Merge the base"))
+    sha = asyncio.run(Commits(path).commit_merge("Merge the base", result.conflicted))
 
     commit = repo.head.peel(pygit2.Commit)
     assert str(commit.id) == sha
@@ -231,4 +231,26 @@ def test_commit_merge_without_merge_in_progress(tmp_path: Path, pull: PullReques
     main = tmp_path / "main"
     setup_origin(tmp_path / "origin", main, pull.head)
     with pytest.raises(RepositoryError, match="no merge in progress"):
-        asyncio.run(Commits(main).commit_merge("Merge the base"))
+        asyncio.run(Commits(main).commit_merge("Merge the base", ()))
+
+
+def test_commit_merge_preserves_staged_base_changes(tmp_path: Path, pull: PullRequest) -> None:
+    main = tmp_path / "main"
+    _, theirs = setup_origin(tmp_path / "origin", main, pull.head)
+    origin = pygit2.Repository(str(tmp_path / "origin"))
+    add_commit(
+        origin, "refs/heads/develop", [theirs], "Add base file", {"extra.txt": b"from base\n"}
+    )
+    result = merge(main, pull)
+    path = result.worktree.path
+    repo = pygit2.Repository(str(path))
+    repo.config["user.name"] = AUTHOR.name
+    repo.config["user.email"] = AUTHOR.email
+    (path / "a.txt").write_text("resolved\n")
+    (path / "extra.txt").write_text("local edit\n")
+
+    asyncio.run(Commits(path).commit_merge("Merge the base", result.conflicted))
+
+    commit = repo.head.peel(pygit2.Commit)
+    assert commit.tree["extra.txt"].peel(pygit2.Blob).data == b"from base\n"
+    assert (path / "extra.txt").read_text() == "local edit\n"

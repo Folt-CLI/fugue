@@ -281,7 +281,15 @@ def test_delivery_commits_merge_before_approval(conflicting_delivery: Delivery) 
 
     delivery.github.issue.get.side_effect = read
     followup = DECISION.replace(DECISION_QUESTION, "How many versions should remain?")
-    adapter = FakeAdapter(iter_responses(DECISION, followup, "## Resolved\n\n- a.txt: Kept both."))
+    responses = iter_responses(DECISION, followup, "## Resolved\n\n- a.txt: Kept both.")
+
+    def resolve(job: Job, count: int, message: str) -> str:
+        response = responses(job, count, message)
+        if response.startswith("## Resolved"):
+            (job.cwd / "check-report.json").write_text("{}")
+        return response
+
+    adapter = FakeAdapter(resolve)
     lookup = FakeAdapter(iter_responses(FOUND, "## Not found"))
     with pytest.raises(FlowError, match="next step after the merge commit"):
         delivery.run(developer, resolver=sdk_resolver(adapter), lookup=sdk_lookup(lookup))
@@ -291,6 +299,8 @@ def test_delivery_commits_merge_before_approval(conflicting_delivery: Delivery) 
     delivery.github.pr.merge_at.assert_not_awaited()
     repo = pygit2.Repository(str(adapter.sessions[0].job.cwd))
     commit = repo.head.peel(pygit2.Commit)
+    assert "check-report.json" not in commit.tree
+    assert (adapter.sessions[0].job.cwd / "check-report.json").read_text() == "{}"
     assert str(commit.parent_ids[0]) == delivery.pull.sha
     assert commit.message.startswith(f"Feature[#{M}]: Merge develop into {delivery.pull.head}\n")
     assert SettlementRecord.parse(commit.message) == SettlementRecord(

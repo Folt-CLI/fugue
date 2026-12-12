@@ -383,7 +383,7 @@ class CommitMergeNode(DeliveryStep):
             f"Summary: Merge {worktree.base} and settle conflicts.\n\n"
             f"{record.render()}"
         )
-        state.merge_commit = await Commits(worktree.path).commit_merge(message)
+        state.merge_commit = await Commits(worktree.path).commit_merge(message, state.conflicted)
         return state.merge_commit
 
     async def run(self, ctx: Context) -> End[WorkResult]:
