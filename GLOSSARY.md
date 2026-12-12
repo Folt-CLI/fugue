@@ -42,6 +42,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [interview record](#interview-record)
 - [issue type](#issue-type)
 - [line chooser](#line-chooser)
+- [lookup agent](#lookup-agent)
 - [milestone](#milestone)
 - [model override](#model-override)
 - [model tier](#model-tier)
@@ -466,6 +467,12 @@ Status: decided.
 ### repository overview
 
 the single report of open tickets, pull requests and unfinished runs for the current repository, gathered without an agent.
+
+Status: decided.
+
+### lookup agent
+
+The agent that answers a resolver decision using only the supplied parent ticket texts. Its answer needs a ticket number and an exact quote from that ticket.
 
 Status: decided.
 

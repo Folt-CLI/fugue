@@ -266,6 +266,9 @@ class ClaudeAdapter(AgentAdapter):
         if writes:
             built_in = self.WRITE_TOOLS
             allowed = list(built_in)
+        elif job.role is Role.LOOKUP:
+            built_in = ()
+            allowed = []
         elif read_tools_only:
             built_in = self.READ_TOOLS
             allowed = list(built_in)

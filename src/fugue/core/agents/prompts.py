@@ -45,6 +45,7 @@ class Role(StrEnum):
     IMPLEMENTATION = "implementation"
     REVIEWER = "reviewer"
     RESOLVER = "resolver"
+    LOOKUP = "lookup"  # delivery: answers a decision from the supplied parent tickets
     CONVERSATION = "conversation"
     QUESTION = "question"
     CUSTOM = "custom"
