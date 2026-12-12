@@ -336,7 +336,7 @@ class AnswerDecisionNode(DeliveryStep):
                     )
                     return f"answered by ticket #{found.ticket}"
 
-        if not deps.reporter.can_converse:
+        if deps.config.headless or not deps.reporter.can_converse:
             assert state.worktree is not None
             abort = f"git -C {quote(str(state.worktree.path))} merge --abort"
             recovery = (

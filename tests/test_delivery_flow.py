@@ -574,6 +574,28 @@ def test_unanswered_decision_stops(conflicting_delivery: Delivery, answer: str |
         assert any(f"fugue merge {M}" in message for message in developer.messages)
 
 
+def test_headless_decision_stops_even_with_terminal_input(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    delivery.config = delivery.config.model_copy(update={"headless": True})
+    add_parent(delivery)
+    developer = Developer(decision_answer="Keep the branch behavior")
+    resolver = FakeAdapter(iter_responses(DECISION, "## Resolved"))
+    lookup = FakeAdapter(["## Not found"])
+
+    with pytest.raises(FlowStopped, match="waits for the developer's decision"):
+        delivery.run(
+            developer, auto=True, resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup)
+        )
+
+    assert len(lookup.sessions) == 1
+    assert len(resolver.sessions) == 1
+    assert not any(DECISION_TAG in question.tags for question in developer.asked)
+    delivery.github.pr.merge_at.assert_not_awaited()
+    delivery.github.pr.comment.assert_not_awaited()
+    remote = pygit2.Repository(str(delivery.github.repository.root / "origin"))
+    assert str(remote.references[f"refs/heads/{delivery.pull.head}"].target) == delivery.pull.sha
+
+
 def test_headless_decision_can_be_retried_interactively(conflicting_delivery: Delivery) -> None:
     delivery = conflicting_delivery
     resolver = FakeAdapter([DECISION])
