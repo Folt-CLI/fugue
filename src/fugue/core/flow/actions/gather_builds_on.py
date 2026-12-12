@@ -14,10 +14,10 @@ class GatherBuildsOn(Action):
     SECTION = re.compile(r"^(?:\*\*Builds on\*\*|#{1,6}\s*Builds on)\s*$", re.IGNORECASE)
     """The line that opens the Builds on section: a bold label or a heading."""
     COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
-    INLINE = re.compile(
-        r"(?:[-+*]\s+)?Builds on:?\s+#\d+(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and\s+)?)#\d+)*\.?",
-        re.IGNORECASE,
-    )
+    LIST_MARKER = r"(?:[-+*]|\d+[.)])\s+"
+    INLINE = re.compile(rf"(?:{LIST_MARKER})?(?:Builds on|\*\*Builds on\*\*)\s+", re.IGNORECASE)
+    LIST_ENTRY = re.compile(LIST_MARKER)
+    REFERENCES = re.compile(r"#\d+(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and\s+)?)#\d+)*\.?", re.IGNORECASE)
 
     async def perform(self, ticket: Ticket) -> list[Ticket]:
         """The tickets named in the M's Builds on section, in the order they are named. A ticket
@@ -50,11 +50,22 @@ class GatherBuildsOn(Action):
             if cls.SECTION.match(stripped):
                 inside = True
                 continue
+            declaration = cls.INLINE.match(stripped) if declared_only else None
+            if declared_only and declaration is None and inside:
+                declaration = cls.LIST_ENTRY.match(stripped)
             if inside and (stripped.startswith("**") or stripped.startswith("#")):
                 if not declared_only:
                     break
                 inside = False
-            if inside or (declared_only and cls.INLINE.fullmatch(stripped)):
-                references = stripped.partition(":")[0] if inside and declared_only else stripped
-                found += [int(n) for n in re.findall(r"(?<![\w/])#(\d+)", references)]
+            if declared_only:
+                if declaration is None:
+                    continue
+                references = stripped[declaration.end() :].partition(":")[0].rstrip()
+                if not cls.REFERENCES.fullmatch(references):
+                    continue
+            elif inside:
+                references = stripped
+            else:
+                continue
+            found += [int(n) for n in re.findall(r"(?<![\w/])#(\d+)", references)]
         return list(dict.fromkeys(found))

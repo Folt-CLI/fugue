@@ -125,3 +125,28 @@ def test_builds_on_reason_does_not_add_parent_tickets(
 
     assert list(result.texts) == [421, 422]
     assert github.issue.get.await_args_list == [call(421), call(422)]
+
+
+def test_builds_on_declaration_in_analysis(github: MagicMock, reporter: RecordingReporter) -> None:
+    body = "## Analysis\n\n- **Builds on** #421: Reuse the parser discussed in #17."
+    delivery = ticket(1, "Feature").model_copy(update={"body": body})
+
+    result = asyncio.run(ReadParentTickets(github, reporter).perform(delivery))
+
+    assert list(result.texts) == [421]
+    assert github.issue.get.await_args_list == [call(421)]
+
+
+def test_builds_on_ignores_paragraphs_under_label(
+    github: MagicMock, reporter: RecordingReporter
+) -> None:
+    body = (
+        "## Scope\n\n**Builds on**\n\n- #421: Reuse its parser."
+        "\n\nThe alternative in #17 is out of scope."
+    )
+    delivery = ticket(1, "Feature").model_copy(update={"body": body})
+
+    result = asyncio.run(ReadParentTickets(github, reporter).perform(delivery))
+
+    assert list(result.texts) == [421]
+    assert github.issue.get.await_args_list == [call(421)]
