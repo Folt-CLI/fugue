@@ -55,5 +55,6 @@ class GatherBuildsOn(Action):
                     break
                 inside = False
             if inside or (declared_only and cls.INLINE.fullmatch(stripped)):
-                found += [int(n) for n in re.findall(r"(?<![\w/])#(\d+)", stripped)]
+                references = stripped.partition(":")[0] if inside and declared_only else stripped
+                found += [int(n) for n in re.findall(r"(?<![\w/])#(\d+)", references)]
         return list(dict.fromkeys(found))

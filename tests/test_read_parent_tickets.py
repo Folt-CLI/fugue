@@ -113,3 +113,15 @@ Builds on #19
 
     assert list(result.texts) == expected
     assert github.issue.get.await_args_list == [call(number) for number in expected]
+
+
+def test_builds_on_reason_does_not_add_parent_tickets(
+    github: MagicMock, reporter: RecordingReporter
+) -> None:
+    body = "## Scope\n\n**Builds on**\n\n- #421 and #422: Reuse the behavior discussed in #17."
+    delivery = ticket(1, "Feature").model_copy(update={"body": body})
+
+    result = asyncio.run(ReadParentTickets(github, reporter).perform(delivery))
+
+    assert list(result.texts) == [421, 422]
+    assert github.issue.get.await_args_list == [call(421), call(422)]
