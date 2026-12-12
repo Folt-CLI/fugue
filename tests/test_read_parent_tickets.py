@@ -14,11 +14,11 @@ from fugue.errors import GitHubError
     ("kind", "body", "parent_kind", "expected"),
     [
         ("Task", "", "Feature", [2, 3, 4]),
-        ("Feature", "Builds on #3 and #4", "Epic", [3, 4, 2]),
+        ("Feature", "**Builds on**\n\n- #3\n- #4", "Epic", [3, 4, 2]),
         ("Task", "", None, []),
         ("Task", "", "Epic", [2]),
         ("Task", "", "Incident", [2]),
-        ("Feature", "Builds on #1, #3, #2 and #3", "Question", [3, 2]),
+        ("Feature", "**Builds on**\n\n- #1, #3, #2 and #3", "Question", [3, 2]),
     ],
 )
 def test_parent_shapes(
@@ -31,7 +31,7 @@ def test_parent_shapes(
 ) -> None:
     if parent_kind:
         github.issue.parent.return_value = ticket(2, parent_kind).model_copy(
-            update={"body": "Builds on #3 and #4"}
+            update={"body": "**Builds on**\n\n- #3\n- #4"}
         )
 
     result = asyncio.run(
@@ -57,7 +57,7 @@ def test_unreadable_parents(
     closed = ticket(3, "Feature").model_copy(update={"body": body, "state": "closed"})
     failure = GitHubError("unreadable")
     github.issue.get.side_effect = [failure if all_unreadable else closed, failure]
-    delivery = ticket(1, "Feature").model_copy(update={"body": "Builds on #3 and #4"})
+    delivery = ticket(1, "Feature").model_copy(update={"body": "**Builds on**\n\n- #3\n- #4"})
 
     result = asyncio.run(ReadParentTickets(github, reporter).perform(delivery))
 
@@ -72,3 +72,43 @@ def test_parent_lookup_error_propagates(github: MagicMock, reporter: RecordingRe
     github.issue.parent.side_effect = GitHubError("unreadable")
     with pytest.raises(GitHubError, match="unreadable"):
         asyncio.run(ReadParentTickets(github, reporter).perform(ticket(1, "Task")))
+
+
+@pytest.mark.parametrize("kind", ["Feature", "Task"])
+def test_only_declared_builds_on_are_read(
+    kind: str, github: MagicMock, reporter: RecordingReporter
+) -> None:
+    body = """## Summary
+
+This example builds on #16.
+
+## Solution
+
+```markdown
+**Builds on**
+
+- #17
+```
+
+## Scope
+
+**Builds on**
+
+- #3
+
+```markdown
+- #18
+```
+"""
+    delivery = ticket(1, kind)
+    if kind == "Feature":
+        delivery = delivery.model_copy(update={"body": body})
+        expected = [3]
+    else:
+        github.issue.parent.return_value = ticket(2, "Feature").model_copy(update={"body": body})
+        expected = [2, 3]
+
+    result = asyncio.run(ReadParentTickets(github, reporter).perform(delivery))
+
+    assert list(result.texts) == expected
+    assert github.issue.get.await_args_list == [call(number) for number in expected]

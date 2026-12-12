@@ -3,6 +3,7 @@
 import re
 
 from fugue.core.flow.actions.action import Action
+from fugue.core.flow.sections import Sections
 from fugue.errors import FlowError, GitHubError
 from fugue.models import Ticket
 
@@ -32,10 +33,12 @@ class GatherBuildsOn(Action):
         return found
 
     @classmethod
-    def numbers(cls, body: str) -> list[int]:
+    def numbers(cls, body: str, *, ignore_fences: bool = False) -> list[int]:
         """The ticket numbers in the Builds on section of a body: from its label to the next
         label or heading."""
         lines = cls.COMMENT.sub("", body).splitlines()
+        if ignore_fences:
+            lines = list(Sections.without_fences(lines))
         inside = False
         found: list[int] = []
         for line in lines:

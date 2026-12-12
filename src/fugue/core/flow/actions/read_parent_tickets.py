@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from githubkit.exception import RequestError
 
 from fugue.core.flow.actions.action import Action
-from fugue.core.flow.actions.read_parent import ReadParent
+from fugue.core.flow.actions.gather_builds_on import GatherBuildsOn
 from fugue.core.flow.sections import Sections
 from fugue.errors import GitHubError
 from fugue.models import Ticket
@@ -32,11 +32,15 @@ class ReadParentTickets(Action):
 
             parent = await self.github.issue.parent(ticket.number)
             parent_tier = Route.TIERS.get(parent.issue_type) if parent else None
-            numbers = ReadParent.builds_on(ticket.body) if tier is Tier.LOGIC else []
+            numbers = (
+                GatherBuildsOn.numbers(ticket.body, ignore_fences=True)
+                if tier is Tier.LOGIC
+                else []
+            )
             if parent and parent_tier in (Tier.EPIC, Tier.QUESTION):
                 numbers.append(parent.number)
             elif parent and tier is Tier.UNIT and parent_tier is Tier.LOGIC:
-                numbers = [parent.number, *ReadParent.builds_on(parent.body)]
+                numbers = [parent.number, *GatherBuildsOn.numbers(parent.body, ignore_fences=True)]
 
             for number in dict.fromkeys(numbers):
                 if number == ticket.number:

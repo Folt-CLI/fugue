@@ -27,7 +27,7 @@ class Sections:
             return None
         lines, start, end = found
         section = lines[start + 1 : end]
-        return "".join(section if include_fences else cls._without_fences(section)).strip("\n")
+        return "".join(section if include_fences else cls.without_fences(section)).strip("\n")
 
     @classmethod
     def count(cls, body: str, name: str) -> int:
@@ -59,7 +59,7 @@ class Sections:
     @classmethod
     def _find(cls, lines: list[str], name: str) -> tuple[list[str], int, int] | None:
         start: int | None = None
-        for number, line in enumerate(cls._without_fences(lines)):
+        for number, line in enumerate(cls.without_fences(lines)):
             heading = re.match(r"^##\s+(.*\S)\s*$", line)
             if heading is None:
                 continue
@@ -70,7 +70,8 @@ class Sections:
         return (lines, start, len(lines)) if start is not None else None
 
     @staticmethod
-    def _without_fences(lines: list[str]) -> Iterator[str]:
+    def without_fences(lines: list[str]) -> Iterator[str]:
+        """Yield the lines with each fenced line replaced by a blank line."""
         fence = ""
         for line in lines:
             marker = re.match(r"^[ \t]*(`{3,}|~{3,})(.*)", line)

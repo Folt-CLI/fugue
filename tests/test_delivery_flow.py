@@ -270,7 +270,7 @@ def test_delivery_commits_merge_before_approval(conflicting_delivery: Delivery) 
     delivery = conflicting_delivery
     developer = Developer(decision_answer="Keep both")
     add_parent(delivery)
-    delivery.tickets[M] = delivery.tickets[M].model_copy(update={"body": "Builds on #7"})
+    delivery.tickets[M] = delivery.tickets[M].model_copy(update={"body": "**Builds on**\n\n- #7"})
 
     def read(number: int) -> Ticket:
         if number == 7:
