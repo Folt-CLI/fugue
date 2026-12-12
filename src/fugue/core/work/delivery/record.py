@@ -7,6 +7,9 @@ from typing import Self
 
 from fugue.core.work.delivery.answers import AnswerSource, SettledDecision
 
+PATH_UNESCAPES = {r"\\": "\\", r"\n": "\n", r"\r": "\r"}
+PATH_ESCAPES = str.maketrans({value: escape for escape, value in PATH_UNESCAPES.items()})
+
 
 @dataclass(frozen=True)
 class DecisionSettlement:
@@ -39,7 +42,7 @@ class SettlementRecord:
             if line.lstrip().startswith("- ")
         ]
         return cls(
-            files=tuple((cls._line(path), cls._description(path, descriptions)) for path in files),
+            files=tuple((path, cls._description(path, descriptions)) for path in files),
             decisions=tuple(
                 DecisionSettlement(
                     question=cls._line(answer.question),
@@ -69,7 +72,9 @@ class SettlementRecord:
 
     def render(self) -> str:
         blocks = [self.HEADING]
-        blocks.extend(f"File: {path}\n  How: {how}" for path, how in self.files)
+        blocks.extend(
+            f"File: {path.translate(PATH_ESCAPES)}\n  How: {how}" for path, how in self.files
+        )
         for decision in self.decisions:
             source = (
                 f"ticket #{decision.ticket}"
@@ -97,7 +102,8 @@ class SettlementRecord:
         skipped: list[int] = []
         for block in blocks[blocks.index(cls.HEADING) + 1 :]:
             if file := re.fullmatch(r"File: (.*)\n  How: (.*)", block):
-                files.append((file[1], file[2]))
+                path = re.sub(r"\\[\\nr]", lambda escape: PATH_UNESCAPES[escape[0]], file[1])
+                files.append((path, file[2]))
             elif ticket := re.fullmatch(
                 r"Decision: (.*)\n  Answered by: ticket #(\d+)\n  Settled: (.*)\n  Quote: (.*)",
                 block,

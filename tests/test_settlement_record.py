@@ -27,6 +27,21 @@ def test_record_has_entry_per_conflicted_file() -> None:
     assert SettlementRecord.parse(record.render()) == record
 
 
+def test_record_preserves_file_paths() -> None:
+    path = "docs/Release  Notes.md"
+    multiline = "docs/Release\\nDraft\nNext\rLine.md"
+    record = SettlementRecord.build((path, multiline), f"- {path}: Kept ours.", (), ())
+
+    assert record.render() == (
+        "Settlement record\n\n"
+        "File: docs/Release  Notes.md\n  How: Kept ours.\n\n"
+        "File: docs/Release\\\\nDraft\\nNext\\rLine.md\n"
+        "  How: the resolver gave no description"
+    )
+    assert SettlementRecord.parse(record.render()) == record
+    assert tuple(path for path, _ in record.files) == (path, multiline)
+
+
 def test_record_values_stay_on_one_line() -> None:
     ticket = SettledDecision(
         question="Which\n\n version?",
