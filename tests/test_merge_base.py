@@ -33,13 +33,17 @@ def add_commit(
 
 
 def setup_origin(
-    folder: Path, main: Path, branch: str, *, conflict: bool = True
+    folder: Path, main: Path, branch: str, *, conflict: bool = True, prefix: bytes = b""
 ) -> tuple[pygit2.Oid, pygit2.Oid]:
     origin = pygit2.init_repository(str(folder), bare=True, initial_head="develop")
-    common = add_commit(origin, "refs/heads/develop", [], "Common", {"a.txt": b"common\n"})
-    ours = add_commit(origin, f"refs/heads/{branch}", [common], "Ours", {"a.txt": b"ours\n"})
+    common = add_commit(origin, "refs/heads/develop", [], "Common", {"a.txt": prefix + b"common\n"})
+    ours = add_commit(
+        origin, f"refs/heads/{branch}", [common], "Ours", {"a.txt": prefix + b"ours\n"}
+    )
     path = "a.txt" if conflict else "extra.txt"
-    theirs = add_commit(origin, "refs/heads/develop", [common], "Theirs", {path: b"theirs\n"})
+    theirs = add_commit(
+        origin, "refs/heads/develop", [common], "Theirs", {path: prefix + b"theirs\n"}
+    )
     if (main / ".git").is_dir():
         pygit2.Repository(str(main)).remotes.create("origin", origin.path)
     else:
@@ -232,6 +236,31 @@ def test_commit_merge_without_merge_in_progress(tmp_path: Path, pull: PullReques
     setup_origin(tmp_path / "origin", main, pull.head)
     with pytest.raises(RepositoryError, match="no merge in progress"):
         asyncio.run(Commits(main).commit_merge("Merge the base", ()))
+
+
+def test_commit_merge_preserves_literal_conflict_marker(tmp_path: Path, pull: PullRequest) -> None:
+    example = b"```text\n<<<<<<< HEAD\n```\n\n"
+    main = tmp_path / "main"
+    ours, theirs = setup_origin(tmp_path / "origin", main, pull.head, prefix=example)
+    result = merge(main, pull)
+    path = result.worktree.path
+    repo = pygit2.Repository(str(path))
+    repo.config["user.name"] = AUTHOR.name
+    repo.config["user.email"] = AUTHOR.email
+    commits = Commits(path)
+
+    with pytest.raises(RepositoryError, match=r"unresolved conflict markers in a\.txt"):
+        asyncio.run(commits.commit_merge("Merge the base", result.conflicted))
+
+    assert repo.state() == pygit2.enums.RepositoryState.MERGE
+    resolution = example + b"ours\n"
+    (path / "a.txt").write_bytes(resolution)
+    sha = asyncio.run(commits.commit_merge("Merge the base", result.conflicted))
+
+    commit = repo.head.peel(pygit2.Commit)
+    assert str(commit.id) == sha
+    assert commit.parent_ids == [ours, theirs]
+    assert commit.tree["a.txt"].peel(pygit2.Blob).data == resolution
 
 
 def test_commit_merge_preserves_staged_base_changes(tmp_path: Path, pull: PullRequest) -> None:

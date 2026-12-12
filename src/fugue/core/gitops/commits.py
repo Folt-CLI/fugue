@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 from fugue.errors import RepositoryError
 
 UNIT_TAG = re.compile(r"[^\[\n]*\[#(\d+)\]: ")
-CONFLICT_MARKER = re.compile(rb"^(?:<{7,}|\|{7,}|>{7,}) ", re.MULTILINE)
+CONFLICT_MARKER = re.compile(rb"^(?:<{7,}|\|{7,}|>{7,}) [^\r\n]*", re.MULTILINE)
 
 
 class CommitInfo(BaseModel):
@@ -414,7 +415,7 @@ class Commits:
                 if (
                     not file.is_symlink()
                     and file.is_file()
-                    and CONFLICT_MARKER.search(file.read_bytes())
+                    and self._has_new_conflict_markers(repo, parents, path, file.read_bytes())
                 ):
                     raise RepositoryError(f"unresolved conflict markers in {path}")
                 if file.is_symlink() or file.exists():
@@ -430,6 +431,25 @@ class Commits:
         except (pygit2.GitError, OSError) as error:
             raise RepositoryError(f"could not commit the merge in {self._path}: {error}") from error
         return sha
+
+    @staticmethod
+    def _has_new_conflict_markers(
+        repo: pygit2.Repository,
+        parents: Sequence[pygit2.Oid | str],
+        path: str,
+        content: bytes,
+    ) -> bool:
+        markers = Counter(CONFLICT_MARKER.findall(content))
+        if not markers:
+            return False
+        existing: Counter[bytes] = Counter()
+        for parent in parents:
+            tree = repo[parent].peel(pygit2.Commit).tree
+            if path in tree:
+                blob = repo[tree[path].id]
+                if isinstance(blob, pygit2.Blob):
+                    existing |= Counter(CONFLICT_MARKER.findall(blob.data))
+        return not markers <= existing
 
     def _message(self, sha: str) -> str:
         commit = self._open().get(sha)
