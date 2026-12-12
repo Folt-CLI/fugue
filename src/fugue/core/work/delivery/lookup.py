@@ -25,18 +25,30 @@ class Find(BaseModel):
 
     @classmethod
     def parse(cls, message: str, decision: Decision, parents: ParentTickets) -> Self | None:
-        heading = "Found in a parent"
-        if Sections.count(message, heading) != 1 or Sections.count(message, "Not found"):
+        lines = message.splitlines(keepends=True)
+        headings = [
+            (index, match[1].casefold())
+            for index, line in enumerate(Sections.without_fences(lines))
+            if (
+                match := re.fullmatch(r"##\s+(Found in a parent|Not found)\s*", line, re.IGNORECASE)
+            )
+        ]
+        if len(headings) != 1 or headings[0][1] != "found in a parent":
             return None
-        block = Sections.get(message, heading) or ""
+        block = "".join(lines[headings[0][0] + 1 :])
         quote_field = re.search(r"^[ \t]*\*\*Quote:\*\*", block, re.IGNORECASE | re.MULTILINE)
         if quote_field is None:
             return None
         fields = block[: quote_field.start()]
         ticket = re.fullmatch(r"#(\d+)", Decision._label(fields, "Ticket"))
         answer = Decision._label(fields, "Answer")
-        quote = block[quote_field.end() :].strip()
-        if ticket is None or not answer or not quote:
+        quote = block[quote_field.end() :]
+        if quote.startswith("\r\n"):
+            quote = quote[2:]
+        else:
+            quote = quote.removeprefix(" ").removeprefix("\n")
+        quote = quote.rstrip("\r\n")
+        if ticket is None or not answer or not quote.strip():
             return None
         number = int(ticket[1])
         if number not in parents.texts or quote not in parents.texts[number]:

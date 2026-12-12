@@ -96,7 +96,7 @@ class AgentRunner:
     async def _run(
         self, job: Job, reporter: Reporter, adapter: AgentAdapter, thread: WorkAgentThread
     ) -> str:
-        work_agents = reporter.work_agents
+        work_agents = reporter.work_agents if job.role is not Role.LOOKUP else None
         if work_agents is not None:
             work_agents[job.name] = thread
         session: AgentSession | None = None
