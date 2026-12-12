@@ -1,5 +1,7 @@
 import asyncio
 import os
+import shlex
+import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -527,6 +529,31 @@ def test_unanswered_decision_stops(conflicting_delivery: Delivery, answer: str |
     assert str(remote.references[f"refs/heads/{delivery.pull.head}"].target) == delivery.pull.sha
     if answer is None:
         assert any(f"fugue merge {M}" in message for message in developer.messages)
+
+
+def test_headless_decision_can_be_retried_interactively(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    resolver = FakeAdapter([DECISION])
+    headless = Developer()
+    with pytest.raises(FlowStopped, match="decision"):
+        delivery.run(headless, resolver=sdk_resolver(resolver))
+
+    worktree = resolver.sessions[0].job.cwd
+    repo = pygit2.Repository(str(worktree))
+    assert repo.state() == pygit2.enums.RepositoryState.MERGE
+    abort = f"git -C {shlex.quote(str(worktree))} merge --abort"
+    instructions = next(message for message in headless.messages if DECISION_QUESTION in message)
+    assert instructions.index(f"`{abort}`") < instructions.index(f"`fugue merge {M}`")
+    subprocess.run(shlex.split(abort), check=True, timeout=10)
+
+    developer = Developer(decision_answer="Stop")
+    with pytest.raises(FlowStopped, match="stays pending"):
+        delivery.run(developer, resolver=sdk_resolver(FakeAdapter([DECISION])))
+
+    assert DECISION_QUESTION in developer.questions
+    delivery.github.pr.merge_at.assert_not_awaited()
+    remote = pygit2.Repository(str(delivery.github.repository.root / "origin"))
+    assert str(remote.references[f"refs/heads/{delivery.pull.head}"].target) == delivery.pull.sha
 
 
 def test_second_context_request_goes_through_lookup(conflicting_delivery: Delivery) -> None:

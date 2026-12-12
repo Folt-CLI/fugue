@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from shlex import quote
 
 from githubkit.exception import RequestError
 from pydantic_graph import End, GraphRunContext
@@ -332,7 +333,16 @@ class AnswerDecisionNode(DeliveryStep):
                     return f"answered by ticket #{found.ticket}"
 
         if not deps.reporter.can_converse:
-            printed = DecisionNode.printed(state.number, decision, f"fugue merge {state.number}")
+            assert state.worktree is not None
+            abort = f"git -C {quote(str(state.worktree.path))} merge --abort"
+            recovery = (
+                "The local merge is still in progress. Save any worktree edits you want to keep, "
+                f"then run `{abort}` to restart the resolution. "
+                "Move aside any remaining uncommitted changes before retrying."
+            )
+            printed = DecisionNode.printed(
+                state.number, decision, f"fugue merge {state.number}", recovery=recovery
+            )
             await deps.reporter.report(Message(text=printed))
             raise FlowStopped(f"Stopped: #{state.number} waits for the developer's decision.")
         answer, _ = await ask_decision(

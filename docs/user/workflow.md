@@ -371,7 +371,7 @@ The resolver edits the conflicted files and runs the checks listed in the reposi
 
 When both sides changed the same behavior in ways that cannot both hold, the resolver raises a decision. It can ask once for the text of named tickets before raising it. Fugue reads the delivery's parent tickets for an answer, starting with the nearest. This search covers only the M, the tickets it builds on, and the Epic or L grouping parent, where applicable. Fugue skips ticket comments. If a ticket settles the decision, Fugue uses the answer and records the ticket number and an exact quote. If Fugue finds no answer, it asks you a [decision question](#when-an-agent-needs-a-decision).
 
-With no terminal or under `--headless`, resolution continues when a parent ticket supplies the answer. Otherwise Fugue prints the decision and stops with the pull request unchanged. Run `fugue merge N` again in an interactive terminal to answer it.
+With no terminal or under `--headless`, resolution continues when a parent ticket supplies the answer. Otherwise Fugue prints the decision and stops with the pull request unchanged. Save any worktree edits you want to keep, run the printed `git merge --abort` command, and move aside any remaining uncommitted changes. Then run `fugue merge N` in an interactive terminal to restart resolution and answer the decision.
 
 If the base moves after the push and conflicts again, Fugue runs a new resolution before asking for approval. A run allows up to two fix rounds and two resolutions. If it needs another fix round or resolution, it stops and leaves the remote untouched at that point.
 
@@ -398,7 +398,7 @@ Set `work.unit_disposition` or `work.parent_disposition` to change the Dispositi
 Running `fugue merge N` again is safe. Fugue checks the current state and asks for fresh approval if it will attempt a merge.
 
 - **Refusal.** Fix what the message names and run the command again. A refusal or answering No exits with code 1.
-- **Conflict.** Fugue [resolves conflicts with the base during delivery](#resolve-a-conflict). If the run stops at a fix or resolution limit, resolve the remaining conflict on the pull request's branch, push and run `fugue merge N` again. If the run stops with an unanswered decision, run `fugue merge N` again in an interactive terminal.
+- **Conflict.** Fugue [resolves conflicts with the base during delivery](#resolve-a-conflict). If the run stops at a fix or resolution limit, resolve the remaining conflict on the pull request's branch, push and run `fugue merge N` again. If the run stops with an unanswered decision, follow the restart instructions printed with the decision.
 - **Merge made on GitHub.** Run the command again. The Done and closing checks still apply. Fugue then closes the tickets without a merge question.
 - **Closing stopped partway through.** Fugue reports `Closing stopped at #N: <reason>. Closed: ... Left: ...`. Completed updates stay in place. Fix the reported problem and run the command again to finish the remaining updates.
 - **Already delivered.** Fugue reports `#N is already delivered`.

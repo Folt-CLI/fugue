@@ -583,7 +583,9 @@ class DecisionNode(UnitStep):
         state.feedback = f"{note}\n\n{state.feedback}" if state.feedback else note
 
     @staticmethod
-    def printed(number: int, decision: Decision, command: str | None = None) -> str:
+    def printed(
+        number: int, decision: Decision, command: str | None = None, *, recovery: str = ""
+    ) -> str:
         """The decision as text, with the command that answers it."""
         lines = ["Decision for the developer", ""]
         if decision.malformed:
@@ -594,6 +596,8 @@ class DecisionNode(UnitStep):
             lines += ["", f"Recommended: {decision.recommended}. {decision.reason}".strip()]
             if decision.constraint is not None:
                 lines += [f"Constraint: C{decision.constraint}"]
+        if recovery:
+            lines += ["", recovery]
         command = command or f"fugue work {number}"
         lines += ["", f"Answer it by running `{command}` in a terminal."]
         return "\n".join(lines)
