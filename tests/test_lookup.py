@@ -29,6 +29,21 @@ def test_find_with_quote_in_named_parent_is_accepted() -> None:
     )
 
 
+@pytest.mark.parametrize("matches", [True, False])
+def test_quote_preserves_bold_labels(matches: bool) -> None:
+    quote = "Keep the branch version.\n\n**Compatibility:** Run the checks."
+    parents = ParentTickets({7: quote}, ())
+    supplied = quote if matches else quote.replace("Run", "Skip")
+
+    result = Find.parse(found(quote=supplied), DECISION, parents)
+
+    if matches:
+        assert result is not None
+        assert result.quote == quote
+    else:
+        assert result is None
+
+
 def test_written_answer_has_no_choice() -> None:
     assert Find.parse(found(answer="Keep both"), DECISION, PARENTS) == Find(
         ticket=7, answer="Keep both", choice=None, quote=QUOTE

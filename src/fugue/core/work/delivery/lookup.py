@@ -29,9 +29,13 @@ class Find(BaseModel):
         if Sections.count(message, heading) != 1 or Sections.count(message, "Not found"):
             return None
         block = Sections.get(message, heading) or ""
-        ticket = re.fullmatch(r"#(\d+)", Decision._label(block, "Ticket"))
-        answer = Decision._label(block, "Answer")
-        quote = Decision._label(block, "Quote", multiline=True)
+        quote_field = re.search(r"^[ \t]*\*\*Quote:\*\*", block, re.IGNORECASE | re.MULTILINE)
+        if quote_field is None:
+            return None
+        fields = block[: quote_field.start()]
+        ticket = re.fullmatch(r"#(\d+)", Decision._label(fields, "Ticket"))
+        answer = Decision._label(fields, "Answer")
+        quote = block[quote_field.end() :].strip()
         if ticket is None or not answer or not quote:
             return None
         number = int(ticket[1])
