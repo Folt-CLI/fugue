@@ -35,11 +35,13 @@ class Find(BaseModel):
         ]
         if len(headings) != 1 or headings[0][1] != "found in a parent":
             return None
-        block = "".join(lines[headings[0][0] + 1 :])
+        block = "".join(lines[headings[0][0] :])
         quote_field = re.search(r"^[ \t]*\*\*Quote:\*\*", block, re.IGNORECASE | re.MULTILINE)
         if quote_field is None:
             return None
-        fields = block[: quote_field.start()]
+        fields = Sections.get(block[: quote_field.end()], "Found in a parent", include_fences=False)
+        if fields is None or not fields.endswith(quote_field[0]):
+            return None
         ticket = re.fullmatch(r"#(\d+)", Decision._label(fields, "Ticket"))
         answer = Decision._label(fields, "Answer")
         quote = block[quote_field.end() :]

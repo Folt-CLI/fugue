@@ -65,6 +65,12 @@ def test_written_answer_has_no_choice() -> None:
     )
 
 
+def test_find_cannot_borrow_fields_from_a_later_section() -> None:
+    message = found().replace("## Found in a parent\n\n", "## Found in a parent\n\n## Notes\n\n")
+
+    assert Find.parse(message, DECISION, PARENTS) is None
+
+
 @pytest.mark.parametrize(
     "message",
     [
