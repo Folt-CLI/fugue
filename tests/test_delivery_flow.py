@@ -271,7 +271,9 @@ def sdk_resolver(adapter: FakeAdapter) -> SdkResolver:
     return SdkResolver(AgentRunner({"claude": adapter}), Prompts())
 
 
-def test_delivery_commits_merge_before_approval(conflicting_delivery: Delivery) -> None:
+def test_delivery_commits_merge_before_approval(
+    conflicting_delivery: Delivery, stop_at_push: None
+) -> None:
     delivery = conflicting_delivery
     developer = Developer(decision_answer="Keep both")
     add_parent(delivery)
@@ -294,7 +296,7 @@ def test_delivery_commits_merge_before_approval(conflicting_delivery: Delivery) 
 
     adapter = FakeAdapter(resolve)
     lookup = FakeAdapter(iter_responses(FOUND, "## Not found"))
-    with pytest.raises(FlowError, match="next step after the review"):
+    with pytest.raises(RepositoryError, match="stopped at push"):
         delivery.run(developer, resolver=sdk_resolver(adapter), lookup=sdk_lookup(lookup))
 
     assert "a.txt" in adapter.sessions[0].job.input
@@ -326,7 +328,9 @@ def test_delivery_commits_merge_before_approval(conflicting_delivery: Delivery) 
     assert delivery.github.issue.get.await_args_list == [call(M), call(7), call(1)]
 
 
-def test_resolver_leaves_commit_to_fugue(conflicting_delivery: Delivery) -> None:
+def test_resolver_leaves_commit_to_fugue(
+    conflicting_delivery: Delivery, stop_at_push: None
+) -> None:
     delivery = conflicting_delivery
 
     def resolve(job: Job, count: int, message: str) -> str:
@@ -337,7 +341,7 @@ def test_resolver_leaves_commit_to_fugue(conflicting_delivery: Delivery) -> None
         return "## Resolved"
 
     adapter = FakeAdapter(resolve)
-    with pytest.raises(FlowError, match="next step after the review"):
+    with pytest.raises(RepositoryError, match="stopped at push"):
         delivery.run(Developer(), resolver=sdk_resolver(adapter))
 
     cwd = adapter.sessions[0].job.cwd
@@ -416,7 +420,7 @@ def test_resolver_error_leaves_merge_in_progress(conflicting_delivery: Delivery)
     assert str(repo.head.target) == conflicting_delivery.pull.sha
 
 
-def test_context_fetched_once(conflicting_delivery: Delivery) -> None:
+def test_context_fetched_once(conflicting_delivery: Delivery, stop_at_push: None) -> None:
     delivery = conflicting_delivery
     delivery.tickets[FIRST] = delivery.tickets[FIRST].model_copy(
         update={"body": "## Summary\n\nUse the old behavior.\n\n## Details\n\nKeep private."}
@@ -426,7 +430,7 @@ def test_context_fetched_once(conflicting_delivery: Delivery) -> None:
     )
     developer = Developer()
 
-    with pytest.raises(FlowError, match="next step after the review"):
+    with pytest.raises(RepositoryError, match="stopped at push"):
         delivery.run(developer, resolver=sdk_resolver(adapter))
 
     first, second = [session.job for session in adapter.sessions]
@@ -456,7 +460,10 @@ DECISION_QUESTION = "Which behavior should the merge preserve?"
 
 @pytest.mark.parametrize("headless", [False, True])
 def test_decision_settled_by_parent_is_not_asked(
-    conflicting_delivery: Delivery, headless: bool, monkeypatch: pytest.MonkeyPatch
+    conflicting_delivery: Delivery,
+    headless: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    stop_at_push: None,
 ) -> None:
     delivery = conflicting_delivery
     add_parent(delivery)
@@ -471,7 +478,7 @@ def test_decision_settled_by_parent_is_not_asked(
         return render(input)
 
     monkeypatch.setattr(ResolverInput, "render", capture)
-    with pytest.raises(FlowError, match="next step after the review"):
+    with pytest.raises(RepositoryError, match="stopped at push"):
         delivery.run(developer, resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
 
     assert not any(DECISION_TAG in question.tags for question in developer.asked)
@@ -499,7 +506,9 @@ def iter_responses(*responses: str) -> Callable[[Job, int, str], str]:
 
 
 @pytest.mark.parametrize("parents", ["available", "absent", "unreadable", "repeat"])
-def test_unsettled_decision_goes_to_developer(conflicting_delivery: Delivery, parents: str) -> None:
+def test_unsettled_decision_goes_to_developer(
+    conflicting_delivery: Delivery, parents: str, stop_at_push: None
+) -> None:
     delivery = conflicting_delivery
     if parents != "absent":
         add_parent(delivery)
@@ -518,7 +527,7 @@ def test_unsettled_decision_goes_to_developer(conflicting_delivery: Delivery, pa
     lookup = FakeAdapter([FOUND if repeat else "## Not found"])
     developer = Developer(decision_answer="Keep the branch behavior")
 
-    with pytest.raises(FlowError, match="next step after the review"):
+    with pytest.raises(RepositoryError, match="stopped at push"):
         delivery.run(developer, resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
 
     questions = [question for question in developer.asked if DECISION_TAG in question.tags]
@@ -1314,11 +1323,13 @@ def sdk_reviewer(adapter: FakeAdapter) -> SdkMergeReviewer:
     return SdkMergeReviewer(AgentRunner({"codex": adapter}), Prompts())
 
 
-def test_review_without_finding_continues(conflicting_delivery: Delivery) -> None:
+def test_review_without_finding_continues(
+    conflicting_delivery: Delivery, stop_at_push: None
+) -> None:
     resolver = FakeAdapter(iter_responses("## Resolved"))
     reviewer = FakeAdapter([CLEAN_REVIEW])
 
-    with pytest.raises(FlowError, match="next step after the review"):
+    with pytest.raises(RepositoryError, match="stopped at push"):
         conflicting_delivery.run(
             Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer)
         )
@@ -1330,11 +1341,13 @@ def test_review_without_finding_continues(conflicting_delivery: Delivery) -> Non
     assert "+resolved\n" in job.input
 
 
-def test_blocking_finding_starts_fix_round(conflicting_delivery: Delivery) -> None:
+def test_blocking_finding_starts_fix_round(
+    conflicting_delivery: Delivery, stop_at_push: None
+) -> None:
     resolver = FakeAdapter(iter_responses("## Resolved", "## Resolved\n\n- a.txt: Fixed."))
     reviewer = FakeAdapter(iter_responses(BLOCKING_REVIEW, CLEAN_REVIEW))
 
-    with pytest.raises(FlowError, match="next step after the review"):
+    with pytest.raises(RepositoryError, match="stopped at push"):
         conflicting_delivery.run(
             Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer)
         )
@@ -1368,12 +1381,12 @@ def test_third_blocking_finding_stops(conflicting_delivery: Delivery) -> None:
     assert str(remote.references[f"refs/heads/{delivery.pull.head}"].target) == delivery.pull.sha
 
 
-def test_unsettled_quote_is_blocking(conflicting_delivery: Delivery) -> None:
+def test_unsettled_quote_is_blocking(conflicting_delivery: Delivery, stop_at_push: None) -> None:
     add_parent(conflicting_delivery)
     resolver = FakeAdapter(iter_responses(DECISION, "## Resolved", "## Resolved"))
     reviewer = FakeAdapter(iter_responses(BLOCKING_REVIEW, CLEAN_REVIEW))
 
-    with pytest.raises(FlowError, match="next step after the review"):
+    with pytest.raises(RepositoryError, match="stopped at push"):
         conflicting_delivery.run(
             Developer(),
             resolver=sdk_resolver(resolver),
@@ -1389,14 +1402,16 @@ def test_unsettled_quote_is_blocking(conflicting_delivery: Delivery) -> None:
     assert BLOCKING_FINDING in resolver.sessions[-1].job.input
 
 
-def test_rejected_ticket_answer_goes_to_developer(conflicting_delivery: Delivery) -> None:
+def test_rejected_ticket_answer_goes_to_developer(
+    conflicting_delivery: Delivery, stop_at_push: None
+) -> None:
     add_parent(conflicting_delivery)
     resolver = FakeAdapter(iter_responses(DECISION, "## Resolved", DECISION, "## Resolved"))
     reviewer = FakeAdapter(iter_responses(BLOCKING_REVIEW, CLEAN_REVIEW))
     lookup = FakeAdapter([FOUND])
     developer = Developer(decision_answer="Keep the branch behavior")
 
-    with pytest.raises(FlowError, match="next step after the review"):
+    with pytest.raises(RepositoryError, match="stopped at push"):
         conflicting_delivery.run(
             developer,
             resolver=sdk_resolver(resolver),
@@ -1417,7 +1432,7 @@ def test_rejected_ticket_answer_goes_to_developer(conflicting_delivery: Delivery
 
 @pytest.mark.parametrize("blocking", [False, True])
 def test_reviewer_decision_is_answered_like_any_decision(
-    conflicting_delivery: Delivery, blocking: bool
+    conflicting_delivery: Delivery, blocking: bool, stop_at_push: None
 ) -> None:
     add_parent(conflicting_delivery)
     resolver = FakeAdapter(
@@ -1430,8 +1445,8 @@ def test_reviewer_decision_is_answered_like_any_decision(
     lookup = FakeAdapter(["## Not found"])
     developer = Developer(decision_answer="Keep the branch behavior")
 
-    expected = BLOCKING_FINDING if blocking else "next step after the review"
-    with pytest.raises(FlowError, match=expected):
+    expected = BLOCKING_FINDING if blocking else "stopped at push"
+    with pytest.raises(FlowError if blocking else RepositoryError, match=expected):
         conflicting_delivery.run(
             developer,
             resolver=sdk_resolver(resolver),
@@ -1460,3 +1475,306 @@ def test_headless_reviewer_decision_stops_after_commit(conflicting_delivery: Del
     assert "fugue merge" in instructions
     assert "merge --abort" not in instructions
     conflicting_delivery.github.pr.merge_at.assert_not_awaited()
+
+
+@pytest.fixture
+def stop_at_push(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Commits, "push", AsyncMock(side_effect=RepositoryError("stopped at push")))
+
+
+def delivery_origin(delivery: Delivery) -> pygit2.Repository:
+    return pygit2.Repository(str(delivery.github.repository.root / "origin"))
+
+
+def origin_head(delivery: Delivery) -> str:
+    return str(delivery_origin(delivery).references[f"refs/heads/{delivery.pull.head}"].target)
+
+
+def report_push(
+    delivery: Delivery,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    after_push: Callable[[], None] | None = None,
+) -> list[str]:
+    push = Commits.push
+    pushed: list[str] = []
+
+    async def push_and_report(commits: Commits, branch: str) -> None:
+        await push(commits, branch)
+        sha = origin_head(delivery)
+        pushed.append(sha)
+        delivery.pull = delivery.pull.model_copy(update={"sha": sha, "mergeable": True})
+        delivery.github.pr.merged_head.return_value = sha
+        if after_push is not None:
+            after_push()
+
+    monkeypatch.setattr(Commits, "push", push_and_report)
+    return pushed
+
+
+def advance_base(delivery: Delivery) -> pygit2.Oid:
+    origin = delivery_origin(delivery)
+    ref = f"refs/heads/{delivery.pull.base}"
+    tip = origin.references[ref].peel(pygit2.Commit).id
+    new_tip = add_commit(origin, ref, [tip], "Moved base", {"a.txt": f"{tip}\n".encode()})
+    delivery.pull = delivery.pull.model_copy(update={"mergeable": False})
+    return new_tip
+
+
+def test_resolved_head_is_pushed_without_force(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    pushed = report_push(delivery, monkeypatch)
+    resolver = FakeAdapter(iter_responses("## Resolved"))
+
+    with pytest.raises(FlowStopped, match="left open"):
+        delivery.run(Developer(decline=APPROVAL), resolver=sdk_resolver(resolver))
+
+    assert pushed == [origin_head(delivery)]
+    repo = pygit2.Repository(str(resolver.sessions[0].job.cwd))
+    assert pushed == [str(repo.head.target)]
+    delivery.github.pr.checks.assert_awaited_once_with(PULL, sha=pushed[0])
+
+
+def test_push_refused_when_origin_moved(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    moved: list[str] = []
+
+    def advance_head(job: Job, count: int, message: str) -> str:
+        sha = add_commit(
+            delivery_origin(delivery),
+            f"refs/heads/{delivery.pull.head}",
+            [pygit2.Oid(hex=delivery.pull.sha)],
+            "Concurrent change",
+            {"a.txt": b"other\n"},
+        )
+        moved.append(str(sha))
+        delivery.pull = delivery.pull.model_copy(update={"sha": str(sha)})
+        return CLEAN_REVIEW
+
+    reviewer = FakeAdapter(advance_head)
+    resolver = FakeAdapter(iter_responses("## Resolved"))
+    with pytest.raises(RepositoryError, match=r"push|refused"):
+        delivery.run(Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer))
+
+    assert moved == [origin_head(delivery)]
+    repo = pygit2.Repository(str(resolver.sessions[0].job.cwd))
+    assert len(repo.head.peel(pygit2.Commit).parents) == 2
+    with pytest.raises(RepositoryError, match="diverged"):
+        delivery.run(Developer())
+
+
+def test_approval_asked_after_push(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    pushed = report_push(delivery, monkeypatch)
+
+    def on_approval() -> None:
+        assert pushed == [origin_head(delivery)]
+        delivery.github.pr.checks.assert_awaited_once_with(PULL, sha=pushed[0])
+
+    developer = Developer(on_approval=on_approval)
+    delivery.run(developer, resolver=sdk_resolver(FakeAdapter(iter_responses("## Resolved"))))
+
+    assert developer.questions.count(APPROVAL) == 1
+    delivery.github.pr.merge_at.assert_awaited_once_with(PULL, pushed[0])
+
+
+def test_stopped_before_push_resumes_at_review(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    add_parent(delivery)
+    resolver = FakeAdapter(iter_responses(DECISION, "## Resolved"))
+    lookup = FakeAdapter([FOUND])
+    with monkeypatch.context() as patch:
+        patch.setattr(Commits, "push", AsyncMock(side_effect=RepositoryError("push failed")))
+        with pytest.raises(RepositoryError, match="push failed"):
+            delivery.run(Developer(), resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
+    repo = pygit2.Repository(str(resolver.sessions[-1].job.cwd))
+    original = str(repo.head.target)
+
+    pushed = report_push(delivery, monkeypatch)
+    developer = Developer()
+    unused_resolver = FakeAdapter([])
+    unused_lookup = FakeAdapter([])
+    reviewer = FakeAdapter([CLEAN_REVIEW])
+    delivery.run(
+        developer,
+        resolver=sdk_resolver(unused_resolver),
+        reviewer=sdk_reviewer(reviewer),
+        lookup=sdk_lookup(unused_lookup),
+    )
+
+    assert pushed == [original]
+    assert not unused_resolver.sessions
+    assert not unused_lookup.sessions
+    assert len(reviewer.sessions) == 1
+    review_input = reviewer.sessions[0].job.input
+    assert "Answered by: ticket #1" in review_input
+    assert "Quote: Keep the base behavior." in review_input
+    assert "The resolver recommended:" not in review_input
+    assert APPROVAL in developer.questions
+
+
+def test_resume_needs_record(conflicting_delivery: Delivery, stop_at_push: None) -> None:
+    delivery = conflicting_delivery
+    resolver = FakeAdapter(iter_responses("## Resolved"))
+    with pytest.raises(RepositoryError, match="stopped at push"):
+        delivery.run(Developer(), resolver=sdk_resolver(resolver))
+    worktree = resolver.sessions[0].job.cwd
+    asyncio.run(Commits(worktree).amend_merge("No record", ("a.txt",)))
+
+    with pytest.raises(FlowError, match="settlement record"):
+        delivery.run(Developer())
+
+
+def test_base_moved_while_stopped_resolves_again(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    add_parent(delivery)
+    resolver = FakeAdapter(iter_responses(DECISION, "## Resolved", DECISION, "## Resolved"))
+    lookup = FakeAdapter(iter_responses(FOUND, FOUND))
+    with monkeypatch.context() as patch:
+        patch.setattr(Commits, "push", AsyncMock(side_effect=RepositoryError("push failed")))
+        with pytest.raises(RepositoryError, match="push failed"):
+            delivery.run(Developer(), resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
+    repo = pygit2.Repository(str(resolver.sessions[0].job.cwd))
+    old = repo.head.peel(pygit2.Commit).id
+    base = advance_base(delivery)
+
+    pushed = report_push(delivery, monkeypatch)
+    delivery.run(Developer(), resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
+
+    head = repo.head.peel(pygit2.Commit)
+    assert head.parent_ids == [old, base]
+    assert pushed == [str(head.id)]
+    assert len(resolver.sessions) == 4
+    assert len(lookup.sessions) == 2
+
+
+def test_moved_base_starts_second_resolution(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    add_parent(delivery)
+    moved: list[pygit2.Oid] = []
+
+    def after_push() -> None:
+        if not moved:
+            moved.append(advance_base(delivery))
+
+    pushed = report_push(delivery, monkeypatch, after_push=after_push)
+    resolver = FakeAdapter(iter_responses(DECISION, "## Resolved", DECISION, "## Resolved"))
+    lookup = FakeAdapter(iter_responses(FOUND, FOUND))
+    reviewer = FakeAdapter(iter_responses(CLEAN_REVIEW, CLEAN_REVIEW))
+
+    delivery.run(
+        Developer(),
+        resolver=sdk_resolver(resolver),
+        lookup=sdk_lookup(lookup),
+        reviewer=sdk_reviewer(reviewer),
+    )
+
+    assert len(pushed) == 2
+    assert len(lookup.sessions) == 2
+    assert len(resolver.sessions) == 4
+    assert "Source: ticket #1" not in resolver.sessions[2].job.input
+    assert [session.job.name for session in reviewer.sessions] == ["reviewer", "reviewer 2"]
+    head = delivery_origin(delivery)[pushed[-1]].peel(pygit2.Commit)
+    assert head.parent_ids == [pygit2.Oid(hex=pushed[0]), moved[0]]
+    assert origin_head(delivery) == pushed[1]
+
+
+def test_third_resolution_not_started(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+
+    def after_push() -> None:
+        advance_base(delivery)
+
+    pushed = report_push(delivery, monkeypatch, after_push=after_push)
+    resolver = FakeAdapter(iter_responses("## Resolved", "## Resolved"))
+    reviewer = FakeAdapter(iter_responses(CLEAN_REVIEW, CLEAN_REVIEW))
+
+    with pytest.raises(FlowError, match=rf"#{PULL}.*2 resolutions"):
+        delivery.run(Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer))
+
+    assert len(resolver.sessions) == len(reviewer.sessions) == len(pushed) == 2
+    assert origin_head(delivery) == pushed[1]
+    repo = pygit2.Repository(str(resolver.sessions[-1].job.cwd))
+    assert str(repo.head.target) == pushed[1]
+    assert repo.state() == pygit2.enums.RepositoryState.NONE
+    delivery.github.pr.comment.assert_not_awaited()
+
+
+def test_stale_head_after_push_stops(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    before = delivery.pull.sha
+    resolver = FakeAdapter(iter_responses("## Resolved"))
+
+    with pytest.raises(FlowError, match="GitHub still shows head") as error:
+        delivery.run(Developer(), resolver=sdk_resolver(resolver))
+
+    assert before[:7] in str(error.value)
+    assert origin_head(delivery)[:7] in str(error.value)
+    assert len(resolver.sessions) == 1
+    delivery.github.pr.comment.assert_not_awaited()
+
+
+def test_resumed_review_rejection_keeps_record_and_allows_lookup(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    add_parent(delivery)
+    resolver = FakeAdapter(iter_responses(DECISION, "## Resolved"))
+    lookup = FakeAdapter([FOUND])
+    with monkeypatch.context() as patch:
+        patch.setattr(Commits, "push", AsyncMock(side_effect=RepositoryError("push failed")))
+        with pytest.raises(RepositoryError, match="push failed"):
+            delivery.run(Developer(), resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
+
+    pushed = report_push(delivery, monkeypatch)
+    resolver = FakeAdapter(iter_responses(DECISION, "## Resolved"))
+    lookup = FakeAdapter(["## Not found"])
+    reviewer = FakeAdapter(iter_responses(BLOCKING_REVIEW, CLEAN_REVIEW))
+    delivery.run(
+        Developer(decision_answer="Keep the branch behavior"),
+        resolver=sdk_resolver(resolver),
+        reviewer=sdk_reviewer(reviewer),
+        lookup=sdk_lookup(lookup),
+    )
+
+    assert len(lookup.sessions) == 1
+    head = delivery_origin(delivery)[pushed[0]].peel(pygit2.Commit)
+    record = SettlementRecord.parse(head.message)
+    assert record is not None
+    assert [decision.source for decision in record.decisions] == [
+        AnswerSource.TICKET,
+        AnswerSource.DEVELOPER,
+    ]
+
+
+def test_push_rejects_head_changed_during_review(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    before = delivery.pull.sha
+
+    def change_head(job: Job, count: int, message: str) -> str:
+        repo = pygit2.Repository(str(job.cwd))
+        old = repo.head.peel(pygit2.Commit)
+        add_commit(repo, repo.head.name, [old.id], "Unreviewed change", {})
+        return CLEAN_REVIEW
+
+    with pytest.raises(FlowError, match="worktree head changed"):
+        delivery.run(
+            Developer(),
+            resolver=sdk_resolver(FakeAdapter(iter_responses("## Resolved"))),
+            reviewer=sdk_reviewer(FakeAdapter(change_head)),
+        )
+
+    assert origin_head(delivery) == before
+    delivery.github.pr.checks.assert_not_awaited()

@@ -283,3 +283,27 @@ def test_commit_merge_preserves_staged_base_changes(tmp_path: Path, pull: PullRe
     commit = repo.head.peel(pygit2.Commit)
     assert commit.tree["extra.txt"].peel(pygit2.Blob).data == b"from base\n"
     assert (path / "extra.txt").read_text() == "local edit\n"
+
+
+def test_merged_base_detects_unpushed_merge(tmp_path: Path, pull: PullRequest) -> None:
+    main = tmp_path / "main"
+    _, theirs = setup_origin(tmp_path / "origin", main, pull.head)
+    result = merge(main, pull)
+    worktree = result.worktree.path
+    repo = pygit2.Repository(str(worktree))
+    repo.config["user.name"] = AUTHOR.name
+    repo.config["user.email"] = AUTHOR.email
+    commits = Commits(worktree)
+    assert asyncio.run(commits.merged_base(pull.base)) is None
+
+    (worktree / "a.txt").write_text("resolved\n")
+    sha = asyncio.run(commits.commit_merge("Merge develop", result.conflicted))
+    assert asyncio.run(commits.merged_base(pull.base)) == sha
+    assert merge(main, pull).resumed == sha
+
+    ref = repo.references[f"refs/remotes/origin/{pull.base}"]
+    add_commit(repo, ref.name, [theirs], "New base tip", {})
+    assert asyncio.run(commits.merged_base(pull.base)) is None
+    repo.references[ref.name].set_target(theirs)
+    add_commit(repo, repo.head.name, [pygit2.Oid(hex=sha)], "Ordinary commit", {})
+    assert asyncio.run(commits.merged_base(pull.base)) is None

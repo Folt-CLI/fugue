@@ -13,6 +13,7 @@ from fugue.models import PullRequest, Ticket
 class BaseMerge:
     worktree: Worktree
     conflicted: tuple[str, ...]
+    resumed: str | None = None
 
 
 class MergeBase(Action):
@@ -33,5 +34,9 @@ class MergeBase(Action):
             )
         async with self.part(self.PARTS[1]):
             token = self.github.config.token.get_secret_value()
-            conflicted = await Commits(worktree.path, token).merge(base)
+            commits = Commits(worktree.path, token)
+            resumed = await commits.merged_base(base)
+            if resumed is not None:
+                return BaseMerge(worktree, (), resumed=resumed)
+            conflicted = await commits.merge(base)
         return BaseMerge(worktree=worktree, conflicted=tuple(conflicted))

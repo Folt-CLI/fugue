@@ -140,6 +140,10 @@ class Commits:
         """Merge origin's base into the worktree without committing and list conflicted paths."""
         return await asyncio.to_thread(self._merge, base)
 
+    async def merged_base(self, base: str) -> str | None:
+        """The head merge commit if its second parent is the current origin base."""
+        return await asyncio.to_thread(self._merged_base, base)
+
     async def sides(
         self, base: str, files: Sequence[str], merge: str | None = None
     ) -> tuple[list[SideCommit], list[SideCommit]]:
@@ -214,6 +218,20 @@ class Commits:
             )
         except (KeyError, pygit2.GitError) as error:
             raise RepositoryError(f"could not merge origin/{base}: {error}") from error
+
+    def _merged_base(self, base: str) -> str | None:
+        repo = self._open()
+        if repo.state() != pygit2.enums.RepositoryState.NONE or repo.head_is_unborn:
+            return None
+        head = repo.head.peel(pygit2.Commit)
+        base_ref = repo.references.get(f"refs/remotes/origin/{base}")
+        if (
+            base_ref is not None
+            and len(head.parent_ids) == 2
+            and head.parent_ids[1] == base_ref.target
+        ):
+            return str(head.id)
+        return None
 
     def _sides(
         self, base: str, files: frozenset[str], merge: str | None

@@ -46,3 +46,6 @@ class DeliveryState(WorktreeState):
     reviews: int = 0
     fix_rounds: int = 0
     findings: tuple[str, ...] = ()
+    resolutions: int = 0
+    pushed: str | None = None
+    resumed_skipped: tuple[int, ...] = ()

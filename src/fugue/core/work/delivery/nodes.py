@@ -45,6 +45,7 @@ from fugue.errors import FlowError, FlowStopped, GitHubError
 Deps = FlowDeps[WorkConfig]
 Context = GraphRunContext[DeliveryState, Deps]
 MAX_FIX_ROUNDS = 2
+MAX_RESOLUTIONS = 2
 
 
 async def _check_done(state: DeliveryState, deps: Deps) -> UnitsCheck | None:
@@ -187,6 +188,10 @@ class CheckReadyToMergeNode(DeliveryStep):
             interval=config.ci_interval,
             grace=config.ci_grace,
         )
+        if state.pushed is not None and state.ready.sha != state.pushed:
+            raise FlowError(
+                f"GitHub still shows head {state.ready.sha[:7]} after pushing {state.pushed[:7]}"
+            )
         state.pull = state.pull.model_copy(update={"base": base})
         return state.ready.sha
 
@@ -208,6 +213,11 @@ class MergeBaseNode(DeliveryStep):
 
     async def act(self, state: DeliveryState, deps: Deps) -> str:
         assert state.pull is not None
+        if state.resolutions >= MAX_RESOLUTIONS:
+            raise FlowError(
+                f"Pull request #{state.pull.number} still has conflicts after "
+                f"{MAX_RESOLUTIONS} resolutions"
+            )
         result = await MergeBase(deps.github, deps.reporter).perform(
             state.read_ticket,
             state.pull,
@@ -225,10 +235,35 @@ class MergeBaseNode(DeliveryStep):
         state.merge_commit = None
         state.resolution = None
         state.findings = ()
+        state.resumed_skipped = ()
+        if result.resumed is None:
+            state.resolutions += 1
+        else:
+            message = await Commits(result.worktree.path).message(result.resumed)
+            record = SettlementRecord.parse(message)
+            if record is None:
+                raise FlowError(
+                    f"The merge commit {result.resumed[:7]} has no settlement record to resume from"
+                )
+            state.merge_commit = result.resumed
+            state.conflicted = tuple(path for path, _ in record.files)
+            state.resumed_skipped = record.skipped
+            state.settled.extend(
+                SettledDecision(
+                    question=decision.question,
+                    source=decision.source,
+                    answer=decision.settled,
+                    ticket=decision.ticket,
+                    quote=decision.quote,
+                )
+                for decision in record.decisions
+            )
         return result.worktree.branch
 
-    async def run(self, ctx: Context) -> ResolveConflictsNode:
+    async def run(self, ctx: Context) -> ReviewMergeNode | ResolveConflictsNode:
         await self.execute(ctx)
+        if ctx.state.merge_commit is not None:
+            return ReviewMergeNode()
         return ResolveConflictsNode()
 
 
@@ -393,11 +428,12 @@ class CommitMergeNode(DeliveryStep):
         worktree = state.worktree
         assert worktree is not None and state.resolution is not None
         ticket = state.read_ticket
+        skipped = state.parents.skipped if state.parents is not None else ()
         record = SettlementRecord.build(
             state.conflicted,
             state.resolution.notes,
             state.settled,
-            state.parents.skipped if state.parents is not None else (),
+            tuple(dict.fromkeys((*state.resumed_skipped, *skipped))),
         )
         message = (
             f"{ticket.issue_type}[#{ticket.number}]: "
@@ -434,7 +470,7 @@ class ReviewMergeNode(DeliveryStep):
         )
         return f"Blocking findings: {len(state.review.blocking)}"
 
-    async def run(self, ctx: Context) -> AnswerDecisionNode | ResolveConflictsNode:
+    async def run(self, ctx: Context) -> AnswerDecisionNode | ResolveConflictsNode | PushMergeNode:
         await self.execute(ctx)
         state = ctx.state
         review = state.review
@@ -451,7 +487,32 @@ class ReviewMergeNode(DeliveryStep):
         if review.blocking:
             return ResolveConflictsNode()
         state.findings = ()
-        raise FlowError("The next step after the review is not implemented")
+        return PushMergeNode()
+
+
+@dataclass
+class PushMergeNode(DeliveryStep):
+    name = "Push the resolution"
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return ("Push the merge commit",)
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        assert state.worktree is not None and state.pull is not None
+        assert state.merge_commit is not None
+        token = deps.github.config.token.get_secret_value()
+        commits = Commits(state.worktree.path, token)
+        async with self.part(deps, self.parts(deps.config)[0]):
+            if await commits.head() != state.merge_commit:
+                raise FlowError("The worktree head changed after the resolution was reviewed")
+            await commits.push(state.pull.head)
+        state.pushed = state.merge_commit
+        return state.pushed
+
+    async def run(self, ctx: Context) -> CheckReadyToMergeNode:
+        await self.execute(ctx)
+        return CheckReadyToMergeNode()
 
 
 @dataclass
