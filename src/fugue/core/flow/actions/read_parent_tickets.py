@@ -33,14 +33,14 @@ class ReadParentTickets(Action):
             parent = await self.github.issue.parent(ticket.number)
             parent_tier = Route.TIERS.get(parent.issue_type) if parent else None
             numbers = (
-                GatherBuildsOn.numbers(ticket.body, ignore_fences=True)
+                GatherBuildsOn.numbers(ticket.body, declared_only=True)
                 if tier is Tier.LOGIC
                 else []
             )
             if parent and parent_tier in (Tier.EPIC, Tier.QUESTION):
                 numbers.append(parent.number)
             elif parent and tier is Tier.UNIT and parent_tier is Tier.LOGIC:
-                numbers = [parent.number, *GatherBuildsOn.numbers(parent.body, ignore_fences=True)]
+                numbers = [parent.number, *GatherBuildsOn.numbers(parent.body, declared_only=True)]
 
             for number in dict.fromkeys(numbers):
                 if number == ticket.number:

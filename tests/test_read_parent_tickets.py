@@ -75,16 +75,19 @@ def test_parent_lookup_error_propagates(github: MagicMock, reporter: RecordingRe
 
 
 @pytest.mark.parametrize("kind", ["Feature", "Task"])
+@pytest.mark.parametrize("declaration", ["Builds on #3", "**Builds on**\n\n- #3"])
 def test_only_declared_builds_on_are_read(
-    kind: str, github: MagicMock, reporter: RecordingReporter
+    kind: str, declaration: str, github: MagicMock, reporter: RecordingReporter
 ) -> None:
-    body = """## Summary
+    body = f"""## Summary
 
 This example builds on #16.
 
 ## Solution
 
 ```markdown
+Builds on #19
+
 **Builds on**
 
 - #17
@@ -92,9 +95,7 @@ This example builds on #16.
 
 ## Scope
 
-**Builds on**
-
-- #3
+{declaration}
 
 ```markdown
 - #18

@@ -14,6 +14,10 @@ class GatherBuildsOn(Action):
     SECTION = re.compile(r"^(?:\*\*Builds on\*\*|#{1,6}\s*Builds on)\s*$", re.IGNORECASE)
     """The line that opens the Builds on section: a bold label or a heading."""
     COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+    INLINE = re.compile(
+        r"(?:[-+*]\s+)?Builds on:?\s+#\d+(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and\s+)?)#\d+)*\.?",
+        re.IGNORECASE,
+    )
 
     async def perform(self, ticket: Ticket) -> list[Ticket]:
         """The tickets named in the M's Builds on section, in the order they are named. A ticket
@@ -33,11 +37,11 @@ class GatherBuildsOn(Action):
         return found
 
     @classmethod
-    def numbers(cls, body: str, *, ignore_fences: bool = False) -> list[int]:
+    def numbers(cls, body: str, *, declared_only: bool = False) -> list[int]:
         """The ticket numbers in the Builds on section of a body: from its label to the next
-        label or heading."""
+        label or heading. Delivery also reads standalone Builds on lines and ignores fences."""
         lines = cls.COMMENT.sub("", body).splitlines()
-        if ignore_fences:
+        if declared_only:
             lines = list(Sections.without_fences(lines))
         inside = False
         found: list[int] = []
@@ -47,7 +51,9 @@ class GatherBuildsOn(Action):
                 inside = True
                 continue
             if inside and (stripped.startswith("**") or stripped.startswith("#")):
-                break
-            if inside:
+                if not declared_only:
+                    break
+                inside = False
+            if inside or (declared_only and cls.INLINE.fullmatch(stripped)):
                 found += [int(n) for n in re.findall(r"(?<![\w/])#(\d+)", stripped)]
         return list(dict.fromkeys(found))
