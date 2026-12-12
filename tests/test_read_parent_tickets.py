@@ -74,6 +74,36 @@ def test_parent_lookup_error_propagates(github: MagicMock, reporter: RecordingRe
         asyncio.run(ReadParentTickets(github, reporter).perform(ticket(1, "Task")))
 
 
+def test_grouping_parent_in_another_repository_is_skipped(
+    github: MagicMock, reporter: RecordingReporter
+) -> None:
+    github.issue.parent.return_value = ticket(2, "Epic").model_copy(
+        update={"url": "https://github.com/Folt-CLI/other/issues/2"}
+    )
+    github.issue.get.return_value = ticket(2, "Feature").model_copy(
+        update={"body": "## Summary\n\nAn unrelated local ticket."}
+    )
+
+    result = asyncio.run(ReadParentTickets(github, reporter).perform(ticket(1, "Task")))
+
+    assert result.texts == {}
+    assert result.skipped == (2,)
+    github.issue.get.assert_not_awaited()
+
+
+def test_builds_on_colon_declaration(github: MagicMock, reporter: RecordingReporter) -> None:
+    delivery = ticket(1, "Feature").model_copy(update={"body": "## Scope\n\nBuilds on: #421"})
+    github.issue.get.return_value = ticket(421, "Feature").model_copy(
+        update={"state": "closed", "body": "## Summary\n\nA settled decision."}
+    )
+
+    result = asyncio.run(ReadParentTickets(github, reporter).perform(delivery))
+
+    assert result.texts == {421: "A settled decision."}
+    assert result.skipped == ()
+    github.issue.get.assert_awaited_once_with(421)
+
+
 @pytest.mark.parametrize("kind", ["Feature", "Task"])
 @pytest.mark.parametrize("declaration", ["Builds on #3", "**Builds on**\n\n- #3"])
 def test_only_declared_builds_on_are_read(

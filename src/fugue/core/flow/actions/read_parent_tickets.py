@@ -37,10 +37,22 @@ class ReadParentTickets(Action):
                 if tier is Tier.LOGIC
                 else []
             )
-            if parent and parent_tier in (Tier.EPIC, Tier.QUESTION):
-                numbers.append(parent.number)
-            elif parent and tier is Tier.UNIT and parent_tier is Tier.LOGIC:
-                numbers = [parent.number, *GatherBuildsOn.numbers(parent.body, declared_only=True)]
+            foreign_parent = None
+            if parent and (
+                parent_tier in (Tier.EPIC, Tier.QUESTION)
+                or (tier is Tier.UNIT and parent_tier is Tier.LOGIC)
+            ):
+                parent_repository = parent.url.rpartition("/issues/")[0]
+                delivery_repository = ticket.url.rpartition("/issues/")[0]
+                if parent_repository.casefold() != delivery_repository.casefold():
+                    foreign_parent = parent.number
+                elif parent_tier is Tier.LOGIC:
+                    numbers = [
+                        parent.number,
+                        *GatherBuildsOn.numbers(parent.body, declared_only=True),
+                    ]
+                else:
+                    numbers.append(parent.number)
 
             for number in dict.fromkeys(numbers):
                 if number == ticket.number:
@@ -53,4 +65,6 @@ class ReadParentTickets(Action):
                     summary = (Sections.get(parent_ticket.body, "Summary") or "").strip()
                     solution = (Sections.get(parent_ticket.body, "Solution") or "").strip()
                     texts[number] = "\n\n".join(text for text in (summary, solution) if text)
+            if foreign_parent is not None:
+                skipped.append(foreign_parent)
         return ParentTickets(texts, tuple(skipped))

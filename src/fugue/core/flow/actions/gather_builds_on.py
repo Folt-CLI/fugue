@@ -15,7 +15,7 @@ class GatherBuildsOn(Action):
     """The line that opens the Builds on section: a bold label or a heading."""
     COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
     LIST_MARKER = r"(?:[-+*]|\d+[.)])\s+"
-    INLINE = re.compile(rf"(?:{LIST_MARKER})?(?:Builds on|\*\*Builds on\*\*)\s+", re.IGNORECASE)
+    INLINE = re.compile(rf"(?:{LIST_MARKER})?(?:Builds on|\*\*Builds on\*\*):?\s+", re.IGNORECASE)
     LIST_ENTRY = re.compile(LIST_MARKER)
     REFERENCES = re.compile(r"#\d+(?:(?:\s*,\s*(?:and\s+)?|\s+(?:and\s+)?)#\d+)*\.?", re.IGNORECASE)
 
