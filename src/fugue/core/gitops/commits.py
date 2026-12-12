@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from fugue.errors import RepositoryError
 
 UNIT_TAG = re.compile(r"[^\[\n]*\[#(\d+)\]: ")
+CONFLICT_MARKER = re.compile(rb"^(?:<{7,}|\|{7,}|>{7,}) ", re.MULTILINE)
 
 
 class CommitInfo(BaseModel):
@@ -410,6 +411,12 @@ class Commits:
             index = repo.index
             for path in conflicted:
                 file = self._path / path
+                if (
+                    not file.is_symlink()
+                    and file.is_file()
+                    and CONFLICT_MARKER.search(file.read_bytes())
+                ):
+                    raise RepositoryError(f"unresolved conflict markers in {path}")
                 if file.is_symlink() or file.exists():
                     index.add(path)
                 else:

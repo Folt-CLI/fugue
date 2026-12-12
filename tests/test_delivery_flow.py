@@ -344,6 +344,21 @@ def test_resolver_leaves_commit_to_fugue(conflicting_delivery: Delivery) -> None
     assert (cwd / "a.txt").read_text() == "resolved\n"
 
 
+def test_resolver_cannot_commit_unresolved_conflict_markers(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    adapter = FakeAdapter(["## Resolved\n\n- a.txt: Kept both."])
+
+    with pytest.raises(RepositoryError, match=r"unresolved conflict markers in a\.txt"):
+        delivery.run(Developer(), resolver=sdk_resolver(adapter))
+
+    cwd = adapter.sessions[0].job.cwd
+    repo = pygit2.Repository(str(cwd))
+    assert repo.state() == pygit2.enums.RepositoryState.MERGE
+    assert str(repo.head.target) == delivery.pull.sha
+    assert repo.index.conflicts is not None
+    delivery.github.pr.merge_at.assert_not_awaited()
+
+
 def test_commit_failure_leaves_merge_in_progress(
     conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
 ) -> None:
