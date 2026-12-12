@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict
 from fugue.core.flow.sections import Sections
 from fugue.core.work.unit.decision import Decision
 
+CONTEXT_STOP_CHOICE = "Stop and leave the conflict to the developer"
+
 
 class Outcome(StrEnum):
     RESOLVED = "resolved"
@@ -48,7 +50,7 @@ class Resolution(BaseModel):
         )
         choices = (
             "Resolve with the context it already has",
-            "Stop and leave the conflict to the developer",
+            CONTEXT_STOP_CHOICE,
         )
         body = f"{question}\n\n1. {choices[0]}\n2. {choices[1]}"
         return Decision.make(

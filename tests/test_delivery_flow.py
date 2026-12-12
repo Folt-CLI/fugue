@@ -600,6 +600,28 @@ def test_second_context_request_goes_through_lookup(conflicting_delivery: Delive
     assert len(adapter.sessions) == 2
 
 
+def test_second_context_request_stop_leaves_conflict_to_developer(
+    conflicting_delivery: Delivery,
+) -> None:
+    delivery = conflicting_delivery
+    add_parent(delivery)
+    adapter = FakeAdapter(
+        iter_responses(f"## Needs context\n\n- #{FIRST}", f"## Needs context\n\n- #{SECOND}")
+    )
+    lookup = FakeAdapter(["## Not found"])
+    developer = Developer(decision_answer="Stop and leave the conflict to the developer")
+
+    with pytest.raises(FlowStopped, match="stays pending"):
+        delivery.run(developer, resolver=sdk_resolver(adapter), lookup=sdk_lookup(lookup))
+
+    assert len(adapter.sessions) == 2
+    assert len(lookup.sessions) == 1
+    repo = pygit2.Repository(str(adapter.sessions[-1].job.cwd))
+    assert repo.state() == pygit2.enums.RepositoryState.MERGE
+    assert str(repo.head.target) == delivery.pull.sha
+    delivery.github.pr.merge_at.assert_not_awaited()
+
+
 def test_fetch_then_decision(conflicting_delivery: Delivery) -> None:
     delivery = conflicting_delivery
     adapter = FakeAdapter(iter_responses(f"## Needs context\n\n- #{FIRST}", DECISION))

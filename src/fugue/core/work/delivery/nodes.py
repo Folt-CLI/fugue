@@ -33,7 +33,7 @@ from fugue.core.reporting import Message, PullRequestReady
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.delivery.answers import AnswerSource, SettledDecision, decision_key
 from fugue.core.work.delivery.record import SettlementRecord
-from fugue.core.work.delivery.resolution import Outcome, Resolution
+from fugue.core.work.delivery.resolution import CONTEXT_STOP_CHOICE, Outcome, Resolution
 from fugue.core.work.delivery.resolver_input import ResolverInput
 from fugue.core.work.delivery.state import DeliveryState
 from fugue.core.work.result import WorkResult
@@ -347,7 +347,10 @@ class AnswerDecisionNode(DeliveryStep):
             await deps.reporter.report(Message(text=printed))
             raise FlowStopped(f"Stopped: #{state.number} waits for the developer's decision.")
         answer, _ = await ask_decision(
-            deps.reporter, decision, f"Stopped: the decision on #{state.number} stays pending."
+            deps.reporter,
+            decision,
+            f"Stopped: the decision on #{state.number} stays pending.",
+            additional_stop_choice=CONTEXT_STOP_CHOICE,
         )
         state.settled.append(
             SettledDecision(
