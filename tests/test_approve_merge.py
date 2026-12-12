@@ -68,11 +68,17 @@ def approve(
     checks: ChecksResult | None = None,
     tickets: Sequence[tuple[Ticket, str]] = (),
     left_out: Sequence[Ticket] = (),
+    resolution: Sequence[str] = (),
 ) -> str:
     ready = ReadyToMerge(HEAD, checks if checks is not None else ChecksResult(waited=False))
     return asyncio.run(
         ApproveMerge(github, reporter).perform(
-            pull, ready, tickets, left_out=left_out, disposition_field="Disposition"
+            pull,
+            ready,
+            tickets,
+            left_out=left_out,
+            disposition_field="Disposition",
+            resolution=resolution,
         )
     )
 
@@ -394,3 +400,19 @@ def test_comment_fails(github: MagicMock, reporter: MagicMock, pull: PullRequest
     reporter.ask.assert_awaited_once()
     github.pr.comment.assert_awaited_once()
     github.pr.merge.assert_not_awaited()
+
+
+def test_approve_merge_resolution_lines(
+    github: MagicMock, reporter: MagicMock, pull: PullRequest
+) -> None:
+    tickets = [(ticket(306), "Merged")]
+    approve(github, reporter, pull, tickets=tickets)
+    baseline = question(reporter).body
+    reporter.ask.reset_mock()
+
+    lines = ("**Conflict resolution**", "", "- a.txt — Kept both")
+    approve(github, reporter, pull, tickets=tickets, resolution=lines)
+    body = question(reporter).body
+
+    before, after = baseline.split("\n\n**Tickets and Dispositions**")
+    assert body == "\n\n".join((before, "\n".join(lines), f"**Tickets and Dispositions**{after}"))

@@ -280,6 +280,19 @@ class PullRequests(Area):
         parents = commit["parents"]["nodes"]
         return parents[1]["oid"] if len(parents) == 2 else None
 
+    async def commit_message(self, sha: str) -> str | None:
+        """Read the commit message, or return None if GitHub cannot find the commit."""
+        with self._github.guard(f"commit {sha[:7]} of {self._slug}"):
+            try:
+                response = await self._client.rest.git.async_get_commit(
+                    self._owner, self._name, sha
+                )
+            except RequestFailed as error:
+                if error.response.status_code == 404:
+                    return None
+                raise
+        return response.parsed_data.message
+
     async def checks(self, number: int, *, sha: str | None = None) -> Sequence[Check]:
         """The check runs on a commit of the pull request: `sha`, or its current head."""
         sha = sha or (await self.get(number)).sha

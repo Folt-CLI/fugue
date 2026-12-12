@@ -526,12 +526,22 @@ class ApproveMergeNode(DeliveryStep):
 
     async def act(self, state: DeliveryState, deps: Deps) -> str:
         assert state.pull is not None and state.ready is not None
+        async with self.part(deps, ApproveMerge.PARTS[0]):
+            message = await deps.github.pr.commit_message(state.ready.sha)
+        resolution: list[str] = []
+        if message is not None:
+            record = SettlementRecord.parse(message)
+            if record is not None:
+                resolution = record.approval_lines()
+            elif SettlementRecord.HEADING in message:
+                resolution = ["The merge commit has a settlement record that Fugue could not read."]
         state.approved_sha = await ApproveMerge(deps.github, deps.reporter).perform(
             state.pull,
             state.ready,
             state.closing,
             left_out=state.units.left_out if state.units is not None else (),
             disposition_field=deps.config.disposition_field,
+            resolution=resolution,
         )
         return state.approved_sha
 

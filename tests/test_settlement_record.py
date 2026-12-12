@@ -136,3 +136,23 @@ def test_amend_merge_rejects_markers(committed_merge: pygit2.Repository) -> None
         asyncio.run(Commits(worktree).amend_merge("Fix the resolution", ("a.txt",)))
 
     assert repo.head.target == old
+
+
+def test_approval_lines_escape() -> None:
+    record = SettlementRecord(
+        files=(("docs/[draft]*.md", "Kept `base`."),),
+        decisions=(
+            DecisionSettlement("*Which?*", AnswerSource.TICKET, "[A]", 1, "Use `base`."),
+            DecisionSettlement("What next?", AnswerSource.DEVELOPER, "*Wait*"),
+        ),
+        skipped=(7,),
+    )
+
+    assert record.approval_lines() == [
+        "**Conflict resolution**",
+        "",
+        r"- docs\/\[draft\]\*\.md — Kept \`base\`\.",
+        r"- \*Which\?\* — \[A\] — ticket #1, quote: “Use \`base\`\.”",
+        r"- What next\? — \*Wait\* — answered by the developer",
+        "- Parent #7 could not be read",
+    ]

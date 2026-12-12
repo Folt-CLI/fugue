@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Self
 
+from fugue.core.flow.actions.approve_merge import markdown_text
 from fugue.core.work.delivery.answers import AnswerSource, SettledDecision
 
 PATH_UNESCAPES = {r"\\": "\\", r"\n": "\n", r"\r": "\r"}
@@ -90,6 +91,23 @@ class SettlementRecord:
             blocks.append(block)
         blocks.extend(f"Skipped parent: #{number}" for number in self.skipped)
         return "\n\n".join(blocks)
+
+    def approval_lines(self) -> list[str]:
+        lines = ["**Conflict resolution**", ""]
+        lines.extend(f"- {markdown_text(path)} — {markdown_text(how)}" for path, how in self.files)
+        for decision in self.decisions:
+            question = markdown_text(decision.question)
+            settled = markdown_text(decision.settled)
+            if decision.source is AnswerSource.TICKET:
+                ticket = markdown_text(str(decision.ticket))
+                quote = markdown_text(decision.quote or "")
+                lines.append(f"- {question} — {settled} — ticket #{ticket}, quote: “{quote}”")
+            else:
+                lines.append(f"- {question} — {settled} — answered by the developer")
+        lines.extend(
+            f"- Parent #{markdown_text(str(number))} could not be read" for number in self.skipped
+        )
+        return lines
 
     @classmethod
     def parse(cls, message: str) -> Self | None:

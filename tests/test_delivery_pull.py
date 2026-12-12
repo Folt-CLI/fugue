@@ -4,6 +4,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
+from githubkit.exception import RequestFailed
+from githubkit.response import Response
+from httpx2 import Request
+from httpx2 import Response as HTTPResponse
 
 from fugue.core.flow import Naming
 from fugue.core.github import Github
@@ -189,3 +193,29 @@ def test_empty_slug(github: MagicMock) -> None:
 
     assert branch == PREFIX
     assert find(github, naming.prefix(untitled)).head == branch
+
+
+def test_commit_message(github: MagicMock) -> None:
+    sha = "a" * 40
+    git = github.client.rest.git
+    git.async_get_commit = AsyncMock(
+        return_value=SimpleNamespace(parsed_data=SimpleNamespace(message="Merge develop"))
+    )
+    pulls = PullRequests(github)
+
+    assert asyncio.run(pulls.commit_message(sha)) == "Merge develop"
+    git.async_get_commit.assert_awaited_once_with("Folt-CLI", "fugue", sha)
+    github.guard.assert_called_once_with(f"commit {sha[:7]} of {REPOSITORY}")
+
+    request = Request("GET", f"https://api.github.com/repos/{REPOSITORY}/git/commits/{sha}")
+    git.async_get_commit.side_effect = RequestFailed(
+        Response(HTTPResponse(404, request=request), object)
+    )
+    assert asyncio.run(pulls.commit_message(sha)) is None
+
+    github.guard.side_effect = Github.guard.__get__(github)
+    git.async_get_commit.side_effect = RequestFailed(
+        Response(HTTPResponse(500, request=request), object)
+    )
+    with pytest.raises(GitHubError, match=f"HTTP 500 for commit {sha[:7]}"):
+        asyncio.run(pulls.commit_message(sha))

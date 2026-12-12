@@ -157,6 +157,7 @@ class Delivery:
             get=AsyncMock(side_effect=lambda number: self.pull),
             checks=AsyncMock(return_value=[]),
             comment=AsyncMock(),
+            commit_message=AsyncMock(return_value=None),
             merge_at=AsyncMock(side_effect=self.merge),
             merged_head=AsyncMock(return_value=HEAD),
         )
@@ -1778,3 +1779,81 @@ def test_push_rejects_head_changed_during_review(conflicting_delivery: Delivery)
 
     assert origin_head(delivery) == before
     delivery.github.pr.checks.assert_not_awaited()
+
+
+@pytest.fixture
+def approval_record() -> SettlementRecord:
+    return SettlementRecord(
+        files=(("a.txt", "Kept the base"), ("other.py", "Kept both")),
+        decisions=(
+            DecisionSettlement("Keep both?", AnswerSource.TICKET, "Yes", 1, "Keep both"),
+            DecisionSettlement("Keep both?", AnswerSource.DEVELOPER, "No"),
+        ),
+        skipped=(7,),
+    )
+
+
+def approval_body(delivery: Delivery, *, message: str | None) -> str:
+    delivery.github.pr.commit_message.return_value = message
+    developer = Developer(decline=APPROVAL)
+    with pytest.raises(FlowStopped, match="left open"):
+        delivery.run(developer)
+    return next(question.body for question in developer.asked if question.text == APPROVAL)
+
+
+def test_approval_lists_conflicted_files(
+    delivery: Delivery, approval_record: SettlementRecord
+) -> None:
+    body = approval_body(delivery, message=f"Merge develop\n\n{approval_record.render()}")
+
+    assert "**Conflict resolution**" in body
+    assert "- a\\.txt — Kept the base" in body
+    assert "- other\\.py — Kept both" in body
+
+
+def test_approval_lists_ticket_answers(
+    delivery: Delivery, approval_record: SettlementRecord
+) -> None:
+    body = approval_body(delivery, message=approval_record.render())
+
+    ticket = r"Keep both\? — Yes — ticket #1, quote: “Keep both”"
+    developer = r"Keep both\? — No — answered by the developer"
+    assert body.index(ticket) < body.index(developer)
+    assert "Parent #7 could not be read" in body
+
+
+def test_approval_reads_commit_not_run_state(
+    delivery: Delivery, approval_record: SettlementRecord
+) -> None:
+    sha = "b" * 40
+    delivery.github.pr.get.side_effect = None
+    delivery.github.pr.get.return_value = delivery.pull.model_copy(update={"sha": sha})
+    body = approval_body(delivery, message=approval_record.render())
+
+    assert "\n".join(approval_record.approval_lines()) in body
+    assert not (delivery.github.repository.root / ".worktrees").exists()
+    delivery.github.pr.commit_message.assert_awaited_once_with(sha)
+
+
+def test_approval_without_record_is_unchanged(delivery: Delivery) -> None:
+    baseline = approval_body(delivery, message=None)
+
+    assert approval_body(delivery, message="Ordinary commit on top of the merge") == baseline
+    assert "Conflict resolution" not in baseline
+
+
+def test_unreadable_record_is_shown(delivery: Delivery) -> None:
+    body = approval_body(delivery, message="Merge develop\n\nSettlement record\n\nUnknown block")
+
+    assert "The merge commit has a settlement record that Fugue could not read." in body
+
+
+def test_commit_message_failure_stops(delivery: Delivery) -> None:
+    delivery.github.pr.commit_message.side_effect = GitHubError("GitHub refused the commit read")
+    developer = Developer()
+
+    with pytest.raises(GitHubError, match="refused the commit read"):
+        delivery.run(developer)
+
+    assert APPROVAL not in developer.questions
+    delivery.github.pr.comment.assert_not_awaited()
