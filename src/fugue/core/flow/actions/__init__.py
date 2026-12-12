@@ -23,6 +23,7 @@ from fugue.core.flow.actions.read_blockers import ReadBlockers
 from fugue.core.flow.actions.read_context import ReadContext, TicketContext
 from fugue.core.flow.actions.read_details import ReadDetails
 from fugue.core.flow.actions.read_parent import ReadParent
+from fugue.core.flow.actions.read_parent_tickets import ParentTickets, ReadParentTickets
 from fugue.core.flow.actions.read_ticket import ReadTicket
 from fugue.core.flow.actions.record_answer import RecordAnswer
 from fugue.core.flow.actions.run_command import RunCommand
@@ -51,12 +52,14 @@ __all__ = [
     "MoveStatus",
     "NewTicket",
     "OpenPullRequest",
+    "ParentTickets",
     "PrepareBranch",
     "PublishDocuments",
     "ReadBlockers",
     "ReadContext",
     "ReadDetails",
     "ReadParent",
+    "ReadParentTickets",
     "ReadTicket",
     "ReadyToMerge",
     "RecordAnswer",

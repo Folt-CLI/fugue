@@ -1,0 +1,74 @@
+import asyncio
+from unittest.mock import MagicMock, call
+
+import pytest
+from test_read_parent import RecordingReporter, ticket
+from test_read_parent import github as github
+from test_read_parent import reporter as reporter
+
+from fugue.core.flow import ReadParentTickets
+from fugue.errors import GitHubError
+
+
+@pytest.mark.parametrize(
+    ("kind", "body", "parent_kind", "expected"),
+    [
+        ("Task", "", "Feature", [2, 3, 4]),
+        ("Feature", "Builds on #3 and #4", "Epic", [3, 4, 2]),
+        ("Task", "", None, []),
+        ("Task", "", "Epic", [2]),
+        ("Task", "", "Incident", [2]),
+        ("Feature", "Builds on #1, #3, #2 and #3", "Question", [3, 2]),
+    ],
+)
+def test_parent_shapes(
+    kind: str,
+    body: str,
+    parent_kind: str | None,
+    expected: list[int],
+    github: MagicMock,
+    reporter: RecordingReporter,
+) -> None:
+    if parent_kind:
+        github.issue.parent.return_value = ticket(2, parent_kind).model_copy(
+            update={"body": "Builds on #3 and #4"}
+        )
+
+    result = asyncio.run(
+        ReadParentTickets(github, reporter).perform(
+            ticket(1, kind).model_copy(update={"body": body})
+        )
+    )
+
+    assert result.texts == dict.fromkeys(expected, "")
+    assert list(result.texts) == expected
+    assert result.skipped == ()
+    assert github.issue.get.await_args_list == [call(number) for number in expected]
+
+
+@pytest.mark.parametrize("all_unreadable", [False, True])
+def test_unreadable_parents(
+    all_unreadable: bool, github: MagicMock, reporter: RecordingReporter
+) -> None:
+    body = (
+        "## Summary\n\nSummary.\n\n## Scope\n\nScope.\n\n"
+        "## Solution\n\n### Constraints\n\n1. Constraint.\n\n## Details\n\nDetails."
+    )
+    closed = ticket(3, "Feature").model_copy(update={"body": body, "state": "closed"})
+    failure = GitHubError("unreadable")
+    github.issue.get.side_effect = [failure if all_unreadable else closed, failure]
+    delivery = ticket(1, "Feature").model_copy(update={"body": "Builds on #3 and #4"})
+
+    result = asyncio.run(ReadParentTickets(github, reporter).perform(delivery))
+
+    assert result.texts == (
+        {} if all_unreadable else {3: "Summary.\n\n### Constraints\n\n1. Constraint."}
+    )
+    assert result.skipped == ((3, 4) if all_unreadable else (4,))
+    assert github.issue.mock_calls == [call.parent(1), call.get(3), call.get(4)]
+
+
+def test_parent_lookup_error_propagates(github: MagicMock, reporter: RecordingReporter) -> None:
+    github.issue.parent.side_effect = GitHubError("unreadable")
+    with pytest.raises(GitHubError, match="unreadable"):
+        asyncio.run(ReadParentTickets(github, reporter).perform(ticket(1, "Task")))
