@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from fugue.core.flow import TicketContext
 from fugue.core.gitops.commits import Commits, SideCommit
-from fugue.core.work.delivery.answers import AnswerSource, SettledDecision
+from fugue.core.work.delivery.answers import AnswerSource, SettledDecision, decision_key
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,8 @@ class ResolverInput:
             sections.extend(f"#{number} could not be read" for number in self.context.unreadable)
         if self.answers:
             sections.append("# Decisions already answered")
-            for answer in self.answers:
+            latest_answers = {decision_key(answer.question): answer for answer in self.answers}
+            for answer in latest_answers.values():
                 sections.append(
                     f"Question: {answer.question}\nAnswer: {answer.choice or answer.answer}"
                 )

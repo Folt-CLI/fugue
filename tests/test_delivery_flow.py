@@ -517,7 +517,25 @@ def test_unsettled_decision_goes_to_developer(conflicting_delivery: Delivery, pa
     assert "Keep the branch behavior" in final
     assert "the developer" in final
     if repeat:
-        assert "ticket #1" in final
+        assert "Source: ticket #1" not in final
+        assert "Answer: Keep the base behavior" not in final
+        repo = pygit2.Repository(str(resolver.sessions[-1].job.cwd))
+        record = SettlementRecord.parse(repo.head.peel(pygit2.Commit).message)
+        assert record is not None
+        assert record.decisions == (
+            DecisionSettlement(
+                DECISION_QUESTION,
+                AnswerSource.TICKET,
+                "Keep the base behavior",
+                1,
+                "Keep the base behavior.",
+            ),
+            DecisionSettlement(
+                " ".join(questions[0].text.split()),
+                AnswerSource.DEVELOPER,
+                "Keep the branch behavior",
+            ),
+        )
 
 
 @pytest.mark.parametrize("answer", [None, "Stop"])

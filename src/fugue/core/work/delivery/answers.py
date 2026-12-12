@@ -4,8 +4,6 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
-from fugue.core.work.unit.decision import Decision
-
 
 class AnswerSource(StrEnum):
     TICKET = "ticket"
@@ -24,5 +22,5 @@ class SettledDecision(BaseModel):
     recommended: str | None = None
 
 
-def decision_key(decision: Decision) -> str:
-    return " ".join((decision.question or decision.body).split()).casefold()
+def decision_key(question: str) -> str:
+    return " ".join(question.split()).casefold()

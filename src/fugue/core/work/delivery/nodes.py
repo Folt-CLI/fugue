@@ -305,7 +305,8 @@ class AnswerDecisionNode(DeliveryStep):
     async def act(self, state: DeliveryState, deps: Deps) -> str:
         assert state.resolution is not None and state.resolution.decision is not None
         decision = state.resolution.decision
-        key = decision_key(decision)
+        question = decision.question or decision.body
+        key = decision_key(question)
         if key not in state.looked_up:
             state.looked_up.add(key)
             if state.parents is None:
@@ -321,7 +322,7 @@ class AnswerDecisionNode(DeliveryStep):
                 if found is not None:
                     state.settled.append(
                         SettledDecision(
-                            question=decision.question or decision.body,
+                            question=question,
                             source=AnswerSource.TICKET,
                             answer=found.answer,
                             choice=found.choice,
@@ -350,7 +351,7 @@ class AnswerDecisionNode(DeliveryStep):
         )
         state.settled.append(
             SettledDecision(
-                question=decision.question or decision.body,
+                question=question,
                 source=AnswerSource.DEVELOPER,
                 answer=answer,
                 recommended=decision.recommended,
