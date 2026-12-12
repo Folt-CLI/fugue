@@ -35,6 +35,7 @@ from fugue.core.work.delivery.answers import AnswerSource, SettledDecision, deci
 from fugue.core.work.delivery.record import SettlementRecord
 from fugue.core.work.delivery.resolution import CONTEXT_STOP_CHOICE, Outcome, Resolution
 from fugue.core.work.delivery.resolver_input import ResolverInput
+from fugue.core.work.delivery.review import MergeReviewInput
 from fugue.core.work.delivery.state import DeliveryState
 from fugue.core.work.result import WorkResult
 from fugue.core.work.unit.decision_question import ask_decision
@@ -43,6 +44,7 @@ from fugue.errors import FlowError, FlowStopped, GitHubError
 
 Deps = FlowDeps[WorkConfig]
 Context = GraphRunContext[DeliveryState, Deps]
+MAX_FIX_ROUNDS = 2
 
 
 async def _check_done(state: DeliveryState, deps: Deps) -> UnitsCheck | None:
@@ -220,6 +222,9 @@ class MergeBaseNode(DeliveryStep):
         state.parents = None
         state.settled.clear()
         state.looked_up.clear()
+        state.merge_commit = None
+        state.resolution = None
+        state.findings = ()
         return result.worktree.branch
 
     async def run(self, ctx: Context) -> ResolveConflictsNode:
@@ -242,6 +247,8 @@ class ResolveConflictsNode(DeliveryStep):
             state.conflicted,
             context=state.context,
             answers=tuple(state.settled),
+            findings=state.findings,
+            merge=state.merge_commit,
         )
         before = await commits.head()
         try:
@@ -338,12 +345,20 @@ class AnswerDecisionNode(DeliveryStep):
 
         if deps.config.headless or not deps.reporter.can_converse:
             assert state.worktree is not None
-            abort = f"git -C {quote(str(state.worktree.path))} merge --abort"
-            recovery = (
-                "The local merge is still in progress. Save any worktree edits you want to keep, "
-                f"then run `{abort}` to restart the resolution. "
-                "Move aside any remaining uncommitted changes before retrying."
-            )
+            if state.merge_commit is None:
+                abort = f"git -C {quote(str(state.worktree.path))} merge --abort"
+                recovery = (
+                    "The local merge is still in progress. "
+                    "Save any worktree edits you want to keep, "
+                    f"then run `{abort}` to restart the resolution. "
+                    "Move aside any remaining uncommitted changes before retrying."
+                )
+            else:
+                recovery = (
+                    "The merge commit is local and not pushed. "
+                    f"Run `fugue merge {state.number}` in an interactive terminal "
+                    "to resume at the review."
+                )
             printed = DecisionNode.printed(
                 state.number, decision, f"fugue merge {state.number}", recovery=recovery
             )
@@ -390,12 +405,53 @@ class CommitMergeNode(DeliveryStep):
             f"Summary: Merge {worktree.base} and settle conflicts.\n\n"
             f"{record.render()}"
         )
-        state.merge_commit = await Commits(worktree.path).commit_merge(message, state.conflicted)
+        commits = Commits(worktree.path)
+        if state.merge_commit is None:
+            state.merge_commit = await commits.commit_merge(message, state.conflicted)
+        else:
+            state.merge_commit = await commits.amend_merge(message, state.conflicted)
         return state.merge_commit
 
-    async def run(self, ctx: Context) -> End[WorkResult]:
+    async def run(self, ctx: Context) -> ReviewMergeNode:
         await self.execute(ctx)
-        raise FlowError("The next step after the merge commit is not implemented")
+        return ReviewMergeNode()
+
+
+@dataclass
+class ReviewMergeNode(DeliveryStep):
+    name = "Review the resolution"
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        worktree = state.worktree
+        assert worktree is not None and state.merge_commit is not None
+        assert state.reviewer is not None
+        state.reviews += 1
+        review_input = await MergeReviewInput.gather(
+            Commits(worktree.path), state.merge_commit, state.conflicted, state.settled
+        )
+        state.review = await state.reviewer.run(
+            worktree, review_input.render(), state.reviews, deps.reporter
+        )
+        return f"Blocking findings: {len(state.review.blocking)}"
+
+    async def run(self, ctx: Context) -> AnswerDecisionNode | ResolveConflictsNode:
+        await self.execute(ctx)
+        state = ctx.state
+        review = state.review
+        assert review is not None
+        if review.blocking:
+            if state.fix_rounds == MAX_FIX_ROUNDS:
+                findings = "\n".join(f"- {finding}" for finding in review.blocking)
+                raise FlowError(f"The resolution still has blocking findings:\n{findings}")
+            state.fix_rounds += 1
+            state.findings = review.blocking
+        if review.decision is not None:
+            state.resolution = Resolution(outcome=Outcome.NEEDS_DECISION, decision=review.decision)
+            return AnswerDecisionNode()
+        if review.blocking:
+            return ResolveConflictsNode()
+        state.findings = ()
+        raise FlowError("The next step after the review is not implemented")
 
 
 @dataclass

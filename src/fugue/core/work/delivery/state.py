@@ -15,6 +15,7 @@ from fugue.core.work.delivery.answers import SettledDecision
 from fugue.core.work.delivery.lookup import Lookup
 from fugue.core.work.delivery.resolution import Resolution
 from fugue.core.work.delivery.resolver import Resolver
+from fugue.core.work.delivery.review import MergeReview, MergeReviewer
 from fugue.models import PullRequest, Ticket
 
 
@@ -40,3 +41,8 @@ class DeliveryState(WorktreeState):
     looked_up: set[str] = field(default_factory=set)
     lookups: int = 0
     merge_commit: str | None = None
+    reviewer: MergeReviewer | None = None
+    review: MergeReview | None = None
+    reviews: int = 0
+    fix_rounds: int = 0
+    findings: tuple[str, ...] = ()

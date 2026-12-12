@@ -177,6 +177,10 @@ class Prompts:
         """The additional instructions for an implementation agent building a batch."""
         return self._read(ROOT / "agents" / "implementation-batch.md").rstrip()
 
+    def review_resolution(self) -> str:
+        """The additional instructions for reviewing a delivery resolution."""
+        return self._read(ROOT / "agents" / "reviewer-resolution.md").rstrip()
+
     def response(self, issue_type: str) -> Template:
         """The ticket body template for an issue type."""
         name = re.sub(r"[^a-z0-9]+", "-", issue_type.lower()).strip("-")

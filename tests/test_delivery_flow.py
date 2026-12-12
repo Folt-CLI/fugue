@@ -31,6 +31,7 @@ from fugue.core.work.delivery.lookup import Lookup, SdkLookup
 from fugue.core.work.delivery.record import DecisionSettlement, SettlementRecord
 from fugue.core.work.delivery.resolver import Resolver, SdkResolver
 from fugue.core.work.delivery.resolver_input import ResolverInput
+from fugue.core.work.delivery.review import MergeReviewer, SdkMergeReviewer
 from fugue.errors import AgentError, FlowError, FlowStopped, GitHubError, RepositoryError
 from fugue.models import ProjectField, ProjectItem, ProjectOption, PullRequest, Ticket
 
@@ -213,10 +214,12 @@ class Delivery:
         auto: bool = False,
         resolver: Resolver | None = None,
         lookup: Lookup | None = None,
+        reviewer: MergeReviewer | None = None,
     ) -> WorkResult:
         config = self.config.model_copy(update={"auto": auto})
+        reviewer = reviewer or sdk_reviewer(FakeAdapter([CLEAN_REVIEW]))
         return asyncio.run(
-            DeliveryFlow(self.github, config, resolver, lookup).run(number, developer)
+            DeliveryFlow(self.github, config, resolver, lookup, reviewer).run(number, developer)
         )
 
     def assert_no_ticket_writes(self) -> None:
@@ -291,7 +294,7 @@ def test_delivery_commits_merge_before_approval(conflicting_delivery: Delivery) 
 
     adapter = FakeAdapter(resolve)
     lookup = FakeAdapter(iter_responses(FOUND, "## Not found"))
-    with pytest.raises(FlowError, match="next step after the merge commit"):
+    with pytest.raises(FlowError, match="next step after the review"):
         delivery.run(developer, resolver=sdk_resolver(adapter), lookup=sdk_lookup(lookup))
 
     assert "a.txt" in adapter.sessions[0].job.input
@@ -334,7 +337,7 @@ def test_resolver_leaves_commit_to_fugue(conflicting_delivery: Delivery) -> None
         return "## Resolved"
 
     adapter = FakeAdapter(resolve)
-    with pytest.raises(FlowError, match="next step after the merge commit"):
+    with pytest.raises(FlowError, match="next step after the review"):
         delivery.run(Developer(), resolver=sdk_resolver(adapter))
 
     cwd = adapter.sessions[0].job.cwd
@@ -423,7 +426,7 @@ def test_context_fetched_once(conflicting_delivery: Delivery) -> None:
     )
     developer = Developer()
 
-    with pytest.raises(FlowError, match="next step after the merge commit"):
+    with pytest.raises(FlowError, match="next step after the review"):
         delivery.run(developer, resolver=sdk_resolver(adapter))
 
     first, second = [session.job for session in adapter.sessions]
@@ -468,7 +471,7 @@ def test_decision_settled_by_parent_is_not_asked(
         return render(input)
 
     monkeypatch.setattr(ResolverInput, "render", capture)
-    with pytest.raises(FlowError, match="next step after the merge commit"):
+    with pytest.raises(FlowError, match="next step after the review"):
         delivery.run(developer, resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
 
     assert not any(DECISION_TAG in question.tags for question in developer.asked)
@@ -515,7 +518,7 @@ def test_unsettled_decision_goes_to_developer(conflicting_delivery: Delivery, pa
     lookup = FakeAdapter([FOUND if repeat else "## Not found"])
     developer = Developer(decision_answer="Keep the branch behavior")
 
-    with pytest.raises(FlowError, match="next step after the merge commit"):
+    with pytest.raises(FlowError, match="next step after the review"):
         delivery.run(developer, resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
 
     questions = [question for question in developer.asked if DECISION_TAG in question.tags]
@@ -1300,3 +1303,160 @@ def test_failed_write_releases_lock(delivery: Delivery, write: str) -> None:
         assert delivery.pull.state == "open"
         delivery.assert_no_ticket_writes()
     assert delivery.lock.holder() is None
+
+
+CLEAN_REVIEW = "## Blocking\n\nNone."
+BLOCKING_FINDING = "The quote does not settle Which behavior should the merge preserve?"
+BLOCKING_REVIEW = f"## Blocking\n\n- {BLOCKING_FINDING}"
+
+
+def sdk_reviewer(adapter: FakeAdapter) -> SdkMergeReviewer:
+    return SdkMergeReviewer(AgentRunner({"codex": adapter}), Prompts())
+
+
+def test_review_without_finding_continues(conflicting_delivery: Delivery) -> None:
+    resolver = FakeAdapter(iter_responses("## Resolved"))
+    reviewer = FakeAdapter([CLEAN_REVIEW])
+
+    with pytest.raises(FlowError, match="next step after the review"):
+        conflicting_delivery.run(
+            Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer)
+        )
+
+    assert len(resolver.sessions) == len(reviewer.sessions) == 1
+    job = reviewer.sessions[0].job
+    assert job.access.value == "read_only"
+    assert not job.servers
+    assert "+resolved\n" in job.input
+
+
+def test_blocking_finding_starts_fix_round(conflicting_delivery: Delivery) -> None:
+    resolver = FakeAdapter(iter_responses("## Resolved", "## Resolved\n\n- a.txt: Fixed."))
+    reviewer = FakeAdapter(iter_responses(BLOCKING_REVIEW, CLEAN_REVIEW))
+
+    with pytest.raises(FlowError, match="next step after the review"):
+        conflicting_delivery.run(
+            Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer)
+        )
+
+    assert BLOCKING_FINDING in resolver.sessions[1].job.input
+    assert "## Theirs" in resolver.sessions[1].job.input
+    repo = pygit2.Repository(str(resolver.sessions[0].job.cwd))
+    head = repo.head.peel(pygit2.Commit)
+    assert head.parent_ids == [
+        pygit2.Oid(hex=conflicting_delivery.pull.sha),
+        repo.lookup_reference("refs/remotes/origin/develop").target,
+    ]
+    record = SettlementRecord.parse(head.message)
+    assert record is not None
+    assert record.files == (("a.txt", "Fixed."),)
+    assert [session.job.name for session in reviewer.sessions] == ["reviewer", "reviewer 2"]
+
+
+def test_third_blocking_finding_stops(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    resolver = FakeAdapter(iter_responses("## Resolved", "## Resolved", "## Resolved"))
+    reviewer = FakeAdapter(iter_responses(BLOCKING_REVIEW, BLOCKING_REVIEW, BLOCKING_REVIEW))
+
+    with pytest.raises(FlowError, match=BLOCKING_FINDING):
+        delivery.run(Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer))
+
+    assert len(resolver.sessions) == len(reviewer.sessions) == 3
+    delivery.github.pr.comment.assert_not_awaited()
+    delivery.github.pr.merge_at.assert_not_awaited()
+    remote = pygit2.Repository(str(delivery.github.repository.root / "origin"))
+    assert str(remote.references[f"refs/heads/{delivery.pull.head}"].target) == delivery.pull.sha
+
+
+def test_unsettled_quote_is_blocking(conflicting_delivery: Delivery) -> None:
+    add_parent(conflicting_delivery)
+    resolver = FakeAdapter(iter_responses(DECISION, "## Resolved", "## Resolved"))
+    reviewer = FakeAdapter(iter_responses(BLOCKING_REVIEW, CLEAN_REVIEW))
+
+    with pytest.raises(FlowError, match="next step after the review"):
+        conflicting_delivery.run(
+            Developer(),
+            resolver=sdk_resolver(resolver),
+            reviewer=sdk_reviewer(reviewer),
+            lookup=sdk_lookup(FakeAdapter([FOUND])),
+        )
+
+    review_input = reviewer.sessions[0].job.input
+    assert "ticket #1" in review_input
+    assert "Settled: Keep the base behavior" in review_input
+    assert "Quote: Keep the base behavior." in review_input
+    assert "The resolver recommended: Keep the branch behavior" in review_input
+    assert BLOCKING_FINDING in resolver.sessions[-1].job.input
+
+
+def test_rejected_ticket_answer_goes_to_developer(conflicting_delivery: Delivery) -> None:
+    add_parent(conflicting_delivery)
+    resolver = FakeAdapter(iter_responses(DECISION, "## Resolved", DECISION, "## Resolved"))
+    reviewer = FakeAdapter(iter_responses(BLOCKING_REVIEW, CLEAN_REVIEW))
+    lookup = FakeAdapter([FOUND])
+    developer = Developer(decision_answer="Keep the branch behavior")
+
+    with pytest.raises(FlowError, match="next step after the review"):
+        conflicting_delivery.run(
+            developer,
+            resolver=sdk_resolver(resolver),
+            reviewer=sdk_reviewer(reviewer),
+            lookup=sdk_lookup(lookup),
+        )
+
+    assert len(lookup.sessions) == 1
+    assert developer.questions.count(DECISION_QUESTION) == 1
+    repo = pygit2.Repository(str(resolver.sessions[-1].job.cwd))
+    record = SettlementRecord.parse(repo.head.peel(pygit2.Commit).message)
+    assert record is not None
+    assert [decision.source for decision in record.decisions] == [
+        AnswerSource.TICKET,
+        AnswerSource.DEVELOPER,
+    ]
+
+
+@pytest.mark.parametrize("blocking", [False, True])
+def test_reviewer_decision_is_answered_like_any_decision(
+    conflicting_delivery: Delivery, blocking: bool
+) -> None:
+    add_parent(conflicting_delivery)
+    resolver = FakeAdapter(
+        iter_responses("## Resolved", "## Resolved", "## Resolved", "## Resolved")
+    )
+    review = BLOCKING_REVIEW if blocking else CLEAN_REVIEW
+    reviewer = FakeAdapter(
+        iter_responses(f"{review}\n\n{DECISION}", BLOCKING_REVIEW, BLOCKING_REVIEW, CLEAN_REVIEW)
+    )
+    lookup = FakeAdapter(["## Not found"])
+    developer = Developer(decision_answer="Keep the branch behavior")
+
+    expected = BLOCKING_FINDING if blocking else "next step after the review"
+    with pytest.raises(FlowError, match=expected):
+        conflicting_delivery.run(
+            developer,
+            resolver=sdk_resolver(resolver),
+            reviewer=sdk_reviewer(reviewer),
+            lookup=sdk_lookup(lookup),
+        )
+
+    assert len(lookup.sessions) == 1
+    assert developer.questions.count(DECISION_QUESTION) == 1
+    assert len(resolver.sessions) == (3 if blocking else 4)
+    assert "Source: the developer" in resolver.sessions[1].job.input
+    assert (BLOCKING_FINDING in resolver.sessions[1].job.input) == blocking
+
+
+def test_headless_reviewer_decision_stops_after_commit(conflicting_delivery: Delivery) -> None:
+    resolver = FakeAdapter(iter_responses("## Resolved"))
+    reviewer = FakeAdapter([f"{CLEAN_REVIEW}\n\n{DECISION}"])
+    developer = Developer()
+
+    with pytest.raises(FlowStopped, match="decision"):
+        conflicting_delivery.run(
+            developer, resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer)
+        )
+
+    instructions = next(message for message in developer.messages if DECISION_QUESTION in message)
+    assert "fugue merge" in instructions
+    assert "merge --abort" not in instructions
+    conflicting_delivery.github.pr.merge_at.assert_not_awaited()

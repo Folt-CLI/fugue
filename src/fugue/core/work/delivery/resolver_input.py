@@ -15,6 +15,7 @@ class ResolverInput:
     theirs: tuple[SideCommit, ...]
     context: TicketContext | None = None
     answers: tuple[SettledDecision, ...] = ()
+    findings: tuple[str, ...] = ()
 
     @classmethod
     async def gather(
@@ -25,9 +26,11 @@ class ResolverInput:
         *,
         context: TicketContext | None = None,
         answers: tuple[SettledDecision, ...] = (),
+        findings: tuple[str, ...] = (),
+        merge: str | None = None,
     ) -> "ResolverInput":
-        ours, theirs = await commits.sides(base, files)
-        return cls(tuple(files), tuple(ours), tuple(theirs), context, answers)
+        ours, theirs = await commits.sides(base, files, merge=merge)
+        return cls(tuple(files), tuple(ours), tuple(theirs), context, answers, findings)
 
     def render(self) -> str:
         files = "\n".join(f"- {path}" for path in self.files) or "No conflicted files"
@@ -58,4 +61,7 @@ class ResolverInput:
                     sections.append(f"Source: ticket #{answer.ticket}\nQuote: {answer.quote}")
                 else:
                     sections.append("Source: the developer")
+        if self.findings:
+            sections.append("# Blocking findings to fix")
+            sections.append("\n".join(f"- {finding}" for finding in self.findings))
         return "\n\n".join(sections)

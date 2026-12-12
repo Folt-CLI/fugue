@@ -2,12 +2,14 @@ import asyncio
 from pathlib import Path
 
 import pygit2
+import pytest
 from test_merge_base import AUTHOR, merge, setup_origin
 from test_merge_base import pull as pull
 
 from fugue.core.gitops import Commits
 from fugue.core.work.delivery.answers import AnswerSource, SettledDecision
 from fugue.core.work.delivery.record import DecisionSettlement, SettlementRecord
+from fugue.errors import RepositoryError
 from fugue.models import PullRequest
 
 
@@ -89,3 +91,48 @@ def test_record_reads_back_from_commit(tmp_path: Path, pull: PullRequest) -> Non
     sha = asyncio.run(commits.commit_merge(message, result.conflicted))
 
     assert SettlementRecord.parse(asyncio.run(commits.message(sha))) == record
+
+
+@pytest.fixture
+def committed_merge(tmp_path: Path, pull: PullRequest) -> pygit2.Repository:
+    main = tmp_path / "main"
+    setup_origin(tmp_path / "origin", main, pull.head)
+    result = merge(main, pull)
+    worktree = result.worktree.path
+    repo = pygit2.Repository(str(worktree))
+    repo.config["user.name"] = AUTHOR.name
+    repo.config["user.email"] = AUTHOR.email
+    (worktree / "a.txt").write_text("resolved\n")
+    asyncio.run(Commits(worktree).commit_merge("Resolve the conflict", result.conflicted))
+    return repo
+
+
+def test_amend_merge_keeps_two_parents(committed_merge: pygit2.Repository) -> None:
+    repo = committed_merge
+    assert repo.workdir is not None
+    worktree = Path(repo.workdir)
+    old = repo.head.peel(pygit2.Commit)
+    (worktree / "a.txt").write_text("fixed\n")
+    (worktree / "unrelated.txt").write_text("unrelated\n")
+
+    sha = asyncio.run(Commits(worktree).amend_merge("Fix the resolution", ("a.txt",)))
+
+    head = repo.head.peel(pygit2.Commit)
+    assert str(head.id) == sha
+    assert head.parent_ids == old.parent_ids
+    assert head.message == "Fix the resolution"
+    assert head.tree["a.txt"].id != old.tree["a.txt"].id
+    assert "unrelated.txt" not in head.tree
+
+
+def test_amend_merge_rejects_markers(committed_merge: pygit2.Repository) -> None:
+    repo = committed_merge
+    assert repo.workdir is not None
+    worktree = Path(repo.workdir)
+    old = repo.head.target
+    (worktree / "a.txt").write_text("<<<<<<< HEAD\n")
+
+    with pytest.raises(RepositoryError, match="unresolved conflict markers"):
+        asyncio.run(Commits(worktree).amend_merge("Fix the resolution", ("a.txt",)))
+
+    assert repo.head.target == old

@@ -20,8 +20,10 @@ from fugue.core.work.delivery.nodes import (
     MergeBaseNode,
     ReadTicketNode,
     ResolveConflictsNode,
+    ReviewMergeNode,
 )
 from fugue.core.work.delivery.resolver import Resolver, SdkResolver
+from fugue.core.work.delivery.review import MergeReviewer, SdkMergeReviewer
 from fugue.core.work.delivery.state import DeliveryState
 from fugue.core.work.result import WorkResult
 
@@ -41,10 +43,12 @@ class DeliveryFlow(Flow[WorkConfig, DeliveryState, WorkResult]):
         config: WorkConfig | None = None,
         resolver: Resolver | None = None,
         lookup: Lookup | None = None,
+        reviewer: MergeReviewer | None = None,
     ) -> None:
         super().__init__(github, config)
         self.resolver = resolver or SdkResolver.default()
         self.lookup = lookup or SdkLookup.default()
+        self.reviewer = reviewer or SdkMergeReviewer.default()
 
     def steps(self) -> list[StepOutline]:
         """List the checklist in the order used for an open pull request."""
@@ -60,6 +64,7 @@ class DeliveryFlow(Flow[WorkConfig, DeliveryState, WorkResult]):
             FetchContextNode,
             AnswerDecisionNode,
             CommitMergeNode,
+            ReviewMergeNode,
             ApproveMergeNode,
             MergeApprovedHeadNode,
             CloseDeliveredNode,
@@ -67,7 +72,9 @@ class DeliveryFlow(Flow[WorkConfig, DeliveryState, WorkResult]):
         return [StepOutline(node.name, node.parts(self.config)) for node in nodes]
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
-        state = DeliveryState(number=number, resolver=self.resolver, lookup=self.lookup)
+        state = DeliveryState(
+            number=number, resolver=self.resolver, lookup=self.lookup, reviewer=self.reviewer
+        )
         try:
             return await self.execute(state, reporter, f"#{number}")
         finally:

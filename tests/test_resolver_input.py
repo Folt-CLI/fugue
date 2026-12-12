@@ -156,3 +156,19 @@ def test_context_rendered() -> None:
     assert "# Tickets you asked for" in rendered
     assert "# Ticket #4\n\nSummary\n\n1. Keep approvals." in rendered
     assert "#19 could not be read" in rendered
+
+
+def test_sides_of_committed_merge(conflict: pygit2.Repository) -> None:
+    assert conflict.workdir is not None
+    worktree = Path(conflict.workdir)
+    conflict.config["user.name"] = "Developer"
+    conflict.config["user.email"] = "developer@example.com"
+    (worktree / "a.txt").write_text("resolved\n")
+    commits = Commits(worktree)
+    sha = asyncio.run(commits.commit_merge("Resolve the conflict", ("a.txt",)))
+
+    ours, theirs = asyncio.run(commits.sides("develop", ("a.txt",), merge=sha))
+
+    assert [commit.subject for commit in ours] == ["Branch subject"]
+    assert [commit.subject for commit in theirs] == ["Base subject"]
+    assert not gather(conflict).theirs

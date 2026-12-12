@@ -73,6 +73,14 @@ class Commits:
         """Stage the resolved paths, commit the merge in progress and return the new id."""
         return await asyncio.to_thread(self._commit_merge, message, conflicted)
 
+    async def amend_merge(self, message: str, files: Sequence[str]) -> str:
+        """Replace the head merge commit with the updated resolution."""
+        return await asyncio.to_thread(self._amend_merge, message, files)
+
+    async def merge_diff(self, sha: str, files: Sequence[str]) -> str:
+        """The changes in these paths against the merge commit's first parent."""
+        return await asyncio.to_thread(self._merge_diff, sha, frozenset(files))
+
     async def message(self, sha: str) -> str:
         """Read a commit's full message."""
         return await asyncio.to_thread(self._message, sha)
@@ -133,10 +141,10 @@ class Commits:
         return await asyncio.to_thread(self._merge, base)
 
     async def sides(
-        self, base: str, files: Sequence[str]
+        self, base: str, files: Sequence[str], merge: str | None = None
     ) -> tuple[list[SideCommit], list[SideCommit]]:
         """The commits unique to each side, restricted to these paths."""
-        return await asyncio.to_thread(self._sides, base, frozenset(files))
+        return await asyncio.to_thread(self._sides, base, frozenset(files), merge)
 
     def writable_git_paths(self, branch: str) -> tuple[Path, ...]:
         """The folders of Git's data that a commit on `branch` in this worktree has to write to.
@@ -207,23 +215,45 @@ class Commits:
         except (KeyError, pygit2.GitError) as error:
             raise RepositoryError(f"could not merge origin/{base}: {error}") from error
 
-    def _sides(self, base: str, files: frozenset[str]) -> tuple[list[SideCommit], list[SideCommit]]:
+    def _sides(
+        self, base: str, files: frozenset[str], merge: str | None
+    ) -> tuple[list[SideCommit], list[SideCommit]]:
         repo = self._open()
-        head = repo.head.peel(pygit2.Commit)
-        merge_heads = repo.listall_mergeheads()
-        target = (
-            merge_heads[0]
-            if merge_heads
-            else repo.lookup_reference(f"refs/remotes/origin/{base}").peel(pygit2.Commit).id
-        )
-        if repo.merge_base(head.id, target) is None:
+        if merge is not None:
+            commit = repo[merge].peel(pygit2.Commit)
+            ours, theirs = commit.parent_ids[:2]
+        else:
+            ours = repo.head.peel(pygit2.Commit).id
+            merge_heads = repo.listall_mergeheads()
+            theirs = (
+                merge_heads[0]
+                if merge_heads
+                else repo.lookup_reference(f"refs/remotes/origin/{base}").peel(pygit2.Commit).id
+            )
+        if repo.merge_base(ours, theirs) is None:
             raise RepositoryError(
                 f"{repo.head.shorthand} has no history in common with origin/{base}"
             )
         return (
-            self._side_commits(repo, head.id, target, files),
-            self._side_commits(repo, target, head.id, files),
+            self._side_commits(repo, ours, theirs, files),
+            self._side_commits(repo, theirs, ours, files),
         )
+
+    def _merge_diff(self, sha: str, files: frozenset[str]) -> str:
+        repo = self._open()
+        commit = repo[sha].peel(pygit2.Commit)
+        return "".join(self._patches_for_paths(repo.diff(commit.parents[0], commit), files))
+
+    @staticmethod
+    def _patches_for_paths(diff: pygit2.Diff, files: frozenset[str]) -> list[str]:
+        patches = []
+        for index, delta in enumerate(diff.deltas):
+            if delta.old_file.path not in files and delta.new_file.path not in files:
+                continue
+            patch = diff[index]
+            if patch is not None:
+                patches.append(patch.text or "")
+        return patches
 
     @staticmethod
     def _side_commits(
@@ -235,13 +265,7 @@ class Commits:
         for commit in walker:
             parents = commit.parents
             diff = repo.diff(parents[0], commit) if parents else commit.tree.diff_to_tree(swap=True)
-            patches = []
-            for index, delta in enumerate(diff.deltas):
-                if delta.old_file.path not in files and delta.new_file.path not in files:
-                    continue
-                patch = diff[index]
-                if patch is not None:
-                    patches.append(patch.text or "")
+            patches = Commits._patches_for_paths(diff, files)
             if patches:
                 subject, _, body = commit.message.partition("\n")
                 found.append(
@@ -432,6 +456,34 @@ class Commits:
             raise RepositoryError(f"could not commit the merge in {self._path}: {error}") from error
         return sha
 
+    def _amend_merge(self, message: str, files: Sequence[str]) -> str:
+        repo = self._open()
+        if repo.state() == pygit2.enums.RepositoryState.MERGE:
+            raise RepositoryError(f"{self._path} already has a merge in progress")
+        head = repo.head
+        parents = head.peel(pygit2.Commit).parent_ids
+        if len(parents) < 2:
+            raise RepositoryError(f"{self._path} does not have a merge commit at HEAD")
+        try:
+            index = repo.index
+            for path in files:
+                file = self._path / path
+                if (
+                    not file.is_symlink()
+                    and file.is_file()
+                    and self._has_new_conflict_markers(repo, parents, path, file.read_bytes())
+                ):
+                    raise RepositoryError(f"unresolved conflict markers in {path}")
+                if file.is_symlink() or file.exists():
+                    index.add(path)
+                elif path in index:
+                    index.remove(path)
+            sha = self._commit_index(repo, index, message, list(parents), ref=None)
+            head.set_target(pygit2.Oid(hex=sha))
+        except (pygit2.GitError, OSError) as error:
+            raise RepositoryError(f"could not amend the merge in {self._path}: {error}") from error
+        return sha
+
     @staticmethod
     def _has_new_conflict_markers(
         repo: pygit2.Repository,
@@ -463,6 +515,8 @@ class Commits:
         index: pygit2.Index,
         message: str,
         parents: list[pygit2.Oid | str],
+        *,
+        ref: str | None = "HEAD",
     ) -> str:
         try:
             author = repo.default_signature
@@ -472,7 +526,7 @@ class Commits:
             ) from None
         index.write()
         tree = index.write_tree()
-        return str(repo.create_commit("HEAD", author, author, message, tree, parents))
+        return str(repo.create_commit(ref, author, author, message, tree, parents))
 
     def _push(self, branch: str) -> None:
         repo = self._open()
