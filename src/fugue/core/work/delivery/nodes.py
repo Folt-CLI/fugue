@@ -321,7 +321,7 @@ class AnswerDecisionNode(DeliveryStep):
                     decision, state.parents, state.lookups, deps.reporter
                 )
                 if found is not None:
-                    if found.choice in ("Stop", CONTEXT_STOP_CHOICE):
+                    if (found.choice or found.answer) in ("Stop", CONTEXT_STOP_CHOICE):
                         raise FlowStopped(stop_message)
                     state.settled.append(
                         SettledDecision(

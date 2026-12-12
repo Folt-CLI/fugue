@@ -615,7 +615,7 @@ def test_second_context_request_goes_through_lookup(conflicting_delivery: Delive
     assert len(adapter.sessions) == 2
 
 
-@pytest.mark.parametrize("source", ["developer", "ticket"])
+@pytest.mark.parametrize("source", ["developer", "ticket", "ticket_written"])
 def test_second_context_request_stop_leaves_conflict_to_developer(
     conflicting_delivery: Delivery, source: str
 ) -> None:
@@ -625,13 +625,14 @@ def test_second_context_request_stop_leaves_conflict_to_developer(
         iter_responses(f"## Needs context\n\n- #{FIRST}", f"## Needs context\n\n- #{SECOND}")
     )
     quote = "Stop and leave the conflict to the developer"
-    if source == "ticket":
+    if source != "developer":
         delivery.tickets[1] = delivery.tickets[1].model_copy(
             update={"body": f"## Solution\n\n{quote}"}
         )
+    answer = quote if source == "ticket_written" else "2"
     lookup = FakeAdapter(
-        [f"## Found in a parent\n\n**Ticket:** #1\n**Answer:** 2\n**Quote:** {quote}"]
-        if source == "ticket"
+        [f"## Found in a parent\n\n**Ticket:** #1\n**Answer:** {answer}\n**Quote:** {quote}"]
+        if source != "developer"
         else ["## Not found"]
     )
     developer = Developer(decision_answer="Stop and leave the conflict to the developer")
