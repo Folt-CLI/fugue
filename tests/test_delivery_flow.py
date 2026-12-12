@@ -615,15 +615,25 @@ def test_second_context_request_goes_through_lookup(conflicting_delivery: Delive
     assert len(adapter.sessions) == 2
 
 
+@pytest.mark.parametrize("source", ["developer", "ticket"])
 def test_second_context_request_stop_leaves_conflict_to_developer(
-    conflicting_delivery: Delivery,
+    conflicting_delivery: Delivery, source: str
 ) -> None:
     delivery = conflicting_delivery
     add_parent(delivery)
     adapter = FakeAdapter(
         iter_responses(f"## Needs context\n\n- #{FIRST}", f"## Needs context\n\n- #{SECOND}")
     )
-    lookup = FakeAdapter(["## Not found"])
+    quote = "Stop and leave the conflict to the developer"
+    if source == "ticket":
+        delivery.tickets[1] = delivery.tickets[1].model_copy(
+            update={"body": f"## Solution\n\n{quote}"}
+        )
+    lookup = FakeAdapter(
+        [f"## Found in a parent\n\n**Ticket:** #1\n**Answer:** 2\n**Quote:** {quote}"]
+        if source == "ticket"
+        else ["## Not found"]
+    )
     developer = Developer(decision_answer="Stop and leave the conflict to the developer")
 
     with pytest.raises(FlowStopped, match="stays pending"):
@@ -631,6 +641,9 @@ def test_second_context_request_stop_leaves_conflict_to_developer(
 
     assert len(adapter.sessions) == 2
     assert len(lookup.sessions) == 1
+    assert any(DECISION_TAG in question.tags for question in developer.asked) == (
+        source == "developer"
+    )
     repo = pygit2.Repository(str(adapter.sessions[-1].job.cwd))
     assert repo.state() == pygit2.enums.RepositoryState.MERGE
     assert str(repo.head.target) == delivery.pull.sha

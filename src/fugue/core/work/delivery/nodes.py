@@ -307,6 +307,7 @@ class AnswerDecisionNode(DeliveryStep):
         decision = state.resolution.decision
         question = decision.question or decision.body
         key = decision_key(question)
+        stop_message = f"Stopped: the decision on #{state.number} stays pending."
         if key not in state.looked_up:
             state.looked_up.add(key)
             if state.parents is None:
@@ -320,6 +321,8 @@ class AnswerDecisionNode(DeliveryStep):
                     decision, state.parents, state.lookups, deps.reporter
                 )
                 if found is not None:
+                    if found.choice in ("Stop", CONTEXT_STOP_CHOICE):
+                        raise FlowStopped(stop_message)
                     state.settled.append(
                         SettledDecision(
                             question=question,
@@ -349,7 +352,7 @@ class AnswerDecisionNode(DeliveryStep):
         answer, _ = await ask_decision(
             deps.reporter,
             decision,
-            f"Stopped: the decision on #{state.number} stays pending.",
+            stop_message,
             additional_stop_choice=CONTEXT_STOP_CHOICE,
         )
         state.settled.append(
