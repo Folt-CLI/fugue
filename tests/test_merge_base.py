@@ -192,3 +192,43 @@ def test_ignored_file_is_preserved(
     assert inside.head.target == ours
     assert inside.state() == pygit2.enums.RepositoryState.NONE
     assert not inside.status()
+
+
+@pytest.mark.parametrize("resolution", ["resolved\n", "ours\n", None])
+def test_commit_merge_has_two_parents(
+    tmp_path: Path, pull: PullRequest, resolution: str | None
+) -> None:
+    main = tmp_path / "main"
+    ours, theirs = setup_origin(tmp_path / "origin", main, pull.head)
+    result = merge(main, pull)
+    path = result.worktree.path
+    repo = pygit2.Repository(str(path))
+    repo.config["user.name"] = AUTHOR.name
+    repo.config["user.email"] = AUTHOR.email
+    if resolution is None:
+        (path / "a.txt").unlink()
+    else:
+        (path / "a.txt").write_text(resolution)
+    if resolution == "ours\n":
+        repo.index.add("a.txt")
+        repo.index.write()
+        assert not repo.status()
+
+    sha = asyncio.run(Commits(path).commit_merge("Merge the base"))
+
+    commit = repo.head.peel(pygit2.Commit)
+    assert str(commit.id) == sha
+    assert commit.parent_ids == [ours, theirs]
+    assert repo.state() == pygit2.enums.RepositoryState.NONE
+    assert not repo.status()
+    if resolution is None:
+        assert "a.txt" not in commit.tree
+    else:
+        assert commit.tree["a.txt"].peel(pygit2.Blob).data == resolution.encode()
+
+
+def test_commit_merge_without_merge_in_progress(tmp_path: Path, pull: PullRequest) -> None:
+    main = tmp_path / "main"
+    setup_origin(tmp_path / "origin", main, pull.head)
+    with pytest.raises(RepositoryError, match="no merge in progress"):
+        asyncio.run(Commits(main).commit_merge("Merge the base"))

@@ -39,3 +39,4 @@ class DeliveryState(WorktreeState):
     settled: list[SettledDecision] = field(default_factory=list)
     looked_up: set[str] = field(default_factory=set)
     lookups: int = 0
+    merge_commit: str | None = None

@@ -10,7 +10,7 @@ import pygit2
 import pytest
 from githubkit.exception import RequestTimeout
 from httpx2 import ReadTimeout, Request
-from test_merge_base import add_commit, setup_origin
+from test_merge_base import AUTHOR, add_commit, setup_origin
 from test_resolution import DECISION
 from typer.testing import CliRunner
 
@@ -19,15 +19,17 @@ from fugue.cli.tui import WorkApp
 from fugue.cli.tui.action import ActionWindow
 from fugue.core.agents import AgentRunner, FakeAdapter, Job, Prompts
 from fugue.core.github import Github
-from fugue.core.gitops import BranchLock, Repository
+from fugue.core.gitops import BranchLock, Commits, Repository
 from fugue.core.gitops.lock import LockHolder
 from fugue.core.reporting import DECISION as DECISION_TAG
 from fugue.core.reporting import Answer, Ask, Event, Message, Question, SilentReporter
 from fugue.core.work import DeliveryFlow, WorkConfig, WorkResult
+from fugue.core.work.delivery.answers import AnswerSource
 from fugue.core.work.delivery.lookup import Lookup, SdkLookup
+from fugue.core.work.delivery.record import DecisionSettlement, SettlementRecord
 from fugue.core.work.delivery.resolver import Resolver, SdkResolver
 from fugue.core.work.delivery.resolver_input import ResolverInput
-from fugue.errors import AgentError, FlowError, FlowStopped, GitHubError
+from fugue.errors import AgentError, FlowError, FlowStopped, GitHubError, RepositoryError
 from fugue.models import ProjectField, ProjectItem, ProjectOption, PullRequest, Ticket
 
 M = 273
@@ -254,6 +256,9 @@ def conflicting_delivery(delivery: Delivery, tmp_path: Path) -> Delivery:
     ours, _ = setup_origin(tmp_path / "origin", tmp_path, delivery.pull.head)
     delivery.pull = delivery.pull.model_copy(update={"sha": str(ours), "mergeable": False})
     delivery.github.config.token = SimpleNamespace(get_secret_value=lambda: "")
+    repo = pygit2.Repository(str(tmp_path))
+    repo.config["user.name"] = AUTHOR.name
+    repo.config["user.email"] = AUTHOR.email
     return delivery
 
 
@@ -261,34 +266,90 @@ def sdk_resolver(adapter: FakeAdapter) -> SdkResolver:
     return SdkResolver(AgentRunner({"claude": adapter}), Prompts())
 
 
-def test_conflict_stops_before_approval(conflicting_delivery: Delivery) -> None:
+def test_delivery_commits_merge_before_approval(conflicting_delivery: Delivery) -> None:
     delivery = conflicting_delivery
-    developer = Developer()
-    adapter = FakeAdapter(["## Resolved"])
-    with pytest.raises(FlowError, match="next step for resolved conflicts"):
-        delivery.run(developer, resolver=sdk_resolver(adapter))
+    developer = Developer(decision_answer="Keep both")
+    add_parent(delivery)
+    delivery.tickets[M] = delivery.tickets[M].model_copy(update={"body": "Builds on #7"})
+
+    def read(number: int) -> Ticket:
+        if number == 7:
+            raise GitHubError("unreadable")
+        return delivery.tickets[number]
+
+    delivery.github.issue.get.side_effect = read
+    followup = DECISION.replace(DECISION_QUESTION, "How many versions should remain?")
+    adapter = FakeAdapter(iter_responses(DECISION, followup, "## Resolved\n\n- a.txt: Kept both."))
+    lookup = FakeAdapter(iter_responses(FOUND, "## Not found"))
+    with pytest.raises(FlowError, match="next step after the merge commit"):
+        delivery.run(developer, resolver=sdk_resolver(adapter), lookup=sdk_lookup(lookup))
 
     assert "a.txt" in adapter.sessions[0].job.input
     assert APPROVAL not in developer.questions
     delivery.github.pr.merge_at.assert_not_awaited()
+    repo = pygit2.Repository(str(adapter.sessions[0].job.cwd))
+    commit = repo.head.peel(pygit2.Commit)
+    assert str(commit.parent_ids[0]) == delivery.pull.sha
+    assert commit.message.startswith(f"Feature[#{M}]: Merge develop into {delivery.pull.head}\n")
+    assert SettlementRecord.parse(commit.message) == SettlementRecord(
+        files=(("a.txt", "Kept both."),),
+        decisions=(
+            DecisionSettlement(
+                DECISION_QUESTION,
+                AnswerSource.TICKET,
+                "Keep the base behavior",
+                1,
+                "Keep the base behavior.",
+            ),
+            DecisionSettlement(
+                "How many versions should remain?", AnswerSource.DEVELOPER, "Keep both"
+            ),
+        ),
+        skipped=(7,),
+    )
+    assert [session.job.name for session in lookup.sessions] == ["lookup", "lookup 2"]
+    assert delivery.github.issue.get.await_args_list == [call(M), call(7), call(1)]
 
 
-def test_resolver_leaves_no_commit(conflicting_delivery: Delivery) -> None:
+def test_resolver_leaves_commit_to_fugue(conflicting_delivery: Delivery) -> None:
     delivery = conflicting_delivery
 
     def resolve(job: Job, count: int, message: str) -> str:
+        repo = pygit2.Repository(str(job.cwd))
+        assert str(repo.head.target) == delivery.pull.sha
+        assert repo.state() == pygit2.enums.RepositoryState.MERGE
         (job.cwd / "a.txt").write_text("resolved\n")
         return "## Resolved"
 
     adapter = FakeAdapter(resolve)
-    with pytest.raises(FlowError, match="next step for resolved conflicts"):
+    with pytest.raises(FlowError, match="next step after the merge commit"):
         delivery.run(Developer(), resolver=sdk_resolver(adapter))
 
     cwd = adapter.sessions[0].job.cwd
     repo = pygit2.Repository(str(cwd))
-    assert str(repo.head.target) == delivery.pull.sha
-    assert repo.state() == pygit2.enums.RepositoryState.MERGE
+    assert str(repo.head.target) != delivery.pull.sha
+    assert repo.state() == pygit2.enums.RepositoryState.NONE
     assert (cwd / "a.txt").read_text() == "resolved\n"
+
+
+def test_commit_failure_leaves_merge_in_progress(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    adapter = FakeAdapter(iter_responses("## Resolved"))
+    monkeypatch.setattr(
+        Commits, "commit_merge", AsyncMock(side_effect=RepositoryError("cannot commit"))
+    )
+
+    with pytest.raises(RepositoryError, match="cannot commit"):
+        delivery.run(Developer(), resolver=sdk_resolver(adapter))
+
+    repo = pygit2.Repository(str(adapter.sessions[0].job.cwd))
+    assert repo.state() == pygit2.enums.RepositoryState.MERGE
+    assert str(repo.head.target) == delivery.pull.sha
+    delivery.github.pr.merge_at.assert_not_awaited()
+    remote = pygit2.Repository(str(delivery.github.repository.root / "origin"))
+    assert str(remote.references[f"refs/heads/{delivery.pull.head}"].target) == delivery.pull.sha
 
 
 def test_resolver_commit_is_detected(conflicting_delivery: Delivery) -> None:
@@ -330,11 +391,12 @@ def test_context_fetched_once(conflicting_delivery: Delivery) -> None:
     delivery.tickets[FIRST] = delivery.tickets[FIRST].model_copy(
         update={"body": "## Summary\n\nUse the old behavior.\n\n## Details\n\nKeep private."}
     )
-    answers = iter((f"## Needs context\n\n- #{FIRST}\n- #{FIRST}", "## Resolved"))
-    adapter = FakeAdapter(lambda job, count, message: next(answers))
+    adapter = FakeAdapter(
+        iter_responses(f"## Needs context\n\n- #{FIRST}\n- #{FIRST}", "## Resolved")
+    )
     developer = Developer()
 
-    with pytest.raises(FlowError, match="next step for resolved conflicts"):
+    with pytest.raises(FlowError, match="next step after the merge commit"):
         delivery.run(developer, resolver=sdk_resolver(adapter))
 
     first, second = [session.job for session in adapter.sessions]
@@ -379,7 +441,7 @@ def test_decision_settled_by_parent_is_not_asked(
         return render(input)
 
     monkeypatch.setattr(ResolverInput, "render", capture)
-    with pytest.raises(FlowError, match="next step for resolved conflicts"):
+    with pytest.raises(FlowError, match="next step after the merge commit"):
         delivery.run(developer, resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
 
     assert not any(DECISION_TAG in question.tags for question in developer.asked)
@@ -396,7 +458,14 @@ def test_decision_settled_by_parent_is_not_asked(
 
 def iter_responses(*responses: str) -> Callable[[Job, int, str], str]:
     answers = iter(responses)
-    return lambda job, count, message: next(answers)
+
+    def respond(job: Job, count: int, message: str) -> str:
+        answer = next(answers)
+        if answer.startswith("## Resolved"):
+            (job.cwd / "a.txt").write_text("resolved\n")
+        return answer
+
+    return respond
 
 
 @pytest.mark.parametrize("parents", ["available", "absent", "unreadable", "repeat"])
@@ -419,7 +488,7 @@ def test_unsettled_decision_goes_to_developer(conflicting_delivery: Delivery, pa
     lookup = FakeAdapter([FOUND if repeat else "## Not found"])
     developer = Developer(decision_answer="Keep the branch behavior")
 
-    with pytest.raises(FlowError, match="next step for resolved conflicts"):
+    with pytest.raises(FlowError, match="next step after the merge commit"):
         delivery.run(developer, resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
 
     questions = [question for question in developer.asked if DECISION_TAG in question.tags]

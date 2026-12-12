@@ -68,6 +68,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [scenario](#scenario)
 - [scope](#scope)
 - [session](#session)
+- [settlement record](#settlement-record)
 - [Size](#size)
 - [stack](#stack)
 - [stage](#stage)
@@ -481,6 +482,12 @@ Status: decided.
 the agent that edits conflicted files in a delivery's worktree, runs the repository's checks,
 and reports that the conflicts are resolved, that it needs ticket context, or that it needs a
 decision. Fugue owns the merge commit and push.
+
+Status: decided.
+
+### settlement record
+
+The part of a delivery's merge commit message that says how each conflicted file was settled, records each decision's answer and source, and lists any unreadable parent tickets.
 
 Status: decided.
 

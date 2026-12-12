@@ -23,14 +23,15 @@ class Resolution(BaseModel):
     outcome: Outcome
     tickets: tuple[int, ...] = ()
     decision: Decision | None = None
+    notes: str = ""
 
     @classmethod
     def parse(cls, message: str) -> Self:
         headings = ("Resolved", "Needs context", Decision.HEADING)
         if sum(Sections.count(message, heading) for heading in headings) != 1:
             return cls(outcome=Outcome.FAILED)
-        if Sections.get(message, "Resolved") is not None:
-            return cls(outcome=Outcome.RESOLVED)
+        if (notes := Sections.get(message, "Resolved")) is not None:
+            return cls(outcome=Outcome.RESOLVED, notes=notes)
         context = Sections.get(message, "Needs context")
         if context is not None:
             tickets = tuple(dict.fromkeys(map(int, re.findall(r"#(\d+)", context))))

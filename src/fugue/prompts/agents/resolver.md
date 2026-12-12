@@ -6,7 +6,7 @@ Never commit, push, abort the merge or reset. Leave the merge in progress for Fu
 
 End your final message with exactly one of these sections:
 
-- `## Resolved` when you have resolved the files and the required checks pass. State what you changed and give the result of each check.
+- `## Resolved` when you have resolved the files and the required checks pass. Give one line per conflicted file in the form `- <path>: <how it was settled>`, followed by the result of each check.
 - `## Needs context` when you need ticket context to proceed. List one ticket per line in the form `- #<number>`.
 - `## Needs a decision` when the developer must choose how to proceed. Use this format:
 

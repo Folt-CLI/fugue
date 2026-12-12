@@ -31,6 +31,7 @@ from fugue.core.gitops import Commits
 from fugue.core.reporting import Message, PullRequestReady
 from fugue.core.work.config import WorkConfig
 from fugue.core.work.delivery.answers import AnswerSource, SettledDecision, decision_key
+from fugue.core.work.delivery.record import SettlementRecord
 from fugue.core.work.delivery.resolution import Outcome, Resolution
 from fugue.core.work.delivery.resolver_input import ResolverInput
 from fugue.core.work.delivery.state import DeliveryState
@@ -255,7 +256,7 @@ class ResolveConflictsNode(DeliveryStep):
             )
         return state.resolution.outcome.value
 
-    async def run(self, ctx: Context) -> FetchContextNode | AnswerDecisionNode:
+    async def run(self, ctx: Context) -> FetchContextNode | AnswerDecisionNode | CommitMergeNode:
         await self.execute(ctx)
         state = ctx.state
         resolution = state.resolution
@@ -268,7 +269,7 @@ class ResolveConflictsNode(DeliveryStep):
             )
         if resolution.outcome is Outcome.NEEDS_DECISION:
             return AnswerDecisionNode()
-        raise FlowError("The next step for resolved conflicts is not implemented")
+        return CommitMergeNode()
 
 
 @dataclass
@@ -350,6 +351,34 @@ class AnswerDecisionNode(DeliveryStep):
     async def run(self, ctx: Context) -> ResolveConflictsNode:
         await self.execute(ctx)
         return ResolveConflictsNode()
+
+
+@dataclass
+class CommitMergeNode(DeliveryStep):
+    name = "Commit the merge"
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        worktree = state.worktree
+        assert worktree is not None and state.resolution is not None
+        ticket = state.read_ticket
+        record = SettlementRecord.build(
+            state.conflicted,
+            state.resolution.notes,
+            state.settled,
+            state.parents.skipped if state.parents is not None else (),
+        )
+        message = (
+            f"{ticket.issue_type}[#{ticket.number}]: "
+            f"Merge {worktree.base} into {worktree.branch}\n\n"
+            f"Summary: Merge {worktree.base} and settle conflicts.\n\n"
+            f"{record.render()}"
+        )
+        state.merge_commit = await Commits(worktree.path).commit_merge(message)
+        return state.merge_commit
+
+    async def run(self, ctx: Context) -> End[WorkResult]:
+        await self.execute(ctx)
+        raise FlowError("The next step after the merge commit is not implemented")
 
 
 @dataclass

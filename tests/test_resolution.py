@@ -17,7 +17,10 @@ DECISION = """## Needs a decision
 
 
 def test_resolved() -> None:
-    assert Resolution.parse("## Resolved\n\nChecks passed.").outcome is Outcome.RESOLVED
+    notes = "- a.txt: Kept the branch's behavior.\n\nChecks passed."
+    result = Resolution.parse(f"## Resolved\n\n{notes}")
+    assert result.outcome is Outcome.RESOLVED
+    assert result.notes == notes
 
 
 def test_needs_context() -> None:

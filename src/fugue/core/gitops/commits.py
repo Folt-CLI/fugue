@@ -67,6 +67,14 @@ class Commits:
         refused, because a unit that changes nothing has failed."""
         return await asyncio.to_thread(self._commit, message)
 
+    async def commit_merge(self, message: str) -> str:
+        """Commit the merge in progress and return the new commit's id."""
+        return await asyncio.to_thread(self._commit_merge, message)
+
+    async def message(self, sha: str) -> str:
+        """Read a commit's full message."""
+        return await asyncio.to_thread(self._message, sha)
+
     async def push(self, branch: str) -> None:
         """Push `branch` to origin. A push origin refuses (it has moved ahead) is an error; it is
         never forced."""
@@ -385,21 +393,48 @@ class Commits:
         status = repo.status()
         if not status:
             raise RepositoryError(f"there is nothing to commit in {self._path}")
+        parents = [] if repo.head_is_unborn else [repo.head.target]
+        return self._commit_changes(repo, message, status, parents)
+
+    def _commit_merge(self, message: str) -> str:
+        repo = self._open()
+        if repo.state() != pygit2.enums.RepositoryState.MERGE:
+            raise RepositoryError(f"{self._path} has no merge in progress")
+        parents = [repo.head.target, *repo.listall_mergeheads()]
+        try:
+            sha = self._commit_changes(repo, message, repo.status(), parents)
+            repo.state_cleanup()
+        except pygit2.GitError as error:
+            raise RepositoryError(f"could not commit the merge in {self._path}: {error}") from error
+        return sha
+
+    def _message(self, sha: str) -> str:
+        commit = self._open().get(sha)
+        if not isinstance(commit, pygit2.Commit):
+            raise RepositoryError(f"{sha} is not a commit in {self._path}")
+        return commit.message
+
+    @staticmethod
+    def _commit_changes(
+        repo: pygit2.Repository,
+        message: str,
+        status: dict[str, int],
+        parents: list[pygit2.Oid | str],
+    ) -> str:
         try:
             author = repo.default_signature
         except KeyError:
             raise RepositoryError(
                 "Git has no identity to commit with: set user.name and user.email"
             ) from None
+        index = repo.index
         for path, flags in status.items():
             if flags & (pygit2.enums.FileStatus.WT_DELETED | pygit2.enums.FileStatus.INDEX_DELETED):
-                repo.index.remove(path)
-        repo.index.add_all()
-        repo.index.write()
-        tree = repo.index.write_tree()
-        parent = [] if repo.head_is_unborn else [repo.head.target]
-        commit = repo.create_commit("HEAD", author, author, message, tree, parent)
-        return str(commit)
+                index.remove(path)
+        index.add_all()
+        index.write()
+        tree = index.write_tree()
+        return str(repo.create_commit("HEAD", author, author, message, tree, parents))
 
     def _push(self, branch: str) -> None:
         repo = self._open()
