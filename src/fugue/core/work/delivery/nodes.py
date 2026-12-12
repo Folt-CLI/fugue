@@ -22,6 +22,7 @@ from fugue.core.flow import (
     MergeBase,
     Naming,
     ReadContext,
+    ReadParentTickets,
     ReadTicket,
     Step,
     UnitsCheck,
@@ -29,11 +30,14 @@ from fugue.core.flow import (
 from fugue.core.gitops import Commits
 from fugue.core.reporting import Message, PullRequestReady
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.delivery.answers import AnswerSource, SettledDecision, decision_key
 from fugue.core.work.delivery.resolution import Outcome, Resolution
 from fugue.core.work.delivery.resolver_input import ResolverInput
 from fugue.core.work.delivery.state import DeliveryState
 from fugue.core.work.result import WorkResult
-from fugue.errors import FlowError, GitHubError
+from fugue.core.work.unit.decision_question import ask_decision
+from fugue.core.work.unit.nodes import DecisionNode
+from fugue.errors import FlowError, FlowStopped, GitHubError
 
 Deps = FlowDeps[WorkConfig]
 Context = GraphRunContext[DeliveryState, Deps]
@@ -211,6 +215,9 @@ class MergeBaseNode(DeliveryStep):
         state.conflicted = result.conflicted
         state.context_fetched = False
         state.context = None
+        state.parents = None
+        state.settled.clear()
+        state.looked_up.clear()
         return result.worktree.branch
 
     async def run(self, ctx: Context) -> ResolveConflictsNode:
@@ -228,7 +235,11 @@ class ResolveConflictsNode(DeliveryStep):
         state.resolver_runs += 1
         commits = Commits(worktree.path)
         resolver_input = await ResolverInput.gather(
-            commits, worktree.base, state.conflicted, context=state.context
+            commits,
+            worktree.base,
+            state.conflicted,
+            context=state.context,
+            answers=tuple(state.settled),
         )
         before = await commits.head()
         try:
@@ -244,7 +255,7 @@ class ResolveConflictsNode(DeliveryStep):
             )
         return state.resolution.outcome.value
 
-    async def run(self, ctx: Context) -> FetchContextNode | End[WorkResult]:
+    async def run(self, ctx: Context) -> FetchContextNode | AnswerDecisionNode:
         await self.execute(ctx)
         state = ctx.state
         resolution = state.resolution
@@ -256,11 +267,7 @@ class ResolveConflictsNode(DeliveryStep):
                 outcome=Outcome.NEEDS_DECISION, decision=resolution.as_decision()
             )
         if resolution.outcome is Outcome.NEEDS_DECISION:
-            assert resolution.decision is not None
-            raise FlowError(
-                "The next step for a resolver decision is not implemented\n\n"
-                f"{resolution.decision.body}"
-            )
+            return AnswerDecisionNode()
         raise FlowError("The next step for resolved conflicts is not implemented")
 
 
@@ -278,6 +285,67 @@ class FetchContextNode(DeliveryStep):
         state.context = await ReadContext(deps.github, deps.reporter).perform(tickets)
         state.context_fetched = True
         return ", ".join(f"#{number}" for number in tickets)
+
+    async def run(self, ctx: Context) -> ResolveConflictsNode:
+        await self.execute(ctx)
+        return ResolveConflictsNode()
+
+
+@dataclass
+class AnswerDecisionNode(DeliveryStep):
+    name = "Answer the resolver's decision"
+    checkpoint = False
+
+    @classmethod
+    def parts(cls, config: WorkConfig) -> tuple[str, ...]:
+        return ReadParentTickets.PARTS
+
+    async def act(self, state: DeliveryState, deps: Deps) -> str:
+        assert state.resolution is not None and state.resolution.decision is not None
+        decision = state.resolution.decision
+        key = decision_key(decision)
+        if key not in state.looked_up:
+            state.looked_up.add(key)
+            if state.parents is None:
+                state.parents = await ReadParentTickets(deps.github, deps.reporter).perform(
+                    state.read_ticket
+                )
+            if state.parents.texts:
+                assert state.lookup is not None
+                state.lookups += 1
+                found = await state.lookup.run(
+                    decision, state.parents, state.lookups, deps.reporter
+                )
+                if found is not None:
+                    state.settled.append(
+                        SettledDecision(
+                            question=decision.question or decision.body,
+                            source=AnswerSource.TICKET,
+                            answer=found.answer,
+                            choice=found.choice,
+                            ticket=found.ticket,
+                            quote=found.quote,
+                            recommended=decision.recommended,
+                        )
+                    )
+                    return f"answered by ticket #{found.ticket}"
+
+        if not deps.reporter.can_converse:
+            printed = DecisionNode.printed(state.number, decision, f"fugue merge {state.number}")
+            await deps.reporter.report(Message(text=printed))
+            raise FlowStopped(f"Stopped: #{state.number} waits for the developer's decision.")
+        answer, _ = await ask_decision(
+            deps.reporter, decision, f"Stopped: the decision on #{state.number} stays pending."
+        )
+        state.settled.append(
+            SettledDecision(
+                question=decision.question or decision.body,
+                source=AnswerSource.DEVELOPER,
+                answer=answer,
+                recommended=decision.recommended,
+            )
+        )
+        return "answered by the developer"
 
     async def run(self, ctx: Context) -> ResolveConflictsNode:
         await self.execute(ctx)

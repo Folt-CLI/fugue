@@ -2,8 +2,17 @@
 
 from dataclasses import dataclass, field
 
-from fugue.core.flow import DeliveryKind, ReadyToMerge, TicketContext, UnitsCheck, WorktreeState
+from fugue.core.flow import (
+    DeliveryKind,
+    ParentTickets,
+    ReadyToMerge,
+    TicketContext,
+    UnitsCheck,
+    WorktreeState,
+)
 from fugue.core.gitops import BranchLock
+from fugue.core.work.delivery.answers import SettledDecision
+from fugue.core.work.delivery.lookup import Lookup
 from fugue.core.work.delivery.resolution import Resolution
 from fugue.core.work.delivery.resolver import Resolver
 from fugue.models import PullRequest, Ticket
@@ -21,7 +30,12 @@ class DeliveryState(WorktreeState):
     approved_sha: str | None = None
     conflicted: tuple[str, ...] = ()
     resolver: Resolver | None = None
+    lookup: Lookup | None = None
     resolution: Resolution | None = None
     resolver_runs: int = 0
     context_fetched: bool = False
     context: TicketContext | None = None
+    parents: ParentTickets | None = None
+    settled: list[SettledDecision] = field(default_factory=list)
+    looked_up: set[str] = field(default_factory=set)
+    lookups: int = 0

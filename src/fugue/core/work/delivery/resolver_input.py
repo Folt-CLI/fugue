@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from fugue.core.flow import TicketContext
 from fugue.core.gitops.commits import Commits, SideCommit
+from fugue.core.work.delivery.answers import AnswerSource, SettledDecision
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,7 @@ class ResolverInput:
     ours: tuple[SideCommit, ...]
     theirs: tuple[SideCommit, ...]
     context: TicketContext | None = None
+    answers: tuple[SettledDecision, ...] = ()
 
     @classmethod
     async def gather(
@@ -22,9 +24,10 @@ class ResolverInput:
         files: Sequence[str],
         *,
         context: TicketContext | None = None,
+        answers: tuple[SettledDecision, ...] = (),
     ) -> "ResolverInput":
         ours, theirs = await commits.sides(base, files)
-        return cls(tuple(files), tuple(ours), tuple(theirs), context)
+        return cls(tuple(files), tuple(ours), tuple(theirs), context, answers)
 
     def render(self) -> str:
         files = "\n".join(f"- {path}" for path in self.files) or "No conflicted files"
@@ -44,4 +47,14 @@ class ResolverInput:
             for number, extract in self.context.extracts.items():
                 sections.append(f"# Ticket #{number}\n\n{extract or 'no Summary or constraints'}")
             sections.extend(f"#{number} could not be read" for number in self.context.unreadable)
+        if self.answers:
+            sections.append("# Decisions already answered")
+            for answer in self.answers:
+                sections.append(
+                    f"Question: {answer.question}\nAnswer: {answer.choice or answer.answer}"
+                )
+                if answer.source is AnswerSource.TICKET:
+                    sections.append(f"Source: ticket #{answer.ticket}\nQuote: {answer.quote}")
+                else:
+                    sections.append("Source: the developer")
         return "\n\n".join(sections)

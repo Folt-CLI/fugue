@@ -4,7 +4,9 @@ from fugue.core.flow import Flow, StepOutline
 from fugue.core.github import Github
 from fugue.core.reporting import Reporter
 from fugue.core.work.config import WorkConfig
+from fugue.core.work.delivery.lookup import Lookup, SdkLookup
 from fugue.core.work.delivery.nodes import (
+    AnswerDecisionNode,
     ApproveMergeNode,
     CheckClosableNode,
     CheckDoneNode,
@@ -37,9 +39,11 @@ class DeliveryFlow(Flow[WorkConfig, DeliveryState, WorkResult]):
         github: Github | None = None,
         config: WorkConfig | None = None,
         resolver: Resolver | None = None,
+        lookup: Lookup | None = None,
     ) -> None:
         super().__init__(github, config)
         self.resolver = resolver or SdkResolver.default()
+        self.lookup = lookup or SdkLookup.default()
 
     def steps(self) -> list[StepOutline]:
         """List the checklist in the order used for an open pull request."""
@@ -53,6 +57,7 @@ class DeliveryFlow(Flow[WorkConfig, DeliveryState, WorkResult]):
             MergeBaseNode,
             ResolveConflictsNode,
             FetchContextNode,
+            AnswerDecisionNode,
             ApproveMergeNode,
             MergeApprovedHeadNode,
             CloseDeliveredNode,
@@ -60,7 +65,7 @@ class DeliveryFlow(Flow[WorkConfig, DeliveryState, WorkResult]):
         return [StepOutline(node.name, node.parts(self.config)) for node in nodes]
 
     async def run(self, number: int, reporter: Reporter) -> WorkResult:
-        state = DeliveryState(number=number, resolver=self.resolver)
+        state = DeliveryState(number=number, resolver=self.resolver, lookup=self.lookup)
         try:
             return await self.execute(state, reporter, f"#{number}")
         finally:

@@ -21,9 +21,12 @@ from fugue.core.agents import AgentRunner, FakeAdapter, Job, Prompts
 from fugue.core.github import Github
 from fugue.core.gitops import BranchLock, Repository
 from fugue.core.gitops.lock import LockHolder
+from fugue.core.reporting import DECISION as DECISION_TAG
 from fugue.core.reporting import Answer, Ask, Event, Message, Question, SilentReporter
 from fugue.core.work import DeliveryFlow, WorkConfig, WorkResult
+from fugue.core.work.delivery.lookup import Lookup, SdkLookup
 from fugue.core.work.delivery.resolver import Resolver, SdkResolver
+from fugue.core.work.delivery.resolver_input import ResolverInput
 from fugue.errors import AgentError, FlowError, FlowStopped, GitHubError
 from fugue.models import ProjectField, ProjectItem, ProjectOption, PullRequest, Ticket
 
@@ -47,12 +50,14 @@ class Developer(SilentReporter):
         self,
         *,
         decline: str | None = None,
+        decision_answer: str | None = None,
         on_approval: Callable[[], None] | None = None,
         on_close: Callable[[], None] | None = None,
     ) -> None:
         self.asked: list[Ask] = []
         self.messages: list[str] = []
         self.decline = decline
+        self.decision_answer = decision_answer
         self.on_approval = on_approval
         self.on_close = on_close
 
@@ -60,9 +65,16 @@ class Developer(SilentReporter):
         if isinstance(event, Message):
             self.messages.append(event.text)
 
+    @property
+    def can_converse(self) -> bool:
+        return self.decision_answer is not None
+
     async def ask(self, question: Question) -> Answer:
         assert isinstance(question, Ask)
         self.asked.append(question)
+        if DECISION_TAG in question.tags:
+            assert self.decision_answer is not None
+            return Answer(values=(self.decision_answer,))
         if question.text == APPROVAL and self.on_approval is not None:
             self.on_approval()
         if question.text == CLOSE_CHECKPOINT and self.on_close is not None:
@@ -196,9 +208,12 @@ class Delivery:
         number: int = M,
         auto: bool = False,
         resolver: Resolver | None = None,
+        lookup: Lookup | None = None,
     ) -> WorkResult:
         config = self.config.model_copy(update={"auto": auto})
-        return asyncio.run(DeliveryFlow(self.github, config, resolver).run(number, developer))
+        return asyncio.run(
+            DeliveryFlow(self.github, config, resolver, lookup).run(number, developer)
+        )
 
     def assert_no_ticket_writes(self) -> None:
         self.github.project.set.assert_not_awaited()
@@ -332,28 +347,143 @@ def test_context_fetched_once(conflicting_delivery: Delivery) -> None:
     assert APPROVAL not in developer.questions
 
 
-def test_second_context_request_becomes_decision(conflicting_delivery: Delivery) -> None:
+def add_parent(delivery: Delivery) -> None:
+    delivery.parent = ticket(1, "Question")
+    delivery.tickets[1] = delivery.parent.model_copy(
+        update={"body": "## Solution\n\nKeep the base behavior."}
+    )
+
+
+def sdk_lookup(adapter: FakeAdapter) -> SdkLookup:
+    return SdkLookup(AgentRunner({"claude": adapter}), Prompts())
+
+
+FOUND = "## Found in a parent\n\n**Ticket:** #1\n**Answer:** 2\n**Quote:** Keep the base behavior."
+DECISION_QUESTION = "Which behavior should the merge preserve?"
+
+
+@pytest.mark.parametrize("headless", [False, True])
+def test_decision_settled_by_parent_is_not_asked(
+    conflicting_delivery: Delivery, headless: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     delivery = conflicting_delivery
-    answers = iter((f"## Needs context\n\n- #{FIRST}", f"## Needs context\n\n- #{SECOND}"))
-    adapter = FakeAdapter(lambda job, count, message: next(answers))
+    add_parent(delivery)
+    developer = Developer(decision_answer=None if headless else "Stop")
+    lookup = FakeAdapter([FOUND])
+    resolver = FakeAdapter(iter_responses(DECISION, "## Resolved"))
+    gathered: list[ResolverInput] = []
+    render = ResolverInput.render
 
-    with pytest.raises(FlowError, match="next step for a resolver decision") as raised:
-        delivery.run(Developer(), resolver=sdk_resolver(adapter))
+    def capture(input: ResolverInput) -> str:
+        gathered.append(input)
+        return render(input)
 
-    assert f"The resolver asked for the tickets #{SECOND} again" in str(raised.value)
-    assert delivery.github.issue.get.await_args_list == [call(M), call(FIRST)]
+    monkeypatch.setattr(ResolverInput, "render", capture)
+    with pytest.raises(FlowError, match="next step for resolved conflicts"):
+        delivery.run(developer, resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
+
+    assert not any(DECISION_TAG in question.tags for question in developer.asked)
+    second = resolver.sessions[1].job.input
+    assert "# Decisions already answered" in second
+    assert "Keep the base behavior" in second
+    assert "ticket #1" in second
+    assert "Keep the base behavior." in second
+    answer = gathered[1].answers[0]
+    assert answer.recommended == "Keep the branch behavior"
+    assert answer.choice == "Keep the base behavior"
+    assert len(lookup.sessions) == 1
+
+
+def iter_responses(*responses: str) -> Callable[[Job, int, str], str]:
+    answers = iter(responses)
+    return lambda job, count, message: next(answers)
+
+
+@pytest.mark.parametrize("parents", ["available", "absent", "unreadable", "repeat"])
+def test_unsettled_decision_goes_to_developer(conflicting_delivery: Delivery, parents: str) -> None:
+    delivery = conflicting_delivery
+    if parents != "absent":
+        add_parent(delivery)
+    if parents == "unreadable":
+
+        def get(number: int) -> Ticket:
+            if number == 1:
+                raise GitHubError("unreadable")
+            return delivery.tickets[number]
+
+        delivery.github.issue.get.side_effect = get
+    repeat = parents == "repeat"
+    repeated = DECISION.replace("Which behavior", "WHICH   BEHAVIOR")
+    decisions = (DECISION, repeated) if repeat else (DECISION,)
+    resolver = FakeAdapter(iter_responses(*decisions, "## Resolved"))
+    lookup = FakeAdapter([FOUND if repeat else "## Not found"])
+    developer = Developer(decision_answer="Keep the branch behavior")
+
+    with pytest.raises(FlowError, match="next step for resolved conflicts"):
+        delivery.run(developer, resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
+
+    questions = [question for question in developer.asked if DECISION_TAG in question.tags]
+    assert len(questions) == 1
+    assert questions[0].text == (
+        DECISION_QUESTION.replace("Which behavior", "WHICH   BEHAVIOR")
+        if repeat
+        else DECISION_QUESTION
+    )
+    assert questions[0].options == ("Keep the branch behavior", "Keep the base behavior", "Stop")
+    assert questions[0].other == "Write an answer"
+    assert len(lookup.sessions) == int(parents in ("available", "repeat"))
+    final = resolver.sessions[-1].job.input
+    assert "Keep the branch behavior" in final
+    assert "the developer" in final
+    if repeat:
+        assert "ticket #1" in final
+
+
+@pytest.mark.parametrize("answer", [None, "Stop"])
+def test_unanswered_decision_stops(conflicting_delivery: Delivery, answer: str | None) -> None:
+    delivery = conflicting_delivery
+    add_parent(delivery)
+    resolver = FakeAdapter([DECISION])
+    lookup = FakeAdapter(["## Not found"])
+    developer = Developer(decision_answer=answer)
+
+    with pytest.raises(FlowStopped, match="decision"):
+        delivery.run(developer, resolver=sdk_resolver(resolver), lookup=sdk_lookup(lookup))
+
+    assert len(resolver.sessions) == 1
+    assert delivery.pull.state == "open"
+    delivery.github.pr.merge_at.assert_not_awaited()
+    delivery.github.pr.comment.assert_not_awaited()
+    remote = pygit2.Repository(str(delivery.github.repository.root / "origin"))
+    assert str(remote.references[f"refs/heads/{delivery.pull.head}"].target) == delivery.pull.sha
+    if answer is None:
+        assert any(f"fugue merge {M}" in message for message in developer.messages)
+
+
+def test_second_context_request_goes_through_lookup(conflicting_delivery: Delivery) -> None:
+    delivery = conflicting_delivery
+    add_parent(delivery)
+    adapter = FakeAdapter(
+        iter_responses(f"## Needs context\n\n- #{FIRST}", f"## Needs context\n\n- #{SECOND}")
+    )
+    lookup = FakeAdapter(["## Not found"])
+
+    with pytest.raises(FlowStopped, match="decision"):
+        delivery.run(Developer(), resolver=sdk_resolver(adapter), lookup=sdk_lookup(lookup))
+
+    assert f"The resolver asked for the tickets #{SECOND} again" in lookup.sessions[0].job.input
+    assert delivery.github.issue.get.await_args_list == [call(M), call(FIRST), call(1)]
     assert len(adapter.sessions) == 2
 
 
 def test_fetch_then_decision(conflicting_delivery: Delivery) -> None:
     delivery = conflicting_delivery
-    answers = iter((f"## Needs context\n\n- #{FIRST}", DECISION))
-    adapter = FakeAdapter(lambda job, count, message: next(answers))
+    adapter = FakeAdapter(iter_responses(f"## Needs context\n\n- #{FIRST}", DECISION))
+    developer = Developer()
+    with pytest.raises(FlowStopped, match="decision"):
+        delivery.run(developer, resolver=sdk_resolver(adapter))
 
-    with pytest.raises(FlowError, match="next step for a resolver decision") as raised:
-        delivery.run(Developer(), resolver=sdk_resolver(adapter))
-
-    assert "Which behavior should the merge preserve?" in str(raised.value)
+    assert any(DECISION_QUESTION in message for message in developer.messages)
     assert delivery.github.issue.get.await_args_list == [call(M), call(FIRST)]
     assert f"# Ticket #{FIRST}" in adapter.sessions[1].job.input
 

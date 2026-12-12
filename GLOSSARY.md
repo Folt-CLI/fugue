@@ -326,7 +326,7 @@ Status: decided.
 
 ### decision
 
-A question an implementation agent or reviewer raises at the end of its job, recorded on the unit's ticket and answered only by a person.
+A question an agent raises at the end of its job. The developer answers decisions from an implementation agent or reviewer, and Fugue records them on the unit's ticket. For a resolver decision, Fugue first checks for an answer in the parent ticket texts and asks the developer if the lookup cannot supply a verified answer or the resolver repeats the decision.
 
 Status: decided.
 
