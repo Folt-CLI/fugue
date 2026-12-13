@@ -45,10 +45,18 @@ class MergeReviewInput:
     record: SettlementRecord
     recommendations: dict[str, str]
     diff: str
+    files: tuple[str, ...]
+    earlier: tuple[tuple[str, SettlementRecord, str], ...]
 
     @classmethod
     async def gather(
-        cls, commits: Commits, sha: str, files: Sequence[str], settled: Sequence[SettledDecision]
+        cls,
+        commits: Commits,
+        sha: str,
+        files: Sequence[str],
+        settled: Sequence[SettledDecision],
+        *,
+        branch: str,
     ) -> Self:
         record = SettlementRecord.parse(await commits.message(sha))
         if record is None:
@@ -58,30 +66,60 @@ class MergeReviewInput:
             for answer in settled
             if answer.source is AnswerSource.TICKET and answer.recommended is not None
         }
-        return cls(record, recommendations, await commits.merge_diff(sha, files))
+        earlier = []
+        review_files = dict.fromkeys(files)
+        for prior in await commits.earlier_unpublished_merges(sha, branch):
+            prior_record = SettlementRecord.parse(await commits.message(prior))
+            if prior_record is None:
+                continue
+            paths = tuple(path for path, _ in prior_record.files)
+            earlier.append((prior, prior_record, await commits.merge_diff(prior, paths)))
+            review_files.update(dict.fromkeys(paths))
+        paths = tuple(review_files)
+        return cls(
+            record, recommendations, await commits.merge_diff(sha, paths), paths, tuple(earlier)
+        )
 
     def render(self) -> str:
-        sections = [self.record.render()]
-        current = {decision_key(decision.question): decision for decision in self.record.decisions}
-        for decision in self.record.decisions:
-            if decision.source is not AnswerSource.TICKET:
-                continue
-            lines = [
-                f"Decision: {decision.question}",
-                f"Answered by: ticket #{decision.ticket}",
-                f"Settled: {decision.settled}",
-                f"Quote: {decision.quote}",
-            ]
-            key = decision_key(decision.question)
-            if current[key] is not decision:
-                lines.append(f"Superseded answer. Current choice: {current[key].settled}")
-            recommended = self.recommendations.get(key)
-            if recommended is not None and recommended != decision.settled:
-                lines.append(f"The resolver recommended: {recommended}")
-            sections.append("\n".join(lines))
-        diff = self.diff.rstrip("\n")
-        sections.append(f"# Merge diff\n\n```diff\n{diff}\n```")
+        records = [record for _, record, _ in self.earlier] + [self.record]
+        current = {
+            decision_key(decision.question): decision
+            for record in records
+            for decision in record.decisions
+        }
+        sections: list[str] = []
+        for sha, record, diff in self.earlier:
+            sections.extend(
+                (f"# Earlier local resolution {sha[:7]}", record.render(), self._diff_block(diff))
+            )
+        if self.earlier:
+            sections.append("# Current merge commit")
+        sections.append(self.record.render())
+        for record in records:
+            for decision in record.decisions:
+                if decision.source is not AnswerSource.TICKET:
+                    continue
+                lines = [
+                    f"Decision: {decision.question}",
+                    f"Answered by: ticket #{decision.ticket}",
+                    f"Settled: {decision.settled}",
+                    f"Quote: {decision.quote}",
+                ]
+                key = decision_key(decision.question)
+                if current[key] is not decision:
+                    lines.append(f"Superseded answer. Current choice: {current[key].settled}")
+                if record is self.record:
+                    recommended = self.recommendations.get(key)
+                    if recommended is not None and recommended != decision.settled:
+                        lines.append(f"The resolver recommended: {recommended}")
+                sections.append("\n".join(lines))
+        sections.append(f"# Merge diff\n\n{self._diff_block(self.diff)}")
         return "\n\n".join(sections)
+
+    @staticmethod
+    def _diff_block(diff: str) -> str:
+        trimmed = diff.rstrip("\n")
+        return f"```diff\n{trimmed}\n```"
 
 
 class MergeReviewer(ABC):

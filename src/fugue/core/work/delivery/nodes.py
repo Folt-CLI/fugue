@@ -27,6 +27,7 @@ from fugue.core.flow import (
     ReadTicket,
     Step,
     UnitsCheck,
+    WaitForChecks,
 )
 from fugue.core.gitops import Commits
 from fugue.core.reporting import Message, PullRequestReady
@@ -192,6 +193,18 @@ class CheckReadyToMergeNode(DeliveryStep):
             raise FlowError(
                 f"GitHub still shows head {state.ready.sha[:7]} after pushing {state.pushed[:7]}"
             )
+        if state.pushed is not None and state.ready.conflict:
+            async with self.part(deps, self.parts(config)[1]):
+                checks = await WaitForChecks(deps.github, deps.reporter).perform(
+                    state.pull.number,
+                    state.pushed,
+                    timeout=config.ci_timeout,
+                    interval=config.ci_interval,
+                    grace=config.ci_grace,
+                )
+                if checks.failed:
+                    names = ", ".join(check.name for check in checks.failed)
+                    raise FlowError(f"Pull request #{state.pull.number} has failed checks: {names}")
         state.pull = state.pull.model_copy(update={"base": base})
         return state.ready.sha
 
@@ -235,6 +248,7 @@ class MergeBaseNode(DeliveryStep):
         state.merge_commit = None
         state.resolution = None
         state.findings = ()
+        state.review_files = ()
         state.resumed_skipped = ()
         if result.resumed is None:
             state.resolutions += 1
@@ -279,7 +293,7 @@ class ResolveConflictsNode(DeliveryStep):
         resolver_input = await ResolverInput.gather(
             commits,
             worktree.base,
-            state.conflicted,
+            state.review_files or state.conflicted,
             context=state.context,
             answers=tuple(state.settled),
             findings=state.findings,
@@ -445,7 +459,7 @@ class CommitMergeNode(DeliveryStep):
         if state.merge_commit is None:
             state.merge_commit = await commits.commit_merge(message, state.conflicted)
         else:
-            state.merge_commit = await commits.amend_merge(message, state.conflicted)
+            state.merge_commit = await commits.amend_merge(message, state.review_files)
         return state.merge_commit
 
     async def run(self, ctx: Context) -> ReviewMergeNode:
@@ -463,8 +477,13 @@ class ReviewMergeNode(DeliveryStep):
         assert state.reviewer is not None
         state.reviews += 1
         review_input = await MergeReviewInput.gather(
-            Commits(worktree.path), state.merge_commit, state.conflicted, state.settled
+            Commits(worktree.path),
+            state.merge_commit,
+            state.conflicted,
+            state.settled,
+            branch=worktree.branch,
         )
+        state.review_files = review_input.files
         state.review = await state.reviewer.run(
             worktree, review_input.render(), state.reviews, deps.reporter
         )

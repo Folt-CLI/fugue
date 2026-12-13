@@ -33,7 +33,7 @@ from fugue.core.work.delivery.resolver import Resolver, SdkResolver
 from fugue.core.work.delivery.resolver_input import ResolverInput
 from fugue.core.work.delivery.review import MergeReviewer, SdkMergeReviewer
 from fugue.errors import AgentError, FlowError, FlowStopped, GitHubError, RepositoryError
-from fugue.models import ProjectField, ProjectItem, ProjectOption, PullRequest, Ticket
+from fugue.models import Check, ProjectField, ProjectItem, ProjectOption, PullRequest, Ticket
 
 M = 273
 FIRST = 308
@@ -1676,6 +1676,80 @@ def test_base_moved_while_stopped_resolves_again(
     assert len(lookup.sessions) == 2
 
 
+def test_review_covers_unpushed_resolution_when_base_moves(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    origin = delivery_origin(delivery)
+    head_ref = f"refs/heads/{delivery.pull.head}"
+    ours = origin.references[head_ref].peel(pygit2.Commit).id
+    ours = add_commit(origin, head_ref, [ours], "Add branch file", {"b.txt": b"branch\n"})
+    delivery.pull = delivery.pull.model_copy(update={"sha": str(ours)})
+    add_parent(delivery)
+    first_resolver = FakeAdapter(iter_responses(DECISION, "## Resolved\n\n- a.txt: Keep both."))
+    with pytest.raises(AgentError, match="Blocking section"):
+        delivery.run(
+            Developer(),
+            resolver=sdk_resolver(first_resolver),
+            lookup=sdk_lookup(FakeAdapter([FOUND])),
+            reviewer=sdk_reviewer(FakeAdapter(["### Blocking\n\nNone."])),
+        )
+    repo = pygit2.Repository(str(first_resolver.sessions[0].job.cwd))
+    original = str(repo.head.target)
+    base_ref = f"refs/heads/{delivery.pull.base}"
+    base = origin.references[base_ref].peel(pygit2.Commit).id
+    add_commit(origin, base_ref, [base], "Add base file", {"b.txt": b"base\n"})
+
+    def resolve(job: Job, count: int, message: str) -> str:
+        (job.cwd / "b.txt").write_text("resolved b\n")
+        if BLOCKING_FINDING in job.input:
+            assert "a.txt" in job.input
+            (job.cwd / "a.txt").write_text("corrected a\n")
+        return "## Resolved\n\n- b.txt: Settle the new conflict."
+
+    pushed = report_push(delivery, monkeypatch)
+    reviewer = FakeAdapter(iter_responses(BLOCKING_REVIEW, CLEAN_REVIEW))
+    delivery.run(
+        Developer(), resolver=sdk_resolver(FakeAdapter(resolve)), reviewer=sdk_reviewer(reviewer)
+    )
+
+    review_input = reviewer.sessions[0].job.input
+    assert f"Earlier local resolution {original[:7]}" in review_input
+    assert "File: a.txt\n  How: Keep both." in review_input
+    assert "Quote: Keep the base behavior." in review_input
+    assert "diff --git a/a.txt b/a.txt" in review_input
+    assert "diff --git a/b.txt b/b.txt" in review_input
+    assert "+corrected a\n" in reviewer.sessions[1].job.input
+    assert pushed == [origin_head(delivery)]
+    assert origin[pushed[0]].peel(pygit2.Commit).tree["a.txt"].peel(pygit2.Blob).data == (
+        b"corrected a\n"
+    )
+
+
+def test_failed_checks_stop_before_resolving_moved_base(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+
+    def after_push() -> None:
+        advance_base(delivery)
+
+    pushed = report_push(delivery, monkeypatch, after_push=after_push)
+    delivery.github.pr.checks.return_value = [
+        Check(name="CI", status="completed", conclusion="failure")
+    ]
+    resolver = FakeAdapter(iter_responses("## Resolved", "## Resolved"))
+    reviewer = FakeAdapter(iter_responses(CLEAN_REVIEW, CLEAN_REVIEW))
+
+    with pytest.raises(FlowError, match="has failed checks: CI"):
+        delivery.run(Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer))
+
+    assert len(pushed) == len(resolver.sessions) == len(reviewer.sessions) == 1
+    assert origin_head(delivery) == pushed[0]
+    delivery.github.pr.checks.assert_awaited_once_with(PULL, sha=pushed[0])
+    delivery.github.pr.merge_at.assert_not_awaited()
+
+
 def test_moved_base_starts_second_resolution(
     conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1699,11 +1773,13 @@ def test_moved_base_starts_second_resolution(
         reviewer=sdk_reviewer(reviewer),
     )
 
+    assert delivery.github.pr.checks.await_args_list == [call(PULL, sha=sha) for sha in pushed]
     assert len(pushed) == 2
     assert len(lookup.sessions) == 2
     assert len(resolver.sessions) == 4
     assert "Source: ticket #1" not in resolver.sessions[2].job.input
     assert [session.job.name for session in reviewer.sessions] == ["reviewer", "reviewer 2"]
+    assert "Earlier local resolution" not in reviewer.sessions[1].job.input
     head = delivery_origin(delivery)[pushed[-1]].peel(pygit2.Commit)
     assert head.parent_ids == [pygit2.Oid(hex=pushed[0]), moved[0]]
     assert origin_head(delivery) == pushed[1]
