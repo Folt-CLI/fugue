@@ -162,3 +162,30 @@ def test_approval_lines_escape() -> None:
         r"- What next\? — \*Wait\* — answered by the developer",
         "- Parent #7 could not be read",
     ]
+
+
+@pytest.mark.parametrize(
+    ("separator", "escaped"),
+    [
+        ("\v", r"\v"),
+        ("\f", r"\f"),
+        ("\x1c", r"\x1c"),
+        ("\x1d", r"\x1d"),
+        ("\x1e", r"\x1e"),
+        ("\x85", r"\x85"),
+        ("\u2028", r"\u2028"),
+        ("\u2029", r"\u2029"),
+    ],
+)
+def test_approval_preserves_path_line_separators(separator: str, escaped: str) -> None:
+    record = SettlementRecord(
+        files=((f"before{separator}after", "Kept ours"), (f"before{escaped}after", "Kept ours")),
+        decisions=(),
+        skipped=(),
+    )
+    parsed = SettlementRecord.parse(record.render())
+    assert parsed == record
+    assert parsed.approval_lines()[2:] == [
+        rf"- before\{escaped}after — Kept ours",
+        rf"- before\\\{escaped}after — Kept ours",
+    ]

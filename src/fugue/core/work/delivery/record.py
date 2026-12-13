@@ -12,6 +12,18 @@ from fugue.errors import FlowError
 
 PATH_UNESCAPES = {r"\\": "\\", r"\n": "\n", r"\r": "\r"}
 PATH_ESCAPES = str.maketrans({value: escape for escape, value in PATH_UNESCAPES.items()})
+APPROVAL_PATH_ESCAPES = PATH_ESCAPES | str.maketrans(
+    {
+        "\v": r"\v",
+        "\f": r"\f",
+        "\x1c": r"\x1c",
+        "\x1d": r"\x1d",
+        "\x1e": r"\x1e",
+        "\x85": r"\x85",
+        "\u2028": r"\u2028",
+        "\u2029": r"\u2029",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -131,7 +143,7 @@ class SettlementRecord:
     def approval_lines(self) -> list[str]:
         lines = ["**Conflict resolution**", ""]
         lines.extend(
-            f"- {markdown_text(path.translate(PATH_ESCAPES))} — {markdown_text(how)}"
+            f"- {markdown_text(path.translate(APPROVAL_PATH_ESCAPES))} — {markdown_text(how)}"
             for path, how in self.files
         )
         for decision in self.decisions:
