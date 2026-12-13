@@ -16,7 +16,7 @@ from fugue.core.reporting import Reporter
 from fugue.core.work.delivery.answers import AnswerSource, SettledDecision, decision_key
 from fugue.core.work.delivery.record import SettlementRecord
 from fugue.core.work.unit.decision import Decision
-from fugue.errors import FlowError
+from fugue.errors import AgentError, FlowError
 
 
 class MergeReview(BaseModel):
@@ -28,6 +28,8 @@ class MergeReview(BaseModel):
     @classmethod
     def parse(cls, answer: str) -> Self:
         section = (Sections.get(answer, "Blocking") or "").strip()
+        if not section or Sections.count(answer, "Blocking") != 1:
+            raise AgentError("The reviewer must provide a single non-empty ## Blocking section")
         blocking = (
             ()
             if section.removesuffix(".").casefold() == "none"
@@ -60,6 +62,7 @@ class MergeReviewInput:
 
     def render(self) -> str:
         sections = [self.record.render()]
+        current = {decision_key(decision.question): decision for decision in self.record.decisions}
         for decision in self.record.decisions:
             if decision.source is not AnswerSource.TICKET:
                 continue
@@ -69,7 +72,10 @@ class MergeReviewInput:
                 f"Settled: {decision.settled}",
                 f"Quote: {decision.quote}",
             ]
-            recommended = self.recommendations.get(decision_key(decision.question))
+            key = decision_key(decision.question)
+            if current[key] is not decision:
+                lines.append(f"Superseded answer. Current choice: {current[key].settled}")
+            recommended = self.recommendations.get(key)
             if recommended is not None and recommended != decision.settled:
                 lines.append(f"The resolver recommended: {recommended}")
             sections.append("\n".join(lines))

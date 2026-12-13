@@ -1342,6 +1342,21 @@ def test_review_without_finding_continues(
     assert "+resolved\n" in job.input
 
 
+def test_unreadable_review_stops_before_push(conflicting_delivery: Delivery) -> None:
+    resolver = FakeAdapter(iter_responses("## Resolved"))
+    reviewer = FakeAdapter(["### Blocking\n\n- The resolution drops validation."])
+
+    with pytest.raises(AgentError, match="a single non-empty ## Blocking section"):
+        conflicting_delivery.run(
+            Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer)
+        )
+
+    remote = pygit2.Repository(str(conflicting_delivery.github.repository.root / "origin"))
+    head = remote.references[f"refs/heads/{conflicting_delivery.pull.head}"].target
+    assert str(head) == conflicting_delivery.pull.sha
+    conflicting_delivery.github.pr.merge_at.assert_not_awaited()
+
+
 def test_blocking_finding_starts_fix_round(
     conflicting_delivery: Delivery, stop_at_push: None
 ) -> None:
@@ -1420,6 +1435,10 @@ def test_rejected_ticket_answer_goes_to_developer(
             lookup=sdk_lookup(lookup),
         )
 
+    first_review, second_review = [session.job.input for session in reviewer.sessions]
+    assert "Superseded" not in first_review
+    assert "Superseded answer. Current choice: Keep the branch behavior" in second_review
+    assert "Quote: Keep the base behavior." in second_review
     assert len(lookup.sessions) == 1
     assert developer.questions.count(DECISION_QUESTION) == 1
     repo = pygit2.Repository(str(resolver.sessions[-1].job.cwd))
