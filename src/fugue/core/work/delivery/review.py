@@ -68,10 +68,7 @@ class MergeReviewInput:
         }
         earlier = []
         review_files = dict.fromkeys(files)
-        for prior in await commits.earlier_unpublished_merges(sha, branch):
-            prior_record = SettlementRecord.parse(await commits.message(prior))
-            if prior_record is None:
-                continue
+        for prior, prior_record in await SettlementRecord.unpublished(commits, sha, branch):
             paths = tuple(path for path, _ in prior_record.files)
             earlier.append((prior, prior_record, await commits.merge_diff(prior, paths)))
             review_files.update(dict.fromkeys(paths))
@@ -81,12 +78,11 @@ class MergeReviewInput:
         )
 
     def render(self) -> str:
-        records = [record for _, record, _ in self.earlier] + [self.record]
-        current = {
-            decision_key(decision.question): decision
-            for record in records
-            for decision in record.decisions
-        }
+        history = SettlementRecord((), (), ())
+        for _, record, _ in self.earlier:
+            history = history.followed_by(record)
+        decisions = history.followed_by(self.record).decisions
+        current = {decision_key(decision.question): decision for decision in decisions}
         sections: list[str] = []
         for sha, record, diff in self.earlier:
             sections.extend(
@@ -95,24 +91,23 @@ class MergeReviewInput:
         if self.earlier:
             sections.append("# Current merge commit")
         sections.append(self.record.render())
-        for record in records:
-            for decision in record.decisions:
-                if decision.source is not AnswerSource.TICKET:
-                    continue
-                lines = [
-                    f"Decision: {decision.question}",
-                    f"Answered by: ticket #{decision.ticket}",
-                    f"Settled: {decision.settled}",
-                    f"Quote: {decision.quote}",
-                ]
-                key = decision_key(decision.question)
-                if current[key] is not decision:
-                    lines.append(f"Superseded answer. Current choice: {current[key].settled}")
-                if record is self.record:
-                    recommended = self.recommendations.get(key)
-                    if recommended is not None and recommended != decision.settled:
-                        lines.append(f"The resolver recommended: {recommended}")
-                sections.append("\n".join(lines))
+        for decision in decisions:
+            if decision.source is not AnswerSource.TICKET:
+                continue
+            lines = [
+                f"Decision: {decision.question}",
+                f"Answered by: ticket #{decision.ticket}",
+                f"Settled: {decision.settled}",
+                f"Quote: {decision.quote}",
+            ]
+            key = decision_key(decision.question)
+            if current[key] is not decision:
+                lines.append(f"Superseded answer. Current choice: {current[key].settled}")
+            if decision in self.record.decisions:
+                recommended = self.recommendations.get(key)
+                if recommended is not None and recommended != decision.settled:
+                    lines.append(f"The resolver recommended: {recommended}")
+            sections.append("\n".join(lines))
         sections.append(f"# Merge diff\n\n{self._diff_block(self.diff)}")
         return "\n\n".join(sections)
 

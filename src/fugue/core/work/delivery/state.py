@@ -49,4 +49,4 @@ class DeliveryState(WorktreeState):
     review_files: tuple[str, ...] = ()
     resolutions: int = 0
     pushed: str | None = None
-    resumed_skipped: tuple[int, ...] = ()
+    recorded_answers: int = 0

@@ -81,9 +81,11 @@ class Commits:
         """The changes in these paths against the merge commit's first parent."""
         return await asyncio.to_thread(self._merge_diff, sha, frozenset(files))
 
-    async def earlier_unpublished_merges(self, sha: str, branch: str) -> list[str]:
+    async def unpublished_merges(
+        self, sha: str, branch: str, *, include_head: bool = False
+    ) -> list[str]:
         """The first-parent merges carried by this commit that origin does not have."""
-        return await asyncio.to_thread(self._earlier_unpublished_merges, sha, branch)
+        return await asyncio.to_thread(self._unpublished_merges, sha, branch, include_head)
 
     async def message(self, sha: str) -> str:
         """Read a commit's full message."""
@@ -266,10 +268,11 @@ class Commits:
         commit = repo[sha].peel(pygit2.Commit)
         return "".join(self._patches_for_paths(repo.diff(commit.parents[0], commit), files))
 
-    def _earlier_unpublished_merges(self, sha: str, branch: str) -> list[str]:
+    def _unpublished_merges(self, sha: str, branch: str, include_head: bool) -> list[str]:
         repo = self._open()
         commit = repo[sha].peel(pygit2.Commit)
-        walker = repo.walk(commit.parent_ids[0], pygit2.enums.SortMode.TOPOLOGICAL)
+        tip = commit.id if include_head else commit.parent_ids[0]
+        walker = repo.walk(tip, pygit2.enums.SortMode.TOPOLOGICAL)
         walker.simplify_first_parent()
         walker.hide(repo.lookup_reference(f"refs/remotes/origin/{branch}").target)
         merges = [str(merge.id) for merge in walker if len(merge.parent_ids) == 2]

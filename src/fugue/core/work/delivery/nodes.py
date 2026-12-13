@@ -249,7 +249,7 @@ class MergeBaseNode(DeliveryStep):
         state.resolution = None
         state.findings = ()
         state.review_files = ()
-        state.resumed_skipped = ()
+        state.recorded_answers = 0
         if result.resumed is None:
             state.resolutions += 1
         else:
@@ -261,7 +261,6 @@ class MergeBaseNode(DeliveryStep):
                 )
             state.merge_commit = result.resumed
             state.conflicted = tuple(path for path, _ in record.files)
-            state.resumed_skipped = record.skipped
             state.settled.extend(
                 SettledDecision(
                     question=decision.question,
@@ -272,6 +271,7 @@ class MergeBaseNode(DeliveryStep):
                 )
                 for decision in record.decisions
             )
+            state.recorded_answers = len(state.settled)
         return result.worktree.branch
 
     async def run(self, ctx: Context) -> ReviewMergeNode | ResolveConflictsNode:
@@ -443,11 +443,26 @@ class CommitMergeNode(DeliveryStep):
         assert worktree is not None and state.resolution is not None
         ticket = state.read_ticket
         skipped = state.parents.skipped if state.parents is not None else ()
+        commits = Commits(worktree.path)
+        previous = None
+        if state.merge_commit is None:
+            history = await SettlementRecord.unpublished(
+                commits, await commits.head(), worktree.branch, include_head=True
+            )
+            for _, carried in history:
+                previous = carried if previous is None else previous.followed_by(carried)
+        else:
+            previous = SettlementRecord.parse(await commits.message(state.merge_commit))
+            if previous is None:
+                raise FlowError(
+                    f"The merge commit {state.merge_commit[:7]} has no readable settlement record"
+                )
         record = SettlementRecord.build(
-            state.conflicted,
+            state.review_files or state.conflicted,
             state.resolution.notes,
-            state.settled,
-            tuple(dict.fromkeys((*state.resumed_skipped, *skipped))),
+            state.settled[state.recorded_answers :],
+            skipped,
+            previous=previous,
         )
         message = (
             f"{ticket.issue_type}[#{ticket.number}]: "
@@ -455,11 +470,11 @@ class CommitMergeNode(DeliveryStep):
             f"Summary: Merge {worktree.base} and settle conflicts.\n\n"
             f"{record.render()}"
         )
-        commits = Commits(worktree.path)
         if state.merge_commit is None:
             state.merge_commit = await commits.commit_merge(message, state.conflicted)
         else:
             state.merge_commit = await commits.amend_merge(message, state.review_files)
+        state.recorded_answers = len(state.settled)
         return state.merge_commit
 
     async def run(self, ctx: Context) -> ReviewMergeNode:

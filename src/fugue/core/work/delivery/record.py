@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from typing import Self
 
 from fugue.core.flow.actions.approve_merge import markdown_text
+from fugue.core.gitops import Commits
 from fugue.core.work.delivery.answers import AnswerSource, SettledDecision
+from fugue.errors import FlowError
 
 PATH_UNESCAPES = {r"\\": "\\", r"\n": "\n", r"\r": "\r"}
 PATH_ESCAPES = str.maketrans({value: escape for escape, value in PATH_UNESCAPES.items()})
@@ -36,15 +38,23 @@ class SettlementRecord:
         notes: str,
         answers: Sequence[SettledDecision],
         skipped: tuple[int, ...],
+        *,
+        previous: "SettlementRecord | None" = None,
     ) -> Self:
         descriptions = [
             line.strip().removeprefix("- ")
             for line in notes.splitlines()
             if line.lstrip().startswith("- ")
         ]
+        settlements = dict(previous.files) if previous else {}
+        for path in files:
+            settlements[path] = cls._description(path, descriptions) or settlements.get(
+                path, "the resolver gave no description"
+            )
         return cls(
-            files=tuple((path, cls._description(path, descriptions)) for path in files),
-            decisions=tuple(
+            files=tuple(settlements.items()),
+            decisions=(previous.decisions if previous else ())
+            + tuple(
                 DecisionSettlement(
                     question=cls._line(answer.question),
                     source=answer.source,
@@ -54,18 +64,44 @@ class SettlementRecord:
                 )
                 for answer in answers
             ),
-            skipped=skipped,
+            skipped=tuple(dict.fromkeys((*(previous.skipped if previous else ()), *skipped))),
         )
 
     @classmethod
-    def _description(cls, path: str, descriptions: list[str]) -> str:
+    def _description(cls, path: str, descriptions: list[str]) -> str | None:
         for description in descriptions:
             for prefix in (f"{path}: ", f"`{path}`: "):
                 if description.startswith(prefix) and (
                     how := cls._line(description[len(prefix) :])
                 ):
                     return how
-        return "the resolver gave no description"
+        return None
+
+    @classmethod
+    async def unpublished(
+        cls, commits: Commits, sha: str, branch: str, *, include_head: bool = False
+    ) -> list[tuple[str, Self]]:
+        records = []
+        for prior in await commits.unpublished_merges(sha, branch, include_head=include_head):
+            message = await commits.message(prior)
+            record = cls.parse(message)
+            if record is not None:
+                records.append((prior, record))
+            elif cls.HEADING in message.splitlines():
+                raise FlowError(
+                    f"The earlier merge commit {prior[:7]} has an unreadable settlement record"
+                )
+        return records
+
+    def followed_by(self, later: Self) -> Self:
+        decisions = later.decisions
+        if decisions[: len(self.decisions)] != self.decisions:
+            decisions = self.decisions + decisions
+        return type(self)(
+            tuple((dict(self.files) | dict(later.files)).items()),
+            decisions,
+            tuple(dict.fromkeys((*self.skipped, *later.skipped))),
+        )
 
     @staticmethod
     def _line(text: str) -> str:

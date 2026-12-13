@@ -1674,10 +1674,17 @@ def test_base_moved_while_stopped_resolves_again(
     assert pushed == [str(head.id)]
     assert len(resolver.sessions) == 4
     assert len(lookup.sessions) == 2
+    record = SettlementRecord.parse(head.message)
+    assert record is not None
+    assert [decision.quote for decision in record.decisions] == [
+        "Keep the base behavior.",
+        "Keep the base behavior.",
+    ]
 
 
+@pytest.mark.parametrize("fix", [False, True], ids=["clean-review", "fix-round"])
 def test_review_covers_unpushed_resolution_when_base_moves(
-    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch, fix: bool
 ) -> None:
     delivery = conflicting_delivery
     origin = delivery_origin(delivery)
@@ -1705,12 +1712,17 @@ def test_review_covers_unpushed_resolution_when_base_moves(
         if BLOCKING_FINDING in job.input:
             assert "a.txt" in job.input
             (job.cwd / "a.txt").write_text("corrected a\n")
+            return "## Resolved\n\n- a.txt: Correct the earlier resolution."
         return "## Resolved\n\n- b.txt: Settle the new conflict."
 
     pushed = report_push(delivery, monkeypatch)
-    reviewer = FakeAdapter(iter_responses(BLOCKING_REVIEW, CLEAN_REVIEW))
+    delivery.github.pr.commit_message.side_effect = lambda sha: (
+        origin[sha].peel(pygit2.Commit).message
+    )
+    reviewer = FakeAdapter(iter_responses(*([BLOCKING_REVIEW] if fix else []), CLEAN_REVIEW))
+    developer = Developer()
     delivery.run(
-        Developer(), resolver=sdk_resolver(FakeAdapter(resolve)), reviewer=sdk_reviewer(reviewer)
+        developer, resolver=sdk_resolver(FakeAdapter(resolve)), reviewer=sdk_reviewer(reviewer)
     )
 
     review_input = reviewer.sessions[0].job.input
@@ -1719,11 +1731,42 @@ def test_review_covers_unpushed_resolution_when_base_moves(
     assert "Quote: Keep the base behavior." in review_input
     assert "diff --git a/a.txt b/a.txt" in review_input
     assert "diff --git a/b.txt b/b.txt" in review_input
-    assert "+corrected a\n" in reviewer.sessions[1].job.input
+    if fix:
+        assert "+corrected a\n" in reviewer.sessions[1].job.input
     assert pushed == [origin_head(delivery)]
-    assert origin[pushed[0]].peel(pygit2.Commit).tree["a.txt"].peel(pygit2.Blob).data == (
-        b"corrected a\n"
+    head = origin[pushed[0]].peel(pygit2.Commit)
+    if fix:
+        assert head.tree["a.txt"].peel(pygit2.Blob).data == b"corrected a\n"
+    record = SettlementRecord.parse(head.message)
+    assert record is not None
+    assert dict(record.files) == {
+        "a.txt": "Correct the earlier resolution." if fix else "Keep both.",
+        "b.txt": "Settle the new conflict.",
+    }
+    assert len(record.decisions) == 1
+    assert record.decisions[0].quote == "Keep the base behavior."
+    approval = next(question for question in developer.asked if question.text == APPROVAL)
+    assert "\n".join(record.approval_lines()) in approval.body
+
+
+def test_unreadable_carried_settlement_stops_delivery(
+    conflicting_delivery: Delivery, stop_at_push: None
+) -> None:
+    delivery = conflicting_delivery
+    resolver = FakeAdapter(iter_responses("## Resolved", "## Resolved"))
+    with pytest.raises(RepositoryError, match="stopped at push"):
+        delivery.run(Developer(), resolver=sdk_resolver(resolver))
+    original = asyncio.run(
+        Commits(resolver.sessions[0].job.cwd).amend_merge(
+            "Merge develop\n\nSettlement record\n\nUnknown block", ()
+        )
     )
+    advance_base(delivery)
+    reviewer = FakeAdapter([CLEAN_REVIEW])
+    with pytest.raises(FlowError, match=rf"{original[:7]}.*settlement record"):
+        delivery.run(Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer))
+    assert not reviewer.sessions
+    assert origin_head(delivery) == delivery.pull.sha
 
 
 def test_failed_checks_stop_before_resolving_moved_base(
