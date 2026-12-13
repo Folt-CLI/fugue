@@ -1793,6 +1793,28 @@ def test_failed_checks_stop_before_resolving_moved_base(
     delivery.github.pr.merge_at.assert_not_awaited()
 
 
+def test_conflict_after_push_with_same_base_stops(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+
+    def after_push() -> None:
+        delivery.pull = delivery.pull.model_copy(update={"mergeable": False})
+
+    pushed = report_push(delivery, monkeypatch, after_push=after_push)
+    resolver = FakeAdapter(iter_responses("## Resolved"))
+    reviewer = FakeAdapter(iter_responses(CLEAN_REVIEW, CLEAN_REVIEW))
+
+    with pytest.raises(FlowError, match=r"still reports conflicts.*base has not moved"):
+        delivery.run(Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer))
+
+    assert pushed == [origin_head(delivery)]
+    assert len(resolver.sessions) == len(reviewer.sessions) == 1
+    delivery.github.pr.checks.assert_awaited_once_with(PULL, sha=pushed[0])
+    delivery.github.pr.comment.assert_not_awaited()
+    delivery.github.pr.merge_at.assert_not_awaited()
+
+
 def test_moved_base_starts_second_resolution(
     conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
 ) -> None:

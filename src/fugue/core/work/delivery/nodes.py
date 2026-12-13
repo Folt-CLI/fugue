@@ -238,6 +238,11 @@ class MergeBaseNode(DeliveryStep):
             root=deps.config.worktree_root,
             slug_length=deps.config.slug_length,
         )
+        if result.resumed is not None and result.resumed == state.pushed:
+            raise FlowError(
+                f"GitHub still reports conflicts for pull request #{state.pull.number} "
+                f"at {result.resumed[:7]}, but the base has not moved"
+            )
         state.worktree = result.worktree
         state.conflicted = result.conflicted
         state.context_fetched = False
