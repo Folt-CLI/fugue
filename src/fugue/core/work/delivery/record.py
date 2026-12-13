@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Self
 
 from fugue.core.flow.actions.approve_merge import markdown_text
+from fugue.core.flow.sections import Sections
 from fugue.core.gitops import Commits
 from fugue.core.work.delivery.answers import AnswerSource, SettledDecision
 from fugue.errors import FlowError
@@ -99,7 +100,7 @@ class SettlementRecord:
             record = cls.parse(message)
             if record is not None:
                 records.append((prior, record))
-            elif cls.HEADING in message.splitlines():
+            elif cls.has_heading(message):
                 raise FlowError(
                     f"The earlier merge commit {prior[:7]} has an unreadable settlement record"
                 )
@@ -161,15 +162,27 @@ class SettlementRecord:
         return lines
 
     @classmethod
+    def has_heading(cls, message: str) -> bool:
+        return cls.HEADING in Sections.without_fences(message.split("\n"))
+
+    @classmethod
     def parse(cls, message: str) -> Self | None:
-        blocks = message.strip("\n").split("\n\n")
-        if cls.HEADING not in blocks:
+        lines = message.strip("\n").split("\n")
+        for heading, line in enumerate(Sections.without_fences(lines)):
+            if (
+                line == cls.HEADING
+                and (heading == 0 or not lines[heading - 1])
+                and (heading == len(lines) - 1 or not lines[heading + 1])
+            ):
+                break
+        else:
             return None
 
+        body = "\n".join(lines[heading + 2 :])
         files: list[tuple[str, str]] = []
         decisions: list[DecisionSettlement] = []
         skipped: list[int] = []
-        for block in blocks[blocks.index(cls.HEADING) + 1 :]:
+        for block in body.split("\n\n") if body else ():
             if file := re.fullmatch(r"File: (.*)\n  How: (.*)", block):
                 path = re.sub(r"\\[\\nr]", lambda escape: PATH_UNESCAPES[escape[0]], file[1])
                 files.append((path, file[2]))

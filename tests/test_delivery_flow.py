@@ -2105,7 +2105,11 @@ def test_approval_reads_commit_not_run_state(
 
 @pytest.mark.parametrize(
     "message",
-    ["Ordinary commit on top of the merge", "Document the Settlement record format"],
+    [
+        "Ordinary commit on top of the merge",
+        "Document the Settlement record format",
+        "Document the format\n\n```text\n\nSettlement record\n\nUnknown block\n```",
+    ],
 )
 def test_approval_without_record_is_unchanged(delivery: Delivery, message: str) -> None:
     baseline = approval_body(delivery, message=None)
