@@ -27,7 +27,6 @@ from fugue.core.flow import (
     ReadTicket,
     Step,
     UnitsCheck,
-    WaitForChecks,
 )
 from fugue.core.gitops import Commits
 from fugue.core.reporting import Message, PullRequestReady
@@ -188,23 +187,8 @@ class CheckReadyToMergeNode(DeliveryStep):
             timeout=config.ci_timeout,
             interval=config.ci_interval,
             grace=config.ci_grace,
+            pushed=state.pushed,
         )
-        if state.pushed is not None and state.ready.sha != state.pushed:
-            raise FlowError(
-                f"GitHub still shows head {state.ready.sha[:7]} after pushing {state.pushed[:7]}"
-            )
-        if state.pushed is not None and state.ready.conflict:
-            async with self.part(deps, self.parts(config)[1]):
-                checks = await WaitForChecks(deps.github, deps.reporter).perform(
-                    state.pull.number,
-                    state.pushed,
-                    timeout=config.ci_timeout,
-                    interval=config.ci_interval,
-                    grace=config.ci_grace,
-                )
-                if checks.failed:
-                    names = ", ".join(check.name for check in checks.failed)
-                    raise FlowError(f"Pull request #{state.pull.number} has failed checks: {names}")
         state.pull = state.pull.model_copy(update={"base": base})
         return state.ready.sha
 
@@ -449,8 +433,12 @@ class CommitMergeNode(DeliveryStep):
         ticket = state.read_ticket
         skipped = state.parents.skipped if state.parents is not None else ()
         commits = Commits(worktree.path)
-        previous = None
         if state.merge_commit is None:
+            previous = (
+                SettlementRecord.parse(await commits.message(state.pushed))
+                if state.pushed is not None
+                else None
+            )
             history = await SettlementRecord.unpublished(
                 commits, await commits.head(), worktree.branch, include_head=True
             )
@@ -545,7 +533,7 @@ class PushMergeNode(DeliveryStep):
         async with self.part(deps, self.parts(deps.config)[0]):
             if await commits.head() != state.merge_commit:
                 raise FlowError("The worktree head changed after the resolution was reviewed")
-            await commits.push(state.pull.head)
+            await commits.push(state.pull.head, sha=state.merge_commit)
         state.pushed = state.merge_commit
         return state.pushed
 

@@ -1519,8 +1519,8 @@ def report_push(
     push = Commits.push
     pushed: list[str] = []
 
-    async def push_and_report(commits: Commits, branch: str) -> None:
-        await push(commits, branch)
+    async def push_and_report(commits: Commits, branch: str, **kwargs: str) -> None:
+        await push(commits, branch, **kwargs)
         sha = origin_head(delivery)
         pushed.append(sha)
         delivery.pull = delivery.pull.model_copy(update={"sha": sha, "mergeable": True})
@@ -1850,6 +1850,87 @@ def test_moved_base_starts_second_resolution(
     assert origin_head(delivery) == pushed[1]
 
 
+def test_base_moves_while_pushed_head_checks_run(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    delivery.config = delivery.config.model_copy(update={"ci_interval": 0})
+    pushed = report_push(delivery, monkeypatch)
+    reviewer = FakeAdapter(iter_responses(CLEAN_REVIEW, CLEAN_REVIEW))
+    resolver = FakeAdapter(iter_responses("## Resolved", "## Resolved"))
+    polled: list[str] = []
+
+    def checks(number: int, *, sha: str) -> list[Check]:
+        if not polled:
+            assert delivery.pull.mergeable is True
+            polled.append(sha)
+            return [Check(name="CI", status="in_progress")]
+        if polled == [sha]:
+            advance_base(delivery)
+        polled.append(sha)
+        return [Check(name="CI", status="completed", conclusion="success")]
+
+    delivery.github.pr.checks.side_effect = checks
+    delivery.run(Developer(), resolver=sdk_resolver(resolver), reviewer=sdk_reviewer(reviewer))
+
+    assert len(pushed) == len(resolver.sessions) == 2
+    assert polled == [pushed[0], pushed[0], pushed[1]]
+    delivery.github.pr.merge_at.assert_awaited_once_with(PULL, pushed[1])
+
+
+def test_approval_keeps_settlements_from_first_pushed_resolution(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    origin = delivery_origin(delivery)
+    head_ref = f"refs/heads/{delivery.pull.head}"
+    ours = origin.references[head_ref].peel(pygit2.Commit).id
+    ours = add_commit(origin, head_ref, [ours], "Add branch file", {"b.txt": b"branch\n"})
+    delivery.pull = delivery.pull.model_copy(update={"sha": str(ours)})
+    add_parent(delivery)
+    developer = Developer()
+
+    def after_push() -> None:
+        if len(pushed) == 1:
+            base_ref = f"refs/heads/{delivery.pull.base}"
+            base = origin.references[base_ref].peel(pygit2.Commit).id
+            add_commit(origin, base_ref, [base], "Add base file", {"b.txt": b"base\n"})
+            delivery.pull = delivery.pull.model_copy(update={"mergeable": False})
+
+    pushed = report_push(delivery, monkeypatch, after_push=after_push)
+    delivery.github.pr.commit_message.side_effect = lambda sha: (
+        origin[sha].peel(pygit2.Commit).message
+    )
+
+    paths = iter((None, "a.txt", None, "b.txt"))
+
+    def resolve(job: Job, count: int, message: str) -> str:
+        path = next(paths)
+        if path is None:
+            return DECISION
+        (job.cwd / path).write_text("resolved\n")
+        return f"## Resolved\n\n- {path}: Settled {path}."
+
+    lookup = FakeAdapter(iter_responses(FOUND, FOUND))
+    reviewer = FakeAdapter(iter_responses(CLEAN_REVIEW, CLEAN_REVIEW))
+    delivery.run(
+        developer,
+        resolver=sdk_resolver(FakeAdapter(resolve)),
+        lookup=sdk_lookup(lookup),
+        reviewer=sdk_reviewer(reviewer),
+    )
+
+    assert len(lookup.sessions) == len(pushed) == 2
+    head = origin[pushed[-1]].peel(pygit2.Commit)
+    assert head.tree["a.txt"].peel(pygit2.Blob).data == b"resolved\n"
+    record = SettlementRecord.parse(head.message)
+    assert record is not None
+    assert record.files == (("a.txt", "Settled a.txt."), ("b.txt", "Settled b.txt."))
+    assert [decision.quote for decision in record.decisions] == ["Keep the base behavior."] * 2
+    approval = next(question for question in developer.asked if question.text == APPROVAL)
+    assert "\n".join(record.approval_lines()) in approval.body
+
+
 def test_third_resolution_not_started(
     conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1939,6 +2020,33 @@ def test_push_rejects_head_changed_during_review(conflicting_delivery: Delivery)
 
     assert origin_head(delivery) == before
     delivery.github.pr.checks.assert_not_awaited()
+
+
+def test_push_uses_reviewed_sha_when_branch_advances(
+    conflicting_delivery: Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery = conflicting_delivery
+    push = Commits.push
+    heads: list[str] = []
+
+    async def advance_then_push(commits: Commits, branch: str, **kwargs: str) -> None:
+        repo = pygit2.Repository(str(resolver.sessions[0].job.cwd))
+        reviewed = repo.head.peel(pygit2.Commit).id
+        extra = add_commit(repo, repo.head.name, [reviewed], "Unreviewed change", {})
+        heads.extend([str(reviewed), str(extra)])
+        await push(commits, branch, **kwargs)
+        delivery.pull = delivery.pull.model_copy(
+            update={"sha": origin_head(delivery), "mergeable": True}
+        )
+
+    monkeypatch.setattr(Commits, "push", advance_then_push)
+    resolver = FakeAdapter(iter_responses("## Resolved"))
+    with pytest.raises(FlowStopped, match="left open"):
+        delivery.run(Developer(decline=APPROVAL), resolver=sdk_resolver(resolver))
+
+    assert origin_head(delivery) == heads[0]
+    repo = pygit2.Repository(str(resolver.sessions[0].job.cwd))
+    assert str(repo.head.target) == heads[1]
 
 
 @pytest.fixture

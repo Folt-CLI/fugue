@@ -91,10 +91,9 @@ class Commits:
         """Read a commit's full message."""
         return await asyncio.to_thread(self._message, sha)
 
-    async def push(self, branch: str) -> None:
-        """Push `branch` to origin. A push origin refuses (it has moved ahead) is an error; it is
-        never forced."""
-        await asyncio.to_thread(self._push, branch)
+    async def push(self, branch: str, *, sha: str | None = None) -> None:
+        """Push the branch tip or the given commit to origin without force."""
+        await asyncio.to_thread(self._push, branch, sha)
 
     async def since(self, base: str) -> list[CommitInfo]:
         """The commits on the worktree's branch after `base`, oldest first."""
@@ -562,10 +561,11 @@ class Commits:
         tree = index.write_tree()
         return str(repo.create_commit(ref, author, author, message, tree, parents))
 
-    def _push(self, branch: str) -> None:
+    def _push(self, branch: str, sha: str | None) -> None:
         repo = self._open()
         callbacks = _Rejections(self._token)
-        refspec = f"refs/heads/{branch}:refs/heads/{branch}"
+        destination = f"refs/heads/{branch}"
+        refspec = f"{sha or destination}:{destination}"
         try:
             repo.remotes["origin"].push([refspec], callbacks=callbacks)
         except (pygit2.GitError, KeyError) as error:
