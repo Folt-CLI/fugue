@@ -46,7 +46,7 @@ class ReadParent(Action):
         if parent.state == "closed":
             raise FlowError(f"#{parent.number} is closed: reopen it to work on #{unit.number}")
         async with self.part(self.PARTS[1]) as part:
-            earlier_numbers = self._builds_on(parent.body)
+            earlier_numbers = self.builds_on(parent.body)
             part.detail = ", ".join(f"#{n}" for n in earlier_numbers) or "nothing"
             for number in earlier_numbers:
                 earlier = await self.github.issue.get(number)
@@ -61,6 +61,6 @@ class ReadParent(Action):
         return parent
 
     @classmethod
-    def _builds_on(cls, body: str) -> list[int]:
+    def builds_on(cls, body: str) -> list[int]:
         found = [int(n) for m in cls.BUILDS_ON.findall(body) for n in re.findall(r"#(\d+)", m)]
         return list(dict.fromkeys([*found, *GatherBuildsOn.numbers(body)]))

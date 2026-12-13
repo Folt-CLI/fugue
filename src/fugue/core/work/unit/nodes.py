@@ -35,9 +35,7 @@ from fugue.core.flow import (
 )
 from fugue.core.gitops import Commits
 from fugue.core.reporting import (
-    DECISION,
     Ask,
-    Chat,
     Message,
     OutlineChanged,
     PullRequestReady,
@@ -50,6 +48,7 @@ from fugue.core.work.unit.commit import CommitMessage
 from fugue.core.work.unit.constraint_note import ConstraintNote
 from fugue.core.work.unit.custom_steps import CustomAgentStep, CustomCommandStep
 from fugue.core.work.unit.decision import Decision
+from fugue.core.work.unit.decision_question import ask_decision
 from fugue.core.work.unit.decision_table import DecisionTable, RecordedDecision
 from fugue.core.work.unit.state import UnitState
 from fugue.core.work.unit.verification import Verification
@@ -536,8 +535,6 @@ class DecisionNode(UnitStep):
 
     name = "Decision for the developer"
     checkpoint = False  # it asks its own question
-    STOP = "Stop"
-    OTHER = "Write an answer"
 
     async def act(self, state: UnitState, deps: Deps) -> str:
         decision = state.decision
@@ -564,28 +561,9 @@ class DecisionNode(UnitStep):
         if not reporter.can_converse:
             await reporter.report(Message(text=self.printed(state.number, decision)))
             raise FlowStopped(f"Stopped: #{state.number} waits for the developer's decision.")
-        question: Ask | Chat
-        if decision.malformed:
-            question = Chat(
-                text=decision.question or self.name, body=decision.body, tags=(DECISION,)
-            )
-        else:
-            detail = [f"Recommended: {decision.recommended}. {decision.reason}".strip()]
-            if decision.constraint is not None:
-                detail.append(f"This touches constraint C{decision.constraint} of the M.")
-            question = Ask(
-                text=decision.question,
-                body="\n\n".join(detail),
-                options=(*decision.choices, self.STOP),
-                default=decision.recommended or "",
-                other=self.OTHER,
-                tags=(DECISION,),
-            )
-        answer = await reporter.ask(question)
-        if isinstance(question, Ask) and not answer.other and answer.value == self.STOP:
-            raise FlowStopped(f"Stopped: the decision on #{state.number} stays pending.")
-        text = answer.value
-        recommended = not decision.malformed and not answer.other and text == decision.recommended
+        text, recommended = await ask_decision(
+            reporter, decision, f"Stopped: the decision on #{state.number} stays pending."
+        )
         try:
             await table.answer(state.number, recorded, text, recommended)
         except (GitHubError, RequestError, FlowError) as error:
@@ -605,7 +583,9 @@ class DecisionNode(UnitStep):
         state.feedback = f"{note}\n\n{state.feedback}" if state.feedback else note
 
     @staticmethod
-    def printed(number: int, decision: Decision) -> str:
+    def printed(
+        number: int, decision: Decision, command: str | None = None, *, recovery: str = ""
+    ) -> str:
         """The decision as text, with the command that answers it."""
         lines = ["Decision for the developer", ""]
         if decision.malformed:
@@ -616,7 +596,10 @@ class DecisionNode(UnitStep):
             lines += ["", f"Recommended: {decision.recommended}. {decision.reason}".strip()]
             if decision.constraint is not None:
                 lines += [f"Constraint: C{decision.constraint}"]
-        lines += ["", f"Answer it by running `fugue work {number}` in a terminal."]
+        if recovery:
+            lines += ["", recovery]
+        command = command or f"fugue work {number}"
+        lines += ["", f"Answer it by running `{command}` in a terminal."]
         return "\n".join(lines)
 
     async def run(self, ctx: Context) -> Next:

@@ -13,6 +13,7 @@ from fugue.models import ChecksResult, PullRequest
 class ReadyToMerge:
     sha: str
     checks: ChecksResult
+    conflict: bool = False
 
 
 class CheckReadyToMerge(Action):
@@ -28,25 +29,17 @@ class CheckReadyToMerge(Action):
         timeout: float,
         interval: float,
         grace: float,
+        pushed: str | None = None,
     ) -> ReadyToMerge:
         number = pull.number
         reference = f"Pull request #{number}"
         async with self.part(self.PARTS[0]):
             target = base or await self.github.branch.default()
-            for read in range(self.MERGEABLE_REREADS + 1):
-                if read:
-                    await asyncio.sleep(self.MERGEABLE_PAUSE)
-                current = await self.github.pr.get(number)
-                if current.state != "open":
-                    raise FlowError(f"{reference} is no longer open ({current.state})")
-                if current.base != target:
-                    raise FlowError(f"{reference} targets {current.base}, expected {target}")
-                if current.draft:
-                    raise FlowError(f"{reference} is a draft")
-                if current.mergeable is False:
-                    raise FlowError(f"{reference} has conflicts with {target}")
-                if current.mergeable is True:
-                    break
+            current = await self._read(number, target, pushed)
+            if pushed is None and current.mergeable is False:
+                return ReadyToMerge(
+                    sha=current.sha, checks=ChecksResult(waited=False), conflict=True
+                )
 
         async with self.part(self.PARTS[1]):
             checks = await WaitForChecks(self.github, self.reporter).perform(
@@ -56,4 +49,27 @@ class CheckReadyToMerge(Action):
             if failed:
                 names = ", ".join(check.name for check in failed)
                 raise FlowError(f"{reference} has failed checks: {names}")
-        return ReadyToMerge(sha=current.sha, checks=checks)
+        if pushed is not None:
+            async with self.part(self.PARTS[0]):
+                current = await self._read(number, target, pushed)
+        return ReadyToMerge(sha=current.sha, checks=checks, conflict=current.mergeable is False)
+
+    async def _read(self, number: int, target: str, pushed: str | None) -> PullRequest:
+        reference = f"Pull request #{number}"
+        for read in range(self.MERGEABLE_REREADS + 1):
+            if read:
+                await asyncio.sleep(self.MERGEABLE_PAUSE)
+            current = await self.github.pr.get(number)
+            if current.state != "open":
+                raise FlowError(f"{reference} is no longer open ({current.state})")
+            if current.base != target:
+                raise FlowError(f"{reference} targets {current.base}, expected {target}")
+            if current.draft:
+                raise FlowError(f"{reference} is a draft")
+            if pushed is not None and current.sha != pushed:
+                raise FlowError(
+                    f"GitHub still shows head {current.sha[:7]} after pushing {pushed[:7]}"
+                )
+            if current.mergeable is not None:
+                break
+        return current

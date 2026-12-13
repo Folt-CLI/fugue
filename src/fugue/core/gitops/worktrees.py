@@ -134,12 +134,12 @@ class Worktrees:
     def _bring_up_to_date(
         self, path: Path, branch: str, remote: pygit2.Commit, ahead: bool
     ) -> None:
-        """Reset the worktree to `origin/<branch>`. Local changes are never thrown away: a
+        """Fast-forward the worktree to `origin/<branch>`. Local changes are never thrown away: a
         worktree with uncommitted changes, or a branch with commits origin does not have, is
         refused. With `ahead`, a branch that only has commits on top of origin's is left as it
         is."""
         inside = pygit2.Repository(str(path))
-        if inside.status():
+        if inside.state() == pygit2.enums.RepositoryState.MERGE or inside.status():
             raise RepositoryError(
                 f"{path} has uncommitted changes: commit or discard them, then run again"
             )
@@ -151,7 +151,17 @@ class Worktrees:
                 f"{branch} has commits that origin/{branch} does not have, or has diverged "
                 f"from it: push or sort them out in {path}, then run again"
             )
-        inside.reset(remote.id, pygit2.enums.ResetMode.HARD)
+        try:
+            inside.checkout_tree(  # type: ignore[no-untyped-call]
+                inside[remote.id],
+                strategy=(
+                    pygit2.enums.CheckoutStrategy.RECREATE_MISSING
+                    | pygit2.enums.CheckoutStrategy.DONT_OVERWRITE_IGNORED
+                ),
+            )
+        except pygit2.GitError as error:
+            raise RepositoryError(f"could not fast-forward {branch} in {path}: {error}") from error
+        inside.head.set_target(remote.id)
 
     def _move_branch(
         self,

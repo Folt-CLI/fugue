@@ -42,6 +42,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [interview record](#interview-record)
 - [issue type](#issue-type)
 - [line chooser](#line-chooser)
+- [lookup agent](#lookup-agent)
 - [milestone](#milestone)
 - [model override](#model-override)
 - [model tier](#model-tier)
@@ -59,6 +60,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [repair limit](#repair-limit)
 - [repository overview](#repository-overview)
 - [repository lock](#repository-lock)
+- [resolver](#resolver)
 - [reviewer app](#reviewer-app)
 - [reviewer identity](#reviewer-identity)
 - [role](#role)
@@ -66,6 +68,7 @@ remain unresolved until a Question defines them; do not infer them from proposal
 - [scenario](#scenario)
 - [scope](#scope)
 - [session](#session)
+- [settlement record](#settlement-record)
 - [Size](#size)
 - [stack](#stack)
 - [stage](#stage)
@@ -324,7 +327,7 @@ Status: decided.
 
 ### decision
 
-A question an implementation agent or reviewer raises at the end of its job, recorded on the unit's ticket and answered only by a person.
+A question an agent raises at the end of its job. The developer answers decisions from an implementation agent or reviewer, and Fugue records them on the unit's ticket. For a resolver decision, Fugue first checks for an answer in the parent ticket texts and asks the developer if the lookup cannot supply a verified answer or the resolver repeats the decision.
 
 Status: decided.
 
@@ -468,6 +471,26 @@ the single report of open tickets, pull requests and unfinished runs for the cur
 
 Status: decided.
 
+### lookup agent
+
+The agent that answers a resolver decision using only the supplied parent ticket texts. Its answer needs a ticket number and an exact quote from that ticket.
+
+Status: decided.
+
+### resolver
+
+the agent that edits conflicted files in a delivery's worktree, runs the repository's checks,
+and reports that the conflicts are resolved, that it needs ticket context, or that it needs a
+decision. Fugue owns the merge commit and push.
+
+Status: decided.
+
+### settlement record
+
+The part of a delivery's merge commit message that says how each conflicted file was settled, records each decision's answer and source, and lists any unreadable parent tickets.
+
+Status: decided.
+
 ### reviewer app
 
 a private GitHub App registered to provide a reviewer identity, owned by a person or organization. Registration and local key storage do not themselves enable Fugue to post reviews as that app.
@@ -482,7 +505,7 @@ Status: decided.
 
 ### role
 
-a named job for an agent in a run: analyst, implementer, reviewer, stand-in or conversation agent.
+a named job for an agent in a run: analyst, implementer, reviewer, resolver, stand-in or conversation agent.
 
 Status: decided.
 

@@ -33,7 +33,7 @@ The unit flow starts with this default schedule. The developer can change pendin
    - **Checks.** Fugue waits for the pull request's checks on the pushed commit, the head of the branch (`work.ci_timeout`, `work.ci_interval`). When none appear within `work.ci_grace` seconds the repository is taken to have none, with a warning. A failed check sends the unit back to the implementation.
    - **Done.** When the checks pass the unit moves to S5 and the run ends. The unit stays open, with no Disposition. `fugue work` never merges. See [The delivery flow](#the-delivery-flow).
    - **Going back.** A failed custom command, a blocking review or failed pull request checks all ask "Continue with fixing?" with Yes, No or a note for the agent. No stops the run with everything kept. There is no fixed number of rounds. The question is asked even with `--auto`, because it is a decision.
-   - **Decision.** The implementation agent or the reviewer may end with a `## Needs a decision` block instead of deciding. Fugue records the decision as `Pending` in the Decisions table of the unit's ticket before it is asked, and a failed record stops the run. Then it asks the question, or prints it and stops when no person is present. Only a person at the screen or at a real terminal answers: never `--auto`, a default, piped input or Fugue itself, and the question carries the `DECISION` tag, so unlike "Continue with fixing?" it is not asked or answered with `--auto`: the run prints the decision and stops. The answer is recorded, added under the named M constraint (a constraint is only added to, never renumbered or rewritten), the unit is read again, and the run goes back to the implementation without "Continue with fixing?" in that round. After a review, the open blocking findings go to the implementation together with the answer, and a review that asks for a decision never approves. The commits made before the decision stay on the branch and are not pushed in that round. The unit's status does not change because of a decision. The batch flow does not read the verdict yet.
+   - <a name="unit-flow-decision"></a>**Decision.** The implementation agent or the reviewer may end with a `## Needs a decision` block instead of deciding. Fugue records the decision as `Pending` in the Decisions table of the unit's ticket before it is asked, and a failed record stops the run. Then it asks the question, or prints it and stops when no person is present. Only a person at the screen or at a real terminal answers: never `--auto`, a default, piped input or Fugue itself, and the question carries the `DECISION` tag, so unlike "Continue with fixing?" it is not asked or answered with `--auto`: the run prints the decision and stops. The answer is recorded, added under the named M constraint (a constraint is only added to, never renumbered or rewritten), the unit is read again, and the run goes back to the implementation without "Continue with fixing?" in that round. After a review, the open blocking findings go to the implementation together with the answer, and a review that asks for a decision never approves. The commits made before the decision stay on the branch and are not pushed in that round. The unit's status does not change because of a decision. The batch flow does not read the verdict yet.
 6. Finish, and let go of the lock.
 
 ## The batch flow: fugue run
@@ -59,14 +59,79 @@ When eligible units include work already started, Fugue asks "Continue them?". S
 3. **Find the pull request.** Fugue matches the ticket type and number in the branch name, so a title change does not prevent lookup. It prefers the newest open pull request and otherwise uses the most recently merged one. If the pull request's head branch differs from the current name for the ticket, Fugue also locks that branch. If no matching pull request is open or merged, delivery stops before changing any ticket.
 4. **Check that the work is Done.** An M needs at least one counted unit and every counted unit must have Status `S5: Done`. The M's own Status is irrelevant. Open units and units closed as completed count. A unit closed as not planned is left out and stays unchanged. An open unit being dropped still counts until it is closed as not planned. Fugue names every counted unit that is unfinished, with its Status or the reason it could not be read, including absence from the Project. A standalone unit needs only its own `S5: Done` and Fugue reports its Status or why it could not be read if the check fails. Delivery does not read or change its sub-issues. A closed ticket still needs the Done status if it is checked. If no Project is set, Fugue reports that directly.
 5. **Check that the tickets can close.** Before any merge or ticket update, Fugue verifies the Project, membership of the tickets it plans to close, and the required Status and Disposition fields and values. It reports missing fields, values or tickets. A pull request already merged on GitHub goes straight to the closing step after the done and closing checks. This path asks no merge question, including with `--auto`.
-6. **Check that an open pull request is ready.** It must target the base branch and be open, ready for review and free of conflicts. The base is `work.base_branch` when set and the repository's default branch otherwise. If GitHub is still computing whether it can merge, Fugue rereads the pull request a few times and leaves the final determination to the merge attempt. Fugue waits for checks on the head commit using the same time limits as a unit run. Failed checks or a timeout stop delivery before approval. If no checks appear within `work.ci_grace`, the approval question says so.
-7. **Ask for merge approval.** The question shows the pull request, base branch, full head commit SHA, check results, unresolved review conversations, the tickets and their Dispositions, and any units left out. Only the developer can approve by answering Yes. The default is No. `--auto`, stand-ins, agents and GitHub reviews cannot approve. No or unavailable input leaves the pull request open. On Yes, Fugue records the approved SHA and base in a pull request comment. Approval applies to that SHA and that run only.
-8. **Merge the approved head.** After Yes, Fugue rechecks Done and stops if the units of an M have changed or the work is no longer Done. It rereads the pull request and stops if it has closed or its head or base has changed. Fugue requests a merge commit with the approved SHA. If GitHub refuses, for example because of branch protection, Fugue reports the reason and closes nothing. If the request fails without a clear outcome, Fugue rereads the pull request. Delivery proceeds only when it can confirm both the merge into the base branch and that the merge commit merged the approved head. If either confirmation fails, the run stops and closes nothing.
-9. **Close the delivered tickets.** Fugue rechecks Done before making any closing updates. If a counted unit is no longer Done or the set of counted units has changed, the run stops and closes nothing. A standalone unit must still pass its own done check. Fugue also requires confirmation that the pull request merged into the base branch before it sets any Disposition or closes any ticket. It processes an M's counted units first with `Developed` and the M last with `Merged`. A standalone unit gets `Merged`.
+6. **Check that an open pull request is ready.** It must target the base branch and be open and ready for review. The base is `work.base_branch` when set and the repository's default branch otherwise. If GitHub is still computing whether it can merge, Fugue rereads the pull request a few times and leaves the final determination to the merge attempt. A reported conflict goes to [resolution](#resolving-a-conflict). Otherwise Fugue waits for checks on the head commit using the same time limits as a unit run. Failed checks or a timeout stop delivery before approval. If no checks appear within `work.ci_grace`, the approval question says so.
+7. **Resolve a conflict.** See [Resolving a conflict](#resolving-a-conflict) for the built steps and the agreed path back to the readiness check before approval.
+8. **Ask for merge approval.** The question shows the pull request, base branch, full head commit SHA, check results, unresolved review conversations, the tickets and their Dispositions, and any units left out. Only the developer can approve by answering Yes. The default is No. `--auto`, stand-ins, agents and GitHub reviews cannot approve. No or unavailable input leaves the pull request open. On Yes, Fugue records the approved SHA and base in a pull request comment. Approval applies to that SHA and that run only.
+9. **Merge the approved head.** After Yes, Fugue rechecks Done and stops if the units of an M have changed or the work is no longer Done. It rereads the pull request and stops if it has closed or its head or base has changed. Fugue requests a merge commit with the approved SHA. If GitHub refuses, for example because of branch protection, Fugue reports the reason and closes nothing. If the request fails without a clear outcome, Fugue rereads the pull request. Delivery proceeds only when it can confirm both the merge into the base branch and that the merge commit merged the approved head. If either confirmation fails, the run stops and closes nothing.
+10. **Close the delivered tickets.** Fugue rechecks Done before making any closing updates. If a counted unit is no longer Done or the set of counted units has changed, the run stops and closes nothing. A standalone unit must still pass its own done check. Fugue also requires confirmation that the pull request merged into the base branch before it sets any Disposition or closes any ticket. It processes an M's counted units first with `Developed` and the M last with `Merged`. A standalone unit gets `Merged`.
 
 GitHub can close the linked M or standalone unit at merge, before delivery sets its fields. For an open ticket, Fugue sets Disposition, sets `S5: Done`, then closes it as completed. For an already closed ticket with no Disposition, it sets `S5: Done` first and Disposition last so the Disposition marks a completed update. It keeps an existing Disposition on a closed ticket and leaves a standalone unit closed as not planned as it is. Delivery leaves Epic and L parents, branches and worktrees in place.
 
 If closing fails partway through, Fugue reports where it stopped, what it closed and what remains. Updates that took effect are kept. A new run reads GitHub's current state and completes the remaining steps. It asks for a fresh approval if a merge is still needed and reports when the tickets are already delivered. If two runs on different machines race to merge, only one merge succeeds. The other run stops if it cannot confirm the approved merge, and closing can be repeated safely.
+
+### Resolving a conflict
+
+**Built.** When the pull request conflicts with the base, Fugue starts a merge of the base into the delivery branch in its worktree (C1). It gives the resolver the conflicted files and, for each side, commit messages and diffs for those files. Ticket text is supplied only as extracts when the resolver requests it (C4).
+
+**Agreed.** The full path below follows [#388](https://github.com/Folt-CLI/fugue/issues/388). Resolution always precedes the approval question (C2). After a push without force, Fugue rechecks whether the pull request conflicts and waits for checks on the head before asking. Approval binds to that exact head SHA. See the [step checkpoint](#before-every-step-the-checkpoint) and [unit-flow decision handling](#unit-flow-decision).
+
+```mermaid
+flowchart TD
+    A{Does the pull request conflict?} -- Yes, within the limit --> B[Merge the base in the worktree and gather both sides' history]
+    A -- Yes, limit reached --> S[Stop without pushing]
+    A -- No --> C[Wait for checks on the head]
+    C -- Ready --> D[Ask for approval of that head]
+    C -- Failed or timed out --> S
+    B --> R[Resolver edits and runs checks]
+    R -- First context request --> T[Fetch named ticket extracts once]
+    T --> R
+    R -- Decision or second context request --> L[Look up the decision if eligible]
+    L -- Verified answer --> K[Keep the answer and its source]
+    L -- No answer or repeated decision --> U[Ask the developer]
+    U -- Answered --> K
+    U -- No input --> S
+    K --> R
+    R -- Resolved --> M[Fugue commits the merge with its settlement record]
+    M --> V[Review the resolution]
+    V -- Decision --> L
+    V -- Blocking finding, rounds left --> R
+    V -- Blocking finding, limit reached --> S
+    V -- No blocking finding --> P[Fugue pushes without force]
+    P --> A
+```
+
+| Final block | Role | What Fugue does |
+| --- | --- | --- |
+| `## Resolved` | Resolver | **Built.** Accepts the outcome. **Agreed.** Commits the checked resolution and sends it to review. |
+| `## Needs context` | Resolver | **Built.** Reads the named tickets on the first request and sends the extracts to the resolver. Converts a second request into a decision. |
+| `## Needs a decision` | Resolver or reviewer (resolution) | **Built.** Parses the resolver's decision. **Agreed.** Routes it through the parent-ticket lookup before asking the developer, subject to the lookup limit. |
+| `## Found in a parent` | Lookup agent | **Agreed.** Checks that the exact quote appears in the named parent ticket's text and that the ticket is one Fugue read. Gives the resolver a verified answer and its source (C9). |
+| `## Not found` | Lookup agent | **Agreed.** Asks the developer using the [unit-flow decision handling](#unit-flow-decision). |
+
+**Built.** A resolver result with no allowed block or more than one is a failure. A context request must name at least one ticket.
+
+**Agreed.** For lookup, Fugue reads the delivery's parents nearest first. For a unit of an M, it reads the M and the tickets it builds on. For an M, it reads the tickets it builds on and its Epic or L grouping parent. For a standalone unit, it reads its grouping parent if present. It reads the Summary, numbered constraints and Solution, skips comments, and skips closed or unreadable parents (C8).
+
+**Agreed.** A lookup response with neither block counts as not found. When there are no parent texts to look up, the decision goes to the developer. The reviewer gets the merge diff, the settlement record and the ticket answers with their quotes. A quote that fails to settle the decision is a blocking finding.
+
+| Limit | Per | What happens at the limit |
+| --- | --- | --- |
+| One context fetch (C5, C6) | Resolution | **Built.** Fugue sends only the Summary and numbered constraints of each named ticket. A second request becomes a decision. |
+| One lookup (C10) | Decision | **Agreed.** A repeated decision goes straight to the developer. |
+| Two fix rounds (C13) | Run | **Agreed.** A blocking finding sends the resolution back to the resolver while rounds remain. After two rounds, another blocking finding stops the run without a push. |
+| Two resolutions (C13) | Run | **Agreed.** If a third resolution is needed, the run stops and leaves the remote untouched at that point. |
+
+**Agreed.** The settlement record is part of the merge commit message. It has one entry per conflicted file describing how it was settled. Each ticket answer includes the ticket number, exact quote and the choice it settles. The record identifies developer answers and any parents skipped in lookup. C11 fixes what the record contains. The exact entry layout belongs to [#427](https://github.com/Folt-CLI/fugue/issues/427).
+
+**Agreed.** The approval question reads the conflicted files, how they were settled and the ticket answers from the commit's record, independently of run memory (C12).
+
+**Agreed.** Delivery handles these cases.
+
+- If the base moves after a push and the pull request conflicts again, Fugue starts a new resolution before approval, subject to the two-resolution limit. Lookups start fresh.
+- If a run stops after the merge commit and before the push, the next `fugue merge` resumes at review when that commit's second parent is the base tip. The commit already records the ticket answers.
+- If the resolver raises the same decision again after a ticket answer, Fugue asks the developer. The same applies if the reviewer rejected the ticket answer.
+- If input is unavailable and the parent tickets supply no answer, Fugue stops with the pull request unchanged. If a parent ticket supplies a verified answer, the run continues without input.
+- If the quote is absent from the named ticket or Fugue did not read that ticket as a parent, the find counts as not found (C9).
 
 ## Before every step: the checkpoint
 

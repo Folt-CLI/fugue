@@ -64,6 +64,7 @@ def test_ready(github: MagicMock, pull: PullRequest) -> None:
 
     assert result.sha == HEAD
     assert result.checks.waited
+    assert not result.conflict
     assert result.checks.passed
     assert result.checks.checks == (PASSED,)
     github.pr.get.assert_awaited_once_with(pull.number)
@@ -92,8 +93,11 @@ def test_refuses_draft_or_other_base(
 def test_conflict(github: MagicMock, pull: PullRequest) -> None:
     github.pr.get.return_value = pull.model_copy(update={"mergeable": False})
 
-    with pytest.raises(FlowError, match=r"#273.*conflict"):
-        check(github, pull)
+    result = check(github, pull)
+
+    assert result.sha == HEAD
+    assert result.conflict
+    assert not result.checks.waited
 
     github.pr.get.assert_awaited_once_with(pull.number)
     github.pr.checks.assert_not_awaited()
@@ -105,6 +109,7 @@ def test_unknown_mergeable(github: MagicMock, pull: PullRequest) -> None:
     result = check(github, pull)
 
     assert result.sha == HEAD
+    assert not result.conflict
     assert result.checks.passed
     assert github.pr.get.await_args_list == [call(pull.number)] * 4
     github.pr.checks.assert_awaited_once_with(pull.number, sha=HEAD)
@@ -146,8 +151,11 @@ def test_reread_conflict(github: MagicMock, pull: PullRequest) -> None:
         pull.model_copy(update={"mergeable": False}),
     ]
 
-    with pytest.raises(FlowError, match=r"#273.*conflict"):
-        check(github, pull)
+    result = check(github, pull)
+
+    assert result.sha == HEAD
+    assert result.conflict
+    assert not result.checks.waited
 
     assert github.pr.get.await_args_list == [call(pull.number)] * 2
     github.pr.checks.assert_not_awaited()

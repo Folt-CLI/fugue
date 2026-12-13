@@ -92,4 +92,4 @@ These rules come from the project's own process documents and still hold.
 
 ## Drift from the base
 
-**Open.** An M's branch lives for as long as its units take, and the base moves. A step that brings the base into the branch, and what to do on a conflict, is not designed. It is for later.
+**Agreed.** When a pull request conflicts with the base, delivery merges the base into the delivery branch in its worktree. It never rebases or force pushes. See [Resolving a conflict](flows.md#resolving-a-conflict).

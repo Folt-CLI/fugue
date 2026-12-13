@@ -44,6 +44,8 @@ class Role(StrEnum):
     PLAN = "plan"  # S and XS: reads the M ticket and plans the unit, automatically
     IMPLEMENTATION = "implementation"
     REVIEWER = "reviewer"
+    RESOLVER = "resolver"
+    LOOKUP = "lookup"  # delivery: answers a decision from the supplied parent tickets
     CONVERSATION = "conversation"
     QUESTION = "question"
     CUSTOM = "custom"
@@ -174,6 +176,10 @@ class Prompts:
     def implement_batch(self) -> str:
         """The additional instructions for an implementation agent building a batch."""
         return self._read(ROOT / "agents" / "implementation-batch.md").rstrip()
+
+    def review_resolution(self) -> str:
+        """The additional instructions for reviewing a delivery resolution."""
+        return self._read(ROOT / "agents" / "reviewer-resolution.md").rstrip()
 
     def response(self, issue_type: str) -> Template:
         """The ticket body template for an issue type."""
