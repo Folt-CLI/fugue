@@ -1930,10 +1930,14 @@ def test_approval_reads_commit_not_run_state(
     delivery.github.pr.commit_message.assert_awaited_once_with(sha)
 
 
-def test_approval_without_record_is_unchanged(delivery: Delivery) -> None:
+@pytest.mark.parametrize(
+    "message",
+    ["Ordinary commit on top of the merge", "Document the Settlement record format"],
+)
+def test_approval_without_record_is_unchanged(delivery: Delivery, message: str) -> None:
     baseline = approval_body(delivery, message=None)
 
-    assert approval_body(delivery, message="Ordinary commit on top of the merge") == baseline
+    assert approval_body(delivery, message=message) == baseline
     assert "Conflict resolution" not in baseline
 
 

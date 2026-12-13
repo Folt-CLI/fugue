@@ -552,7 +552,7 @@ class ApproveMergeNode(DeliveryStep):
             record = SettlementRecord.parse(message)
             if record is not None:
                 resolution = record.approval_lines()
-            elif SettlementRecord.HEADING in message:
+            elif SettlementRecord.HEADING in message.splitlines():
                 resolution = ["The merge commit has a settlement record that Fugue could not read."]
         state.approved_sha = await ApproveMerge(deps.github, deps.reporter).perform(
             state.pull,
