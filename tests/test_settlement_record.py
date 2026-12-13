@@ -140,7 +140,11 @@ def test_amend_merge_rejects_markers(committed_merge: pygit2.Repository) -> None
 
 def test_approval_lines_escape() -> None:
     record = SettlementRecord(
-        files=(("docs/[draft]*.md", "Kept `base`."),),
+        files=(
+            ("docs/[draft]*.md", "Kept `base`."),
+            ("docs/Line\nNext\rEnd.md", "Kept ours."),
+            (r"docs/Line\nNext\rEnd.md", "Kept theirs."),
+        ),
         decisions=(
             DecisionSettlement("*Which?*", AnswerSource.TICKET, "[A]", 1, "Use `base`."),
             DecisionSettlement("What next?", AnswerSource.DEVELOPER, "*Wait*"),
@@ -152,6 +156,8 @@ def test_approval_lines_escape() -> None:
         "**Conflict resolution**",
         "",
         r"- docs\/\[draft\]\*\.md — Kept \`base\`\.",
+        r"- docs\/Line\\nNext\\rEnd\.md — Kept ours\.",
+        r"- docs\/Line\\\\nNext\\\\rEnd\.md — Kept theirs\.",
         r"- \*Which\?\* — \[A\] — ticket #1, quote: “Use \`base\`\.”",
         r"- What next\? — \*Wait\* — answered by the developer",
         "- Parent #7 could not be read",

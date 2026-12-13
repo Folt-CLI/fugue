@@ -130,7 +130,10 @@ class SettlementRecord:
 
     def approval_lines(self) -> list[str]:
         lines = ["**Conflict resolution**", ""]
-        lines.extend(f"- {markdown_text(path)} — {markdown_text(how)}" for path, how in self.files)
+        lines.extend(
+            f"- {markdown_text(path.translate(PATH_ESCAPES))} — {markdown_text(how)}"
+            for path, how in self.files
+        )
         for decision in self.decisions:
             question = markdown_text(decision.question)
             settled = markdown_text(decision.settled)
