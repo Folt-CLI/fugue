@@ -2,6 +2,7 @@
 
 from githubkit.exception import RequestError
 
+from fugue.core.decisions import ApprovalBinding, verify_merge_approval
 from fugue.core.flow.actions.action import Action
 from fugue.core.flow.actions.check_unit_done import CheckUnitDone
 from fugue.core.flow.actions.check_units_done import CheckUnitsDone, UnitsCheck
@@ -45,14 +46,21 @@ class MergeApprovedHead(Action):
         async with self.part(self.PARTS[0]):
             target = base or await self.github.branch.default()
             current = await self.github.pr.get(number)
-            if current.state != "open":
-                raise FlowError(f"{reference} is no longer open ({current.state})")
-            if current.sha != sha:
-                raise FlowError(f"{reference} head changed from {sha} to {current.sha}")
-            if current.base != pull.base:
-                raise FlowError(
-                    f"{reference} targets {current.base}, approved base was {pull.base}"
-                )
+            binding = ApprovalBinding(
+                pr_number=number,
+                approved_head_sha=sha,
+                base_branch=pull.base,
+                approved_by="developer",
+                approved_at="approved",
+            )
+            verification = verify_merge_approval(
+                binding,
+                current_head_sha=current.sha,
+                current_base_branch=current.base,
+                pr_state=current.state,
+            )
+            if not verification.valid:
+                raise FlowError(verification.reasons[0])
             if current.base != target:
                 raise FlowError(f"{reference} targets {current.base}, expected {target}")
 
