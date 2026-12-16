@@ -27,9 +27,11 @@ const KIND_META: Record<InboxDecision["kind"], { label: string; icon: typeof Hel
 export function DecisionCard({
   item,
   compact = false,
+  highlighted = false,
 }: {
   item: InboxDecision;
   compact?: boolean;
+  highlighted?: boolean;
 }) {
   const { resolveDecision, stopSession } = useOrchestrator();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -83,7 +85,9 @@ export function DecisionCard({
       <Dialog.Trigger asChild>
         <button
           type="button"
-          className={`decision-card decision-card-trigger ${item.resolved ? "resolved" : ""}`}
+          className={`decision-card decision-card-trigger ${item.resolved ? "resolved" : ""} ${
+            highlighted ? "kb-selected" : ""
+          }`}
         >
           {/* Row 1: Type badge + ticket + timestamp */}
           <div className="between" style={{ width: "100%" }}>
@@ -111,6 +115,11 @@ export function DecisionCard({
               <span className="row" style={{ fontSize: 12, color: "var(--state-done)", gap: 5 }}>
                 <CheckCircle2 size={13} />
                 <span className="truncate">{item.resolution || "Resolved"}</span>
+                {item.resolvedBy && item.resolvedBy !== "developer" && (
+                  <span className="badge running" style={{ fontSize: 10, padding: "0 5px" }}>
+                    External
+                  </span>
+                )}
               </span>
             ) : item.kind === "merge_approval" && item.headSha ? (
               <span className="row" style={{ gap: 6, minWidth: 0 }}>
@@ -240,7 +249,10 @@ export function DecisionCard({
                 }}
               >
                 <CheckCircle2 size={16} />
-                <span>Recorded decision: {item.resolution || "Resolved"}</span>
+                <span>
+                  Recorded decision: {item.resolution || "Resolved"}
+                  {item.resolvedBy ? ` (by ${item.resolvedBy})` : ""}
+                </span>
               </div>
             ) : (
               <div className="col" style={{ gap: 10 }}>

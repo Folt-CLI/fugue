@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Inbox, OctagonX } from "lucide-react";
 import type { DecisionKind } from "../types/orchestrator";
 import { useOrchestrator } from "../state/OrchestratorContext";
@@ -14,8 +15,10 @@ const FILTERS: Array<{ id: "all" | DecisionKind; label: string }> = [
 
 export function DecisionInboxView() {
   const { decisions, sessions, loading, error, stopAllRuns } = useOrchestrator();
+  const navigate = useNavigate();
   const [kindFilter, setKindFilter] = useState<"all" | DecisionKind>("all");
   const [showResolved, setShowResolved] = useState(false);
+  const [focusedIdx, setFocusedIdx] = useState<number>(-1);
 
   const openDecisions = decisions.filter((d) => !d.resolved);
   const resolvedDecisions = decisions.filter((d) => d.resolved);
@@ -25,6 +28,27 @@ export function DecisionInboxView() {
   const activeRunCount = sessions.filter((s) =>
     ["queued", "running", "waiting", "held"].includes(s.status),
   ).length;
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (visible.length === 0) return;
+      if (e.key === "j") {
+        e.preventDefault();
+        setFocusedIdx((i) => Math.min(visible.length - 1, i + 1));
+      } else if (e.key === "k") {
+        e.preventDefault();
+        setFocusedIdx((i) => Math.max(0, i <= 0 ? 0 : i - 1));
+      } else if (e.key === "Enter" && focusedIdx >= 0 && focusedIdx < visible.length) {
+        e.preventDefault();
+        navigate(`/?decision=${encodeURIComponent(visible[focusedIdx].id)}`);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [visible, focusedIdx, navigate]);
 
   return (
     <div className="panel" style={{ flex: 1 }}>
@@ -84,7 +108,8 @@ export function DecisionInboxView() {
           })}
         </div>
         <span className="muted" style={{ fontSize: 12 }}>
-          Approvals bind strictly to PR head commit SHA · Stop control always active
+          Approvals bind strictly to PR head commit SHA · Keys: J/K navigate, Enter decide, Ctrl+K
+          command palette
         </span>
       </div>
 
@@ -126,8 +151,12 @@ export function DecisionInboxView() {
               gap: 12,
             }}
           >
-            {visible.map((item) => (
-              <DecisionCard key={`${item.source}-${item.id}`} item={item} />
+            {visible.map((item, idx) => (
+              <DecisionCard
+                key={`${item.source}-${item.id}`}
+                item={item}
+                highlighted={idx === focusedIdx}
+              />
             ))}
           </div>
         )}

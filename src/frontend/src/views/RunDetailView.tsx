@@ -345,6 +345,9 @@ export function RunDetailView() {
             </span>
             <span className="badge idle">{session.kind}</span>
             {session.issue_type && <span className="badge idle">{session.issue_type}</span>}
+            {session.launched_by && session.launched_by !== "developer" && (
+              <span className="badge running">External Agent</span>
+            )}
             {session.simulation && <span className="badge waiting">Simulation</span>}
             <span className={`badge ${statusTone}`}>
               {statusTone === "running" && <span className="state-dot pulse" />}
@@ -609,11 +612,19 @@ export function RunDetailView() {
                               }}
                             >
                               <div className="between mono muted" style={{ fontSize: 11 }}>
-                                <span>
-                                  {c.author} ·{" "}
-                                  {c.routed_to_implementer
-                                    ? "returned to implementer"
-                                    : "recorded on session"}
+                                <span className="row" style={{ gap: 6 }}>
+                                  <span>{c.author}</span>
+                                  {c.author !== "developer" && c.author !== "reviewer" && (
+                                    <span className="badge running" style={{ fontSize: 10, padding: "0 5px" }}>
+                                      External
+                                    </span>
+                                  )}
+                                  <span>
+                                    ·{" "}
+                                    {c.routed_to_implementer
+                                      ? "returned to implementer"
+                                      : "recorded on session"}
+                                  </span>
                                 </span>
                                 {c.created_at && <span>{c.created_at.slice(11, 16)}</span>}
                               </div>

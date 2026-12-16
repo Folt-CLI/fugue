@@ -9,14 +9,18 @@ import {
   Moon,
   OctagonX,
   RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
   Sun,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import { useOrchestrator } from "../state/OrchestratorContext";
+import { CommandPalette } from "./CommandPalette";
 import { LeftRail } from "./LeftRail";
 import { RightDecisionRail } from "./RightDecisionRail";
 import { TaskTray } from "./TaskTray";
+import { WorkspacesDrawer } from "./WorkspacesDrawer";
 
 export function Shell({ children }: { children: ReactNode }) {
   const {
@@ -27,6 +31,8 @@ export function Shell({ children }: { children: ReactNode }) {
     setTheme,
     voiceAlerts,
     setVoiceAlerts,
+    mcpWritesPaused,
+    toggleMcpWritesPaused,
     stopAllRuns,
     refreshAll,
     streamStatus,
@@ -97,7 +103,24 @@ export function Shell({ children }: { children: ReactNode }) {
           </NavLink>
         </nav>
 
-        <div className="row" style={{ gap: 8 }}>
+        <div className="row" style={{ gap: 6 }}>
+          <CommandPalette />
+          <WorkspacesDrawer />
+
+          <button
+            type="button"
+            className={`btn sm ${mcpWritesPaused ? "warn" : ""}`}
+            onClick={() => void toggleMcpWritesPaused()}
+            title={
+              mcpWritesPaused
+                ? "External MCP writes are PAUSED (read-only). Click to re-enable."
+                : "External MCP agents can execute and decide. Click to pause MCP writes."
+            }
+          >
+            {mcpWritesPaused ? <ShieldAlert size={13} /> : <ShieldCheck size={13} />}
+            {mcpWritesPaused ? "MCP: Read-only" : "MCP: Active"}
+          </button>
+
           <button
             type="button"
             className="btn ghost sm"

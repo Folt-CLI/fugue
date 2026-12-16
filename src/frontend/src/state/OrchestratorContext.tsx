@@ -63,6 +63,7 @@ function mapCoreDecision(raw: CoreDecisionRecord): InboxDecision {
     createdAt: formatShortTime(raw.created_at),
     resolved: raw.resolved,
     resolution: raw.resolution?.option_label,
+    resolvedBy: raw.resolution?.selected_by || raw.approval_binding?.approved_by,
   };
 }
 
@@ -118,10 +119,12 @@ interface OrchestratorContextValue {
   tickSec: number;
   theme: ThemeId;
   voiceAlerts: boolean;
+  mcpWritesPaused: boolean;
   streamStatus: StreamStatus;
   lastEventSeq: number;
   setTheme: (theme: ThemeId) => void;
   setVoiceAlerts: (enabled: boolean) => void;
+  toggleMcpWritesPaused: () => Promise<void>;
   refreshAll: () => Promise<void>;
   scanWorkspaces: () => Promise<void>;
   launchSession: (payload: LaunchSessionPayload) => Promise<SessionSummary>;
@@ -149,6 +152,7 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [githubError, setGithubError] = useState<string | null>(null);
   const [tickSec, setTickSec] = useState(0);
+  const [mcpWritesPaused, setMcpWritesPaused] = useState(false);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("connecting");
   const [lastEventSeq, setLastEventSeq] = useState(0);
 
@@ -214,12 +218,13 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
   const refreshAll = useCallback(async () => {
     setError(null);
     try {
-      const [sessRes, decRes, qRes, wsRes, viewerRes] = await Promise.all([
+      const [sessRes, decRes, qRes, wsRes, viewerRes, mcpRes] = await Promise.all([
         api.listSessions(),
         api.listDecisions(),
         api.listQuestions(false),
         api.listWorkspaces(),
         api.getViewer().catch(() => null),
+        api.getMcpStatus().catch(() => null),
       ]);
       setSessions(sessRes);
       setCoreDecisions(decRes.decisions);
@@ -227,6 +232,7 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
       setQuestions(qRes);
       setWorkspaces(wsRes);
       setViewer(viewerRes);
+      if (mcpRes) setMcpWritesPaused(mcpRes.writes_paused);
       void refreshTelemetry();
 
       if (viewerRes?.connected) {
@@ -408,6 +414,19 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
         trackSeq(msg);
         void refreshAll();
       });
+
+      source.addEventListener("mcp_writes_changed", (ev) => {
+        const msg = ev as MessageEvent<string>;
+        trackSeq(msg);
+        try {
+          const data = JSON.parse(msg.data) as { writes_paused?: boolean };
+          if (typeof data.writes_paused === "boolean") {
+            setMcpWritesPaused(data.writes_paused);
+          }
+        } catch {
+          // ignore
+        }
+      });
     });
 
     return () => {
@@ -426,6 +445,13 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
   const setTheme = useCallback((next: ThemeId) => {
     setThemeState(next);
   }, []);
+
+  const toggleMcpWritesPaused = useCallback(async () => {
+    const next = !mcpWritesPaused;
+    const res = await api.setMcpWritesPaused(next);
+    setMcpWritesPaused(res.writes_paused);
+    setLastEventSeq((prev) => Math.max(prev, res.seq));
+  }, [mcpWritesPaused]);
 
   const scanWorkspaces = useCallback(async () => {
     await api.scanWorkspaces();
@@ -507,10 +533,12 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
         tickSec,
         theme,
         voiceAlerts,
+        mcpWritesPaused,
         streamStatus,
         lastEventSeq,
         setTheme,
         setVoiceAlerts,
+        toggleMcpWritesPaused,
         refreshAll,
         scanWorkspaces,
         launchSession,

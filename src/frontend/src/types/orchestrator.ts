@@ -52,6 +52,7 @@ export interface SessionSummary {
   auto: boolean;
   simulation: boolean;
   provider_override: string | null;
+  launched_by?: string;
   error: string;
   created_at: string;
   updated_at: string;
@@ -151,6 +152,15 @@ export interface InboxDecision {
   createdAt: string;
   resolved: boolean;
   resolution?: string;
+  resolvedBy?: string;
+}
+
+export interface WorktreeInfo {
+  name: string;
+  path: string;
+  branch: string;
+  is_main: string;
+  dirty?: string;
 }
 
 export interface WorkspaceRecord {
@@ -164,6 +174,7 @@ export interface WorkspaceRecord {
   project_number: number | null;
   auto_discovered: boolean;
   last_seen_at: string;
+  worktrees?: WorktreeInfo[];
 }
 
 export interface GithubTicketSummary {

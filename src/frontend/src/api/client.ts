@@ -38,6 +38,43 @@ export const api = {
       body: JSON.stringify({ roots }),
     }).then((r) => r.discovered),
 
+  registerWorkspace: (path: string, projectNumber?: number | null) =>
+    fetchJson<{ workspace: WorkspaceRecord }>("/api/workspaces", {
+      method: "POST",
+      body: JSON.stringify({ path, project_number: projectNumber ?? null }),
+    }).then((r) => r.workspace),
+
+  deleteWorkspace: (slug: string) => {
+    const [owner, name] = slug.split("/");
+    return fetchJson<{ deleted: boolean }>(
+      `/api/workspaces/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  pruneWorktrees: (slug: string, removeCleanMerged = true) => {
+    const [owner, name] = slug.split("/");
+    return fetchJson<{
+      pruned_refs: boolean;
+      removed: string[];
+      skipped: Array<{ path: string; reason: string }>;
+    }>(
+      `/api/workspaces/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/prune-worktrees`,
+      { method: "POST", body: JSON.stringify({ remove_clean_merged: removeCleanMerged }) },
+    );
+  },
+
+  getMcpStatus: () =>
+    fetchJson<{ writes_paused: boolean; endpoint: string; token_required: boolean }>(
+      "/api/mcp/status",
+    ),
+
+  setMcpWritesPaused: (paused: boolean) =>
+    fetchJson<{ writes_paused: boolean; seq: number }>("/api/mcp/writes", {
+      method: "POST",
+      body: JSON.stringify({ paused }),
+    }),
+
   listTickets: (repo?: string) => {
     const params = new URLSearchParams({ state: "open", limit: "60" });
     if (repo) params.set("repo", repo);

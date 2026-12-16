@@ -361,7 +361,14 @@ export function LeftRail() {
                         {s.ticket_title || `${s.repo}#${s.ticket_number}`}
                       </div>
                       <div className="between muted" style={{ fontSize: 11.5 }}>
-                        <span>{s.simulation ? "simulation" : s.flow_name}</span>
+                        <span className="row" style={{ gap: 5 }}>
+                          <span>{s.simulation ? "simulation" : s.flow_name}</span>
+                          {s.launched_by && s.launched_by !== "developer" && (
+                            <span className="badge running" style={{ fontSize: 10, padding: "0 5px" }}>
+                              External
+                            </span>
+                          )}
+                        </span>
                         {s.pull_request ? (
                           <span className="mono">PR #{s.pull_request}</span>
                         ) : (

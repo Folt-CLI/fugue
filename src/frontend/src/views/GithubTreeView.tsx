@@ -88,6 +88,8 @@ export function GithubTreeView() {
   const [commentFeedback, setCommentFeedback] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [launchFeedback, setLaunchFeedback] = useState<string | null>(null);
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(() => new Set());
+  const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
 
   // Load accessible GitHub repositories for the repo selector
   useEffect(() => {
@@ -183,6 +185,63 @@ export function GithubTreeView() {
     }
   };
 
+  const toggleChecked = (id: string) => {
+    setCheckedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleBatchLaunch = async (targets: GithubTicketRelationNode[]) => {
+    if (targets.length === 0) return;
+    setLaunching(true);
+    setBatchFeedback(null);
+    setLaunchFeedback(null);
+    let started = 0;
+    const errors: string[] = [];
+    for (const ticket of targets) {
+      try {
+        await launchSession({
+          kind: defaultFlowKind(ticket),
+          repo: ticket.repo,
+          ticket_number: ticket.number,
+          ticket_title: ticket.title,
+          issue_type: ticket.issue_type,
+          auto: false,
+          simulation: false,
+        });
+        started += 1;
+      } catch (err) {
+        errors.push(`#${ticket.number}: ${err instanceof Error ? err.message : "failed"}`);
+      }
+    }
+    setCheckedIds(new Set());
+    setBatchFeedback(
+      `Started ${started} of ${targets.length} run${targets.length === 1 ? "" : "s"}${
+        errors.length > 0 ? ` (${errors.join("; ")})` : "."
+      }`,
+    );
+    setLaunching(false);
+  };
+
+  const selectedUnblockedChildren = useMemo(() => {
+    if (!selectedTicket) return [];
+    const results: GithubTicketRelationNode[] = [];
+    for (const sub of selectedTicket.sub_issues) {
+      const full = nodesById.get(`${sub.repo}#${sub.number}`);
+      if (
+        full &&
+        full.state === "open" &&
+        !full.blocked_by.some((b) => b.state === "open")
+      ) {
+        results.push(full);
+      }
+    }
+    return results;
+  }, [selectedTicket, nodesById]);
+
   const handleStartRun = async (ticket: GithubTicketRelationNode) => {
     setLaunching(true);
     setLaunchFeedback(null);
@@ -275,6 +334,15 @@ export function GithubTreeView() {
             )}
           </button>
 
+          <input
+            type="checkbox"
+            checked={checkedIds.has(branch.id)}
+            onChange={() => toggleChecked(branch.id)}
+            onClick={(e) => e.stopPropagation()}
+            aria-label={`Select #${t.number}`}
+            style={{ cursor: "pointer", accentColor: "var(--state-running)", flexShrink: 0 }}
+          />
+
           {isClosed ? (
             <CheckCircle2 size={14} style={{ color: "var(--state-done)", flexShrink: 0 }} />
           ) : branch.open_blocker_count > 0 ? (
@@ -364,6 +432,21 @@ export function GithubTreeView() {
         </div>
 
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          {checkedIds.size > 0 && (
+            <button
+              type="button"
+              className="btn approve sm"
+              disabled={launching}
+              onClick={() => {
+                const chosen = Array.from(checkedIds)
+                  .map((id) => nodesById.get(id))
+                  .filter((x): x is GithubTicketRelationNode => Boolean(x));
+                void handleBatchLaunch(chosen);
+              }}
+            >
+              <Play size={12} /> Start Selected ({checkedIds.size})
+            </button>
+          )}
           <div className="row" style={{ gap: 4 }}>
             <button
               type="button"
@@ -488,6 +571,23 @@ export function GithubTreeView() {
       </div>
 
       {/* Split Workspace: Tree/Graph on left + Selected Ticket Inspector on right */}
+      {batchFeedback && (
+        <div
+          className="between"
+          style={{
+            padding: "8px 14px",
+            borderBottom: "1px solid var(--border-subtle)",
+            background: "var(--state-running-bg)",
+            color: "var(--text-primary)",
+            fontSize: 12.5,
+          }}
+        >
+          <span>{batchFeedback}</span>
+          <button type="button" className="btn ghost sm" onClick={() => setBatchFeedback(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
       <div className="gh-workspace">
         <div className="gh-tree-pane">
           {error ? (
@@ -573,6 +673,19 @@ export function GithubTreeView() {
                   </button>
                 </div>
               </div>
+
+              {selectedUnblockedChildren.length > 0 && (
+                <button
+                  type="button"
+                  className="btn approve sm"
+                  disabled={launching}
+                  onClick={() => void handleBatchLaunch(selectedUnblockedChildren)}
+                  title="Launch all open sub-issues with zero open blockers"
+                >
+                  <Play size={12} /> Run {selectedUnblockedChildren.length} Unblocked Sub-issue
+                  {selectedUnblockedChildren.length === 1 ? "" : "s"}
+                </button>
+              )}
 
               <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.35 }}>
                 {selectedTicket.title}
