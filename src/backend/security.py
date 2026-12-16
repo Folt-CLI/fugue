@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hmac
+import os
 from collections.abc import Awaitable, Callable
 from urllib.parse import urlparse
 
@@ -36,7 +38,18 @@ async def enforce_localhost_origin(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
-    """Reject cross-site state-changing requests to protect the local orchestrator API."""
+    """Reject cross-site state-changing requests and enforce optional MCP bearer token."""
+    expected_mcp_token = os.environ.get("FUGUE_MCP_TOKEN", "").strip()
+    if expected_mcp_token and (request.url.path == "/mcp" or request.url.path.startswith("/mcp/")):
+        auth = request.headers.get("authorization", "").strip()
+        prefix = "Bearer "
+        provided = auth[len(prefix) :].strip() if auth.startswith(prefix) else ""
+        if not provided or not hmac.compare_digest(provided, expected_mcp_token):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Missing or invalid FUGUE_MCP_TOKEN bearer token."},
+            )
+
     if request.method.upper() in STATE_CHANGING_METHODS:
         fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
         if fetch_site == "cross-site":

@@ -20,6 +20,7 @@ from backend.briefing import BriefingService
 from backend.database import WebStore
 from backend.event_bus import EventBus, parse_last_event_id
 from backend.github_global import GlobalGithubService
+from backend.mcp_server import DirectControlPlane, create_fugue_mcp_server
 from backend.models import (
     AnswerQuestionRequest,
     LaunchBatchAnalysisRequest,
@@ -80,6 +81,8 @@ class AppRuntime:
     github: GlobalGithubService
     sessions: SessionManager
     orchestrator: OrchestratorService
+    control: DirectControlPlane
+    mcp_server: Any
 
 
 def default_db_path() -> Path:
@@ -107,12 +110,21 @@ def create_app(
     briefing = BriefingService(store, github, sessions)
     voice_service = VoiceService()
     stt_service = SpeechToTextService()
+    control = DirectControlPlane(store, bus, github, sessions)
+    mcp_server = create_fugue_mcp_server(control)
+    mcp_http_app = mcp_server.streamable_http_app(
+        streamable_http_path="/mcp",
+        json_response=True,
+        host="127.0.0.1",
+    )
     runtime = AppRuntime(
         store=store,
         bus=bus,
         github=github,
         sessions=sessions,
         orchestrator=orchestrator,
+        control=control,
+        mcp_server=mcp_server,
     )
 
     @asynccontextmanager
@@ -127,7 +139,8 @@ def create_app(
                 roots.append(cwd_str)
             with suppress(Exception):
                 await github.scan_workspaces(roots)
-        yield
+        async with mcp_server.session_manager.run():
+            yield
         await sessions.shutdown()
 
     app = FastAPI(
@@ -775,6 +788,20 @@ def create_app(
             "latest_seq": await store.latest_stream_seq(channel),
         }
 
+    @app.get("/api/events/wait")
+    async def wait_for_stream_events(
+        channel: str = "global",
+        after_seq: int = Query(default=0, ge=0),
+        timeout_sec: float = Query(default=20.0, ge=0.05, le=60.0),
+        max_events: int = Query(default=50, ge=1, le=200),
+    ) -> dict[str, Any]:
+        return await control.wait_events(
+            channel=channel,
+            after_seq=after_seq,
+            timeout_sec=timeout_sec,
+            max_events=max_events,
+        )
+
     @app.get("/api/events")
     @app.get("/api/events/global")
     async def sse_global(
@@ -816,6 +843,11 @@ def create_app(
             max_events=max_events,
         )
 
+    # ----- Streamable HTTP MCP Endpoint (/mcp, localhost-only) -----
+
+    for route in mcp_http_app.routes:
+        app.router.routes.append(route)
+
     # ----- Built SPA Static Serving -----
 
     dist = frontend_dist or default_frontend_dist()
@@ -825,7 +857,12 @@ def create_app(
 
     @app.get("/{full_path:path}")
     async def spa_fallback(full_path: str) -> Any:
-        if full_path.startswith("api/") or full_path.startswith("ws/"):
+        if (
+            full_path.startswith("api/")
+            or full_path.startswith("ws/")
+            or full_path == "mcp"
+            or full_path.startswith("mcp/")
+        ):
             raise HTTPException(status_code=404, detail="Not found")
         index_file = dist / "index.html"
         if index_file.is_file():
