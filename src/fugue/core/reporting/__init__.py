@@ -37,6 +37,7 @@ from fugue.core.reporting.events import (
     TicketDetails,
     TicketRead,
     ToolAction,
+    UsageReported,
     WorktreeReady,
 )
 from fugue.core.reporting.parts import Part
@@ -103,5 +104,6 @@ __all__ = [
     "TicketDetails",
     "TicketRead",
     "ToolAction",
+    "UsageReported",
     "WorktreeReady",
 ]

@@ -74,6 +74,14 @@ class ReviewCommentRequest(BaseModel):
     body: str = Field(min_length=1)
 
 
+class McpWritesToggleRequest(BaseModel):
+    paused: bool
+
+
+class PruneWorktreesRequest(BaseModel):
+    remove_clean_merged: bool = True
+
+
 @dataclass
 class AppRuntime:
     store: WebStore
@@ -358,6 +366,41 @@ def create_app(
             raise HTTPException(status_code=404, detail="Workspace not found")
         return {"deleted": True}
 
+    @app.post("/api/workspaces/{owner}/{repo}/prune-worktrees")
+    async def prune_workspace_worktrees(
+        owner: str, repo: str, body: PruneWorktreesRequest | None = None
+    ) -> dict[str, Any]:
+        req = body or PruneWorktreesRequest()
+        try:
+            return await github.prune_worktrees(
+                f"{owner}/{repo}", remove_clean_merged=req.remove_clean_merged
+            )
+        except FugueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # ----- External MCP Control & Kill Switch -----
+
+    @app.get("/api/mcp/status")
+    async def get_mcp_status() -> dict[str, Any]:
+        prefs = await store.get_preferences()
+        return {
+            "writes_paused": prefs.mcp_writes_paused,
+            "endpoint": "/mcp",
+            "token_required": bool(os.environ.get("FUGUE_MCP_TOKEN", "").strip()),
+        }
+
+    @app.post("/api/mcp/writes")
+    async def set_mcp_writes(body: McpWritesToggleRequest) -> dict[str, Any]:
+        prefs = await store.get_preferences()
+        updated = await store.save_preferences(
+            prefs.model_copy(update={"mcp_writes_paused": body.paused})
+        )
+        rec = await bus.publish(
+            "global",
+            {"type": "mcp_writes_changed", "writes_paused": updated.mcp_writes_paused},
+        )
+        return {"writes_paused": updated.mcp_writes_paused, "seq": rec.seq}
+
     # ----- Sessions (M-Analysis, S-Units, Full Runs, Questions, Delivery) -----
 
     @app.get("/api/sessions")
@@ -436,7 +479,7 @@ def create_app(
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
         events = await store.list_events(session_id, limit=1000)
-        return await read_session_diff(session, events)
+        return await read_session_diff(session, events, github=github)
 
     @app.post("/api/sessions/{session_id}/review-comments")
     async def add_session_review_comment(

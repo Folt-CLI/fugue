@@ -16,6 +16,11 @@ from typing import Any
 from backend.models import SessionEventRecord, SessionSummary
 
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+_FINDING_RE = re.compile(
+    r"(?i)\b(?P<sev>blocking|non-blocking)\b[^:\n]*:\s*"
+    r"(?:`?(?P<file>[\w./-]+\.[A-Za-z0-9]+):(?P<line>\d+)`?\s*[-—:]\s*)?"
+    r"(?P<msg>.+)"
+)
 
 
 def _parse_iso(ts: str) -> datetime | None:
@@ -59,6 +64,7 @@ def build_telemetry_summary(
         step_tokens_out: dict[str, int | None] = {}
         step_order: list[str] = []
         active_agent_role = "engine"
+        current_step_name = ""
 
         for ev in events:
             ev_ts = _parse_iso(ev.created_at)
@@ -71,6 +77,7 @@ def build_telemetry_summary(
             elif kind == "step_started":
                 name = str(payload.get("step") or "")
                 if name:
+                    current_step_name = name
                     if name not in step_started_at:
                         step_order.append(name)
                         if ev_ts is not None:
@@ -80,6 +87,7 @@ def build_telemetry_summary(
             elif kind == "step_finished":
                 name = str(payload.get("step") or "")
                 if name:
+                    current_step_name = name
                     if name not in step_order:
                         step_order.append(name)
                     if ev_ts is not None:
@@ -90,6 +98,7 @@ def build_telemetry_summary(
             elif kind == "step_failed":
                 name = str(payload.get("step") or "")
                 if name:
+                    current_step_name = name
                     if name not in step_order:
                         step_order.append(name)
                     if ev_ts is not None:
@@ -98,13 +107,19 @@ def build_telemetry_summary(
                     if payload.get("message"):
                         step_detail[name] = str(payload["message"])
 
-            # Capture real token usage if emitted by core reporting events
+            # Capture real token usage emitted by core `UsageReported` or adapter events
             tin = payload.get("tokens_in") or payload.get("input_tokens")
             tout = payload.get("tokens_out") or payload.get("output_tokens")
-            step_name = str(payload.get("step") or session.step or "")
-            if step_name and isinstance(tin, int):
+            step_name = str(payload.get("step") or current_step_name or session.step or "")
+            if not step_name and kind == "usage_reported":
+                step_name = str(payload.get("agent") or "agent")
+                if step_name not in step_order:
+                    step_order.append(step_name)
+                    step_status.setdefault(step_name, "done")
+                    step_role.setdefault(step_name, str(payload.get("agent") or "agent"))
+            if step_name and isinstance(tin, int) and tin > 0:
                 step_tokens_in[step_name] = (step_tokens_in.get(step_name) or 0) + tin
-            if step_name and isinstance(tout, int):
+            if step_name and isinstance(tout, int) and tout > 0:
                 step_tokens_out[step_name] = (step_tokens_out.get(step_name) or 0) + tout
 
         # Include declared steps from SessionSummary if no step events were recorded yet
@@ -255,20 +270,89 @@ def _read_git_diff_sync(directory: Path) -> tuple[str, str]:
     return "", "Working tree clean — no uncommitted or branch diff found."
 
 
+def _extract_structured_findings(events: list[SessionEventRecord]) -> list[dict[str, Any]]:
+    findings: list[dict[str, Any]] = [ev.payload for ev in events if ev.kind == "review_finding"]
+    seen = {
+        (str(f.get("file", "")), int(f.get("line", 0) or 0), str(f.get("explanation", "")))
+        for f in findings
+    }
+    for ev in events:
+        if ev.kind not in ("output", "conversation_reply", "conversation_output"):
+            continue
+        actor = str(ev.payload.get("agent") or ev.payload.get("thread") or "").casefold()
+        if "review" not in actor:
+            continue
+        text = str(ev.payload.get("text") or "")
+        for idx, raw_line in enumerate(text.splitlines()):
+            match = _FINDING_RE.search(raw_line.strip())
+            if not match:
+                continue
+            sev = "blocking" if match.group("sev").casefold() == "blocking" else "non-blocking"
+            filename = match.group("file") or "pull-request"
+            line_no = int(match.group("line") or 1)
+            msg = match.group("msg").strip()
+            key = (filename, line_no, msg)
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(
+                {
+                    "id": f"rf-{ev.seq}-{idx}",
+                    "severity": sev,
+                    "file": filename,
+                    "line": line_no,
+                    "scenario": "",
+                    "trigger": "",
+                    "explanation": msg,
+                    "suggested_fix": "",
+                    "status": "open",
+                }
+            )
+    return findings
+
+
+def _parse_pr_files(raw_files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    parsed: list[dict[str, Any]] = []
+    for entry in raw_files:
+        filename = str(entry.get("filename") or "")
+        patch = str(entry.get("patch") or "")
+        if not filename or not patch:
+            continue
+        synthetic = f"diff --git a/{filename} b/{filename}\n{patch}"
+        parsed.extend(_parse_unified_diff(synthetic))
+    return parsed
+
+
 async def read_session_diff(
     session: SessionSummary,
     events: list[SessionEventRecord],
+    *,
+    github: Any | None = None,
 ) -> dict[str, Any]:
-    """Inspect real git diff for a session's worktree plus recorded review comments/findings."""
-    target = Path(session.worktree_path or session.workspace_path or "")
+    """Inspect real git diff for a session's worktree or GitHub PR fallback plus findings."""
+    raw_path = (session.worktree_path or session.workspace_path or "").strip()
     raw_diff = ""
     diff_source = "No local worktree or workspace path recorded."
-    if str(target):
-        raw_diff, diff_source = await asyncio.to_thread(_read_git_diff_sync, target)
+    if raw_path:
+        raw_diff, diff_source = await asyncio.to_thread(_read_git_diff_sync, Path(raw_path))
 
     files = _parse_unified_diff(raw_diff)
-    comments = [ev.payload for ev in events if ev.kind == "review_comment"]
-    findings = [ev.payload for ev in events if ev.kind == "review_finding"]
+    comments: list[dict[str, Any]] = [ev.payload for ev in events if ev.kind == "review_comment"]
+
+    if not files and session.pull_request is not None and github is not None:
+        try:
+            pr_files, pr_comments = await github.get_pull_diff_and_comments(
+                session.repo, session.pull_request
+            )
+            if pr_files:
+                files = _parse_pr_files(pr_files)
+                diff_source = f"GitHub PR #{session.pull_request} ({len(files)} files)"
+            if pr_comments:
+                comments.extend(pr_comments)
+        except Exception:
+            pass
+
+    findings = _extract_structured_findings(events)
     return {
         "session_id": session.id,
         "source": diff_source,

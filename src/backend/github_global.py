@@ -1178,8 +1178,8 @@ class GlobalGithubService:
     async def list_worktrees(self, workspace_path: str) -> list[dict[str, str]]:
         return await asyncio.to_thread(self._list_worktrees_sync, workspace_path)
 
-    @staticmethod
-    def _list_worktrees_sync(workspace_path: str) -> list[dict[str, str]]:
+    @classmethod
+    def _list_worktrees_sync(cls, workspace_path: str) -> list[dict[str, str]]:
         root = Path(workspace_path).expanduser().resolve()
         try:
             repo = pygit2.Repository(str(root))
@@ -1205,11 +1205,146 @@ class GlobalGithubService:
                         "path": str(wt_path),
                         "branch": branch,
                         "is_main": "false",
+                        "dirty": "true" if cls._is_dirty_sync(wt_path) else "false",
                     }
                 )
             except pygit2.GitError:
                 continue
         return result
+
+    @staticmethod
+    def _is_dirty_sync(directory: Path) -> bool:
+        if not directory.is_dir():
+            return False
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(directory), "status", "--porcelain"],
+                capture_output=True,
+                text=True,
+                timeout=4.0,
+                check=False,
+            )
+            return proc.returncode == 0 and bool(proc.stdout.strip())
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    async def prune_worktrees(
+        self, repo_slug: str, *, remove_clean_merged: bool = True
+    ) -> dict[str, Any]:
+        """Safely prune stale git worktree refs and optionally remove clean merged worktrees."""
+        ws = await self._store.get_workspace_by_slug(repo_slug)
+        if ws is None:
+            raise GitHubError(f"Workspace {repo_slug!r} is not registered.")
+        return await asyncio.to_thread(
+            self._prune_worktrees_sync, Path(ws.path), ws.default_branch, remove_clean_merged
+        )
+
+    @classmethod
+    def _prune_worktrees_sync(
+        cls, root: Path, default_branch: str, remove_clean_merged: bool
+    ) -> dict[str, Any]:
+        if not root.is_dir():
+            return {"pruned_refs": False, "removed": [], "skipped": []}
+        subprocess.run(
+            ["git", "-C", str(root), "worktree", "prune"],
+            capture_output=True,
+            text=True,
+            timeout=10.0,
+            check=False,
+        )
+        removed: list[str] = []
+        skipped: list[dict[str, str]] = []
+        if not remove_clean_merged:
+            return {"pruned_refs": True, "removed": removed, "skipped": skipped}
+
+        merged_proc = subprocess.run(
+            ["git", "-C", str(root), "branch", "--merged", default_branch],
+            capture_output=True,
+            text=True,
+            timeout=8.0,
+            check=False,
+        )
+        merged_branches = {
+            line.strip().lstrip("*+ ").strip()
+            for line in merged_proc.stdout.splitlines()
+            if line.strip()
+        }
+
+        for wt in cls._list_worktrees_sync(str(root)):
+            if wt.get("is_main") == "true":
+                continue
+            wt_path = Path(wt["path"])
+            branch = wt.get("branch", "")
+            if cls._is_dirty_sync(wt_path):
+                skipped.append({"path": str(wt_path), "reason": "dirty working tree"})
+                continue
+            if branch and branch not in merged_branches:
+                skipped.append(
+                    {
+                        "path": str(wt_path),
+                        "reason": f"branch {branch} not merged into {default_branch}",
+                    }
+                )
+                continue
+            rm_proc = subprocess.run(
+                ["git", "-C", str(root), "worktree", "remove", str(wt_path)],
+                capture_output=True,
+                text=True,
+                timeout=15.0,
+                check=False,
+            )
+            if rm_proc.returncode == 0:
+                removed.append(str(wt_path))
+            else:
+                skipped.append(
+                    {"path": str(wt_path), "reason": rm_proc.stderr.strip() or "remove failed"}
+                )
+        return {"pruned_refs": True, "removed": removed, "skipped": skipped}
+
+    async def get_pull_diff_and_comments(
+        self, repo: str, pr_number: int
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Fetch PR changed files (with unified patches) and review comments from GitHub."""
+        owner, _, name = repo.partition("/")
+        if not owner or not name:
+            return [], []
+        client = self._client()
+        files: list[dict[str, Any]] = []
+        comments: list[dict[str, Any]] = []
+        try:
+            f_resp = await client.arequest(
+                "GET",
+                f"/repos/{owner}/{name}/pulls/{pr_number}/files",
+                params={"per_page": 30},
+            )
+            if isinstance(f_resp.json(), list):
+                files = [item for item in f_resp.json() if isinstance(item, dict)]
+        except Exception:
+            files = []
+        try:
+            c_resp = await client.arequest(
+                "GET",
+                f"/repos/{owner}/{name}/pulls/{pr_number}/comments",
+                params={"per_page": 50},
+            )
+            if isinstance(c_resp.json(), list):
+                for item in c_resp.json():
+                    if not isinstance(item, dict):
+                        continue
+                    comments.append(
+                        {
+                            "id": f"gh-{item.get('id')}",
+                            "file": str(item.get("path") or ""),
+                            "line": int(item.get("line") or item.get("original_line") or 1),
+                            "author": str((item.get("user") or {}).get("login") or "reviewer"),
+                            "body": str(item.get("body") or ""),
+                            "routed_to_implementer": False,
+                            "created_at": str(item.get("created_at") or ""),
+                        }
+                    )
+        except Exception:
+            comments = []
+        return files, comments
 
     @staticmethod
     def _rest_issue_to_summary(raw: dict[str, Any], repo_slug: str) -> GithubTicketSummary:

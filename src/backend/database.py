@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     auto INTEGER NOT NULL DEFAULT 0,
     simulation INTEGER NOT NULL DEFAULT 0,
     provider_override TEXT,
+    launched_by TEXT NOT NULL DEFAULT 'developer',
     error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -151,6 +152,11 @@ class WebStore:
     def _init_sync(self) -> None:
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            if "launched_by" not in cols:
+                conn.execute(
+                    "ALTER TABLE sessions ADD COLUMN launched_by TEXT NOT NULL DEFAULT 'developer'"
+                )
 
     # ----- workspaces -----
 
@@ -248,8 +254,11 @@ class WebStore:
                     flow_name, status, step, position, total_steps, steps_json,
                     active_agents_json, held_agents_json, agents_with_logs_json,
                     worktree_path, branch, pull_request, auto, simulation,
-                    provider_override, error, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    provider_override, launched_by, error, created_at, updated_at
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
                 ON CONFLICT(id) DO UPDATE SET
                     ticket_title=excluded.ticket_title,
                     issue_type=excluded.issue_type,
@@ -291,6 +300,7 @@ class WebStore:
                     1 if s.auto else 0,
                     1 if s.simulation else 0,
                     s.provider_override,
+                    s.launched_by,
                     s.error,
                     s.created_at,
                     s.updated_at,
@@ -402,6 +412,7 @@ class WebStore:
             auto=bool(row["auto"]),
             simulation=bool(row["simulation"]),
             provider_override=row["provider_override"],
+            launched_by=str(row["launched_by"] or "developer"),
             error=str(row["error"]),
             created_at=str(row["created_at"]),
             updated_at=str(row["updated_at"]),

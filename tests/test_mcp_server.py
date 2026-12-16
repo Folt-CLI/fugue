@@ -87,6 +87,7 @@ def test_mcp_tool_catalog_and_end_to_end_external_orchestration(tmp_path: Path) 
                     },
                 )
             )
+            assert started["session"]["launched_by"] == DEFAULT_MCP_ACTOR
             session_id = str(started["session"]["id"])
             cursor = 0
 
@@ -315,3 +316,97 @@ def test_fugue_mcp_cli_rejects_non_loopback_url() -> None:
     res = runner.invoke(mcp_cli, ["--url", "https://remote.example.com"])
     assert res.exit_code == 2
     assert "non-loopback" in res.output
+
+
+def test_mcp_read_only_kill_switch_blocks_writes_only(tmp_path: Path) -> None:
+    app = create_app(
+        db_path=tmp_path / "mcp-killswitch.db",
+        frontend_dist=tmp_path / "no-dist",
+        auto_scan_workspaces=False,
+    )
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "Origin": "http://127.0.0.1:8420",
+    }
+
+    with TestClient(app, base_url="http://127.0.0.1:8420") as client:
+        # Enable read-only kill switch via REST command
+        paused = client.post(
+            "/api/mcp/writes",
+            json={"paused": True},
+            headers={"Origin": "http://127.0.0.1:8420"},
+        )
+        assert paused.status_code == 200
+        assert paused.json()["writes_paused"] is True
+
+        status = client.get("/api/mcp/status").json()
+        assert status["writes_paused"] is True
+
+        # Initialize Streamable HTTP MCP session
+        init = client.post(
+            "/mcp",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "killswitch-test", "version": "1.0"},
+                },
+            },
+        )
+        sid = init.headers["mcp-session-id"]
+        sh = {**headers, "mcp-session-id": sid}
+        client.post(
+            "/mcp", headers=sh, json={"jsonrpc": "2.0", "method": "notifications/initialized"}
+        )
+
+        # Read-only tool still succeeds
+        read_res = client.post(
+            "/mcp",
+            headers=sh,
+            json={
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "fugue_list_runs", "arguments": {}},
+            },
+        )
+        assert read_res.status_code == 200
+        assert read_res.json()["result"].get("isError") is not True
+
+        # Write tool is rejected with clear read-only message
+        write_res = client.post(
+            "/mcp",
+            headers=sh,
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "fugue_start_run",
+                    "arguments": {
+                        "repo": "Folt-CLI/fugue",
+                        "ticket_number": 999,
+                        "kind": "unit",
+                        "simulation": True,
+                    },
+                },
+            },
+        )
+        assert write_res.status_code == 200
+        result = write_res.json()["result"]
+        assert result.get("isError") is True
+        assert "paused" in result["content"][0]["text"].lower()
+
+        # Re-enable writes and confirm write tool works again
+        resumed = client.post(
+            "/api/mcp/writes",
+            json={"paused": False},
+            headers={"Origin": "http://127.0.0.1:8420"},
+        )
+        assert resumed.status_code == 200
+        assert resumed.json()["writes_paused"] is False

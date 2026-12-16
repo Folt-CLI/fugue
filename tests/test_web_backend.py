@@ -502,3 +502,121 @@ def test_github_ticket_tree_hierarchy_and_dependency_modes() -> None:
     deps = build_ticket_tree([unit_b, feature, epic, unit_a], mode="dependencies")
     unit_a_branch = next(r for r in deps["roots"] if r["id"] == "Folt-CLI/fugue#11")
     assert [c["id"] for c in unit_a_branch["children"]] == ["Folt-CLI/fugue#12"]
+
+
+def test_usage_reported_telemetry_pr_diff_fallback_and_worktree_prune(tmp_path: Path) -> None:
+    import asyncio
+    import subprocess
+
+    from backend.github_global import GlobalGithubService
+    from backend.models import SessionEventRecord, SessionKind, SessionStatus, SessionSummary
+    from backend.telemetry import build_telemetry_summary, read_session_diff
+
+    session = SessionSummary(
+        id="sess-usage-1",
+        kind=SessionKind.UNIT,
+        repo="Folt-CLI/fugue",
+        ticket_number=501,
+        flow_name="unit",
+        status=SessionStatus.FINISHED,
+        step="review",
+        pull_request=501,
+        created_at="2026-12-16T00:00:00+00:00",
+        updated_at="2026-12-16T00:02:00+00:00",
+    )
+    events = [
+        SessionEventRecord(
+            seq=1,
+            session_id=session.id,
+            kind="step_started",
+            payload={"step": "implement"},
+            created_at="2026-12-16T00:00:05+00:00",
+        ),
+        SessionEventRecord(
+            seq=2,
+            session_id=session.id,
+            kind="usage_reported",
+            payload={"agent": "implementer", "tokens_in": 12400, "tokens_out": 3100},
+            created_at="2026-12-16T00:01:00+00:00",
+        ),
+        SessionEventRecord(
+            seq=3,
+            session_id=session.id,
+            kind="step_finished",
+            payload={"step": "implement", "detail": "done"},
+            created_at="2026-12-16T00:01:05+00:00",
+        ),
+        SessionEventRecord(
+            seq=4,
+            session_id=session.id,
+            kind="output",
+            payload={
+                "agent": "reviewer",
+                "text": "Blocking: src/backend/app.py:88 - Missing origin header check",
+            },
+            created_at="2026-12-16T00:01:30+00:00",
+        ),
+    ]
+
+    summary = build_telemetry_summary([session], {session.id: events})
+    assert summary["totals"]["tokens_in"] == 12400
+    assert summary["totals"]["tokens_out"] == 3100
+    assert summary["usage_rows"][0]["tokens_in"] == 12400
+
+    class _FakeGithub:
+        async def get_pull_diff_and_comments(
+            self, repo: str, pr_number: int
+        ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+            return (
+                [
+                    {
+                        "filename": "src/backend/app.py",
+                        "patch": "@@ -87,2 +87,3 @@\n line1\n+added_check()\n line2",
+                    }
+                ],
+                [
+                    {
+                        "id": "gh-1",
+                        "file": "src/backend/app.py",
+                        "line": 88,
+                        "author": "reviewer",
+                        "body": "Looks good after fix",
+                        "routed_to_implementer": False,
+                    }
+                ],
+            )
+
+    diff = asyncio.run(read_session_diff(session, events, github=_FakeGithub()))
+    assert diff["files"][0]["file"] == "src/backend/app.py"
+    assert len(diff["comments"]) == 1
+    assert len(diff["findings"]) == 1
+    assert diff["findings"][0]["severity"] == "blocking"
+    assert diff["findings"][0]["line"] == 88
+
+    # Safe worktree pruning on a real temporary Git repository
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    subprocess.run(["git", "-C", str(repo_dir), "init", "-b", "develop"], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo_dir), "config", "user.email", "t@example.com"], check=True
+    )
+    subprocess.run(["git", "-C", str(repo_dir), "config", "user.name", "Test"], check=True)
+    (repo_dir / "README.md").write_text("hi\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo_dir), "add", "README.md"], check=True)
+    subprocess.run(["git", "-C", str(repo_dir), "commit", "-m", "init"], check=True)
+
+    clean_wt = tmp_path / "wt-clean"
+    dirty_wt = tmp_path / "wt-dirty"
+    subprocess.run(
+        ["git", "-C", str(repo_dir), "worktree", "add", "-b", "merged-br", str(clean_wt)],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(repo_dir), "worktree", "add", "-b", "dirty-br", str(dirty_wt)],
+        check=True,
+    )
+    (dirty_wt / "untracked.txt").write_text("wip\n", encoding="utf-8")
+
+    pruned = GlobalGithubService._prune_worktrees_sync(repo_dir, "develop", True)
+    assert str(clean_wt) in pruned["removed"]
+    assert any(s["path"] == str(dirty_wt) and "dirty" in s["reason"] for s in pruned["skipped"])

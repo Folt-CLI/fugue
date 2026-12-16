@@ -226,6 +226,7 @@ class SessionSummary(BaseModel):
     auto: bool = False
     simulation: bool = False
     provider_override: str | None = None
+    launched_by: str = "developer"
     error: str = ""
     created_at: str
     updated_at: str
@@ -252,6 +253,7 @@ class LaunchSessionRequest(BaseModel):
     base_branch: str | None = None
     provider_override: Literal["claude", "codex"] | None = None
     simulation: bool = False
+    launched_by: str = "developer"
 
 
 class LaunchBatchAnalysisRequest(BaseModel):
@@ -329,6 +331,7 @@ class UiPreferences(BaseModel):
     auto_focus_decisions: bool = True
     default_simulation_mode: bool = False
     default_auto_approve: bool = False
+    mcp_writes_paused: bool = False
     default_batch_size: int = Field(default=4, ge=1, le=20)
     max_concurrent_sessions: int = Field(default=8, ge=1, le=32)
     orchestrator_mode: Literal["auto", "agent", "local"] = "auto"

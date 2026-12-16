@@ -122,6 +122,7 @@ class SessionManager:
             auto=req.auto,
             simulation=req.simulation,
             provider_override=req.provider_override,
+            launched_by=req.launched_by,
             created_at=now,
             updated_at=now,
         )

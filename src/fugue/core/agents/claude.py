@@ -167,15 +167,21 @@ class ClaudeSession(AgentSession):
                         )
             elif isinstance(message, ResultMessage):
                 self._session_id = message.session_id
+                tokens_in, tokens_out = _extract_usage(getattr(message, "usage", None))
                 if message.terminal_reason in ("aborted_streaming", "aborted_tools"):
-                    return Reply(text=pending.partial(), interrupted=True)
+                    return Reply(
+                        text=pending.partial(),
+                        interrupted=True,
+                        tokens_in=tokens_in,
+                        tokens_out=tokens_out,
+                    )
                 if message.is_error:
                     raise AgentError(self._failure(message))
                 combined = "\n\n".join(spoken).strip()
                 answer = (message.result or combined).strip()
                 if answer and answer != combined and all(answer != text.strip() for text in spoken):
                     await self._output(answer)
-                return Reply(text=answer)
+                return Reply(text=answer, tokens_in=tokens_in, tokens_out=tokens_out)
         raise AgentError(f"the {self._job.name} agent ended without an answer")
 
     def _failure(self, result: ResultMessage) -> str:
@@ -207,6 +213,21 @@ class ClaudeSession(AgentSession):
         """What a tool was asked, in one short line."""
         text = " ".join(str(value) for value in arguments.values())
         return text if len(text) <= 100 else text[:97] + "..."
+
+
+def _extract_usage(usage: Any) -> tuple[int, int]:
+    """Read real input/output token counts from a ResultMessage usage mapping or object."""
+    if usage is None:
+        return 0, 0
+    if isinstance(usage, dict):
+        inp = int(usage.get("input_tokens") or 0) + int(usage.get("cache_read_input_tokens") or 0)
+        out = int(usage.get("output_tokens") or 0)
+        return max(0, inp), max(0, out)
+    inp = int(getattr(usage, "input_tokens", 0) or 0) + int(
+        getattr(usage, "cache_read_input_tokens", 0) or 0
+    )
+    out = int(getattr(usage, "output_tokens", 0) or 0)
+    return max(0, inp), max(0, out)
 
 
 class ClaudeAdapter(AgentAdapter):

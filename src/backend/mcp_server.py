@@ -164,7 +164,16 @@ class DirectControlPlane:
         item = WorkItemReadinessInput.model_validate(payload)
         return evaluate_work_item_readiness(item).model_dump(mode="json")
 
+    async def _require_writes_enabled(self) -> None:
+        prefs = await self._store.get_preferences()
+        if prefs.mcp_writes_paused:
+            raise FugueError(
+                "External MCP writes are currently paused by the operator in the UI "
+                "(read-only mode)."
+            )
+
     async def start_run(self, payload: dict[str, Any]) -> dict[str, Any]:
+        await self._require_writes_enabled()
         req = LaunchSessionRequest.model_validate(payload)
         summary = await self._sessions.launch(req)
         latest_seq = await self._store.latest_stream_seq("global")
@@ -329,7 +338,7 @@ class DirectControlPlane:
         if session is None:
             raise FugueError(f"Session {session_id!r} not found.")
         events = await self._store.list_events(session_id, limit=1000)
-        return await read_session_diff(session, events)
+        return await read_session_diff(session, events, github=self._github)
 
     async def list_decisions(
         self, *, unresolved_only: bool = True, session_id: str | None = None
@@ -360,6 +369,7 @@ class DirectControlPlane:
         typed_message: bool = False,
         actor: str = DEFAULT_MCP_ACTOR,
     ) -> dict[str, Any]:
+        await self._require_writes_enabled()
         if source in ("auto", "decision"):
             existing = await self._store.get_decision(decision_id)
             if existing is not None:
@@ -439,6 +449,7 @@ class DirectControlPlane:
         file: str | None = None,
         line: int | None = None,
     ) -> dict[str, Any]:
+        await self._require_writes_enabled()
         session = await self._store.get_session(session_id)
         if session is None:
             raise FugueError(f"Session {session_id!r} not found.")
@@ -477,12 +488,14 @@ class DirectControlPlane:
         )
 
     async def stop_run(self, session_id: str) -> dict[str, Any]:
+        await self._require_writes_enabled()
         summary = await self._sessions.stop_session(session_id)
         if summary is None:
             raise FugueError(f"Session {session_id!r} not found.")
         return {"session": summary.model_dump(mode="json")}
 
     async def stop_all(self) -> dict[str, Any]:
+        await self._require_writes_enabled()
         stopped: list[str] = []
         for sid in list(self._sessions.live_sessions().keys()):
             summary = await self._sessions.stop_session(sid)
@@ -558,7 +571,16 @@ class HttpControlPlane:
     async def check_work_item_readiness(self, payload: dict[str, Any]) -> dict[str, Any]:
         return await self._request("POST", "/api/decisions/readiness/work-item", json_body=payload)
 
+    async def _require_writes_enabled(self) -> None:
+        status = await self._request("GET", "/api/mcp/status")
+        if status.get("writes_paused"):
+            raise FugueError(
+                "External MCP writes are currently paused by the operator in the UI "
+                "(read-only mode)."
+            )
+
     async def start_run(self, payload: dict[str, Any]) -> dict[str, Any]:
+        await self._require_writes_enabled()
         res = await self._request("POST", "/api/sessions", json_body=payload)
         log = await self._request(
             "GET", "/api/events/log", params={"channel": "global", "limit": 1}
@@ -701,6 +723,7 @@ class HttpControlPlane:
         typed_message: bool = False,
         actor: str = DEFAULT_MCP_ACTOR,
     ) -> dict[str, Any]:
+        await self._require_writes_enabled()
         if source in ("auto", "decision"):
             try:
                 res = await self._request(
@@ -749,6 +772,7 @@ class HttpControlPlane:
         file: str | None = None,
         line: int | None = None,
     ) -> dict[str, Any]:
+        await self._require_writes_enabled()
         if file and line and line > 0:
             return await self._request(
                 "POST",
@@ -762,9 +786,11 @@ class HttpControlPlane:
         )
 
     async def stop_run(self, session_id: str) -> dict[str, Any]:
+        await self._require_writes_enabled()
         return await self._request("POST", f"/api/sessions/{session_id}/stop")
 
     async def stop_all(self) -> dict[str, Any]:
+        await self._require_writes_enabled()
         return await self._request("POST", "/api/decisions/stop-all")
 
 
@@ -870,17 +896,21 @@ def create_fugue_mcp_server(
         simulation: bool = False,
     ) -> dict[str, Any]:
         """Launch a Fugue workflow session and return its `session` plus current `latest_seq`."""
-        return await control.start_run(
-            {
-                "kind": SessionKind(kind).value,
-                "repo": repo,
-                "ticket_number": ticket_number,
-                "ticket_title": ticket_title,
-                "issue_type": issue_type,
-                "auto": auto,
-                "simulation": simulation,
-            }
-        )
+        try:
+            return await control.start_run(
+                {
+                    "kind": SessionKind(kind).value,
+                    "repo": repo,
+                    "ticket_number": ticket_number,
+                    "ticket_title": ticket_title,
+                    "issue_type": issue_type,
+                    "auto": auto,
+                    "simulation": simulation,
+                    "launched_by": actor,
+                }
+            )
+        except FugueError as exc:
+            raise ToolError(str(exc)) from exc
 
     @mcp.tool()
     async def fugue_list_runs(
@@ -984,23 +1014,32 @@ def create_fugue_mcp_server(
         line: int = 0,
     ) -> dict[str, Any]:
         """Send steering feedback to an active agent thread or post an inline review comment."""
-        return await control.steer_run(
-            session_id,
-            message=message,
-            thread=thread,
-            file=file or None,
-            line=line if line > 0 else None,
-        )
+        try:
+            return await control.steer_run(
+                session_id,
+                message=message,
+                thread=thread,
+                file=file or None,
+                line=line if line > 0 else None,
+            )
+        except FugueError as exc:
+            raise ToolError(str(exc)) from exc
 
     @mcp.tool()
     async def fugue_stop_run(session_id: str) -> dict[str, Any]:
         """Immediately stop one active Fugue workflow session."""
-        return await control.stop_run(session_id)
+        try:
+            return await control.stop_run(session_id)
+        except FugueError as exc:
+            raise ToolError(str(exc)) from exc
 
     @mcp.tool()
     async def fugue_stop_all() -> dict[str, Any]:
         """Immediately halt all active Fugue workflow sessions."""
-        return await control.stop_all()
+        try:
+            return await control.stop_all()
+        except FugueError as exc:
+            raise ToolError(str(exc)) from exc
 
     # ----- Live Read-Only MCP Resources -----
 
