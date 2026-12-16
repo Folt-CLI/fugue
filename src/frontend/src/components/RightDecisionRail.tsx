@@ -4,17 +4,17 @@ import { useOrchestrator } from "../state/OrchestratorContext";
 import { DecisionCard } from "./DecisionCard";
 
 export function RightDecisionRail() {
-  const { decisions, runs, stopAllRuns } = useOrchestrator();
+  const { decisions, sessions, stopAllRuns } = useOrchestrator();
   const pending = decisions.filter((d) => !d.resolved);
-  const activeRunCount = runs.filter(
-    (r) => r.overallStatus === "running" || r.overallStatus === "waiting",
+  const activeRunCount = sessions.filter((s) =>
+    ["queued", "running", "waiting", "held"].includes(s.status),
   ).length;
 
   return (
     <aside className="orch-rail right" aria-label="Decision inbox">
       <div className="orch-rail-header">
         <div className="orch-rail-title">
-          <BellRing size={13} /> Decision Inbox
+          <BellRing size={14} /> Decision Inbox
         </div>
         <div className="row" style={{ gap: 6 }}>
           <span className={`badge ${pending.length > 0 ? "waiting" : "done"}`}>
@@ -30,7 +30,7 @@ export function RightDecisionRail() {
       <div
         className="between"
         style={{
-          padding: "8px 10px",
+          padding: "8px 12px",
           borderBottom: "1px solid var(--border-subtle)",
           background: "var(--bg-elevated)",
         }}
@@ -42,7 +42,7 @@ export function RightDecisionRail() {
           type="button"
           className="btn stop sm"
           disabled={activeRunCount === 0}
-          onClick={stopAllRuns}
+          onClick={() => void stopAllRuns()}
         >
           <OctagonX size={12} /> Stop All Runs
         </button>
@@ -50,12 +50,12 @@ export function RightDecisionRail() {
 
       <div className="orch-rail-body">
         {pending.length === 0 ? (
-          <div className="card mono muted" style={{ fontSize: 11.5 }}>
+          <div className="card muted" style={{ fontSize: 12.5 }}>
             Decision inbox clear — no Questions, solution selections, merge approvals, or permission
             prompts waiting.
           </div>
         ) : (
-          pending.map((item) => <DecisionCard key={item.id} item={item} compact />)
+          pending.map((item) => <DecisionCard key={`${item.source}-${item.id}`} item={item} compact />)
         )}
       </div>
     </aside>

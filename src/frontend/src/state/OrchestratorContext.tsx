@@ -1,68 +1,120 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import {
-  INITIAL_BACKGROUND_TASKS,
-  INITIAL_DECISIONS,
-  INITIAL_RUNS,
-  type BackgroundAgentTask,
-  type DecisionItem,
-  type MockRun,
-  type StageName,
-  type TicketSize,
-} from "../data/mockOrchestrator";
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { api } from "../api/client";
+import type {
+  CoreDecisionRecord,
+  DecisionKind,
+  GithubTicketSummary,
+  GithubViewerSummary,
+  HistoricalRunSummary,
+  InboxDecision,
+  LaunchSessionPayload,
+  PendingQuestionRecord,
+  SessionSummary,
+  TelemetrySummary,
+  WorkspaceRecord,
+} from "../types/orchestrator";
 
 export type ThemeId = "bojan-obsidian" | "bojan-daylight";
 export type StreamStatus = "connecting" | "live" | "offline";
 
-interface CoreDecisionPayload {
-  id: string;
-  run_id: string;
-  repo: string;
-  ticket_number: number;
-  ticket_title: string;
-  kind: DecisionItem["kind"];
-  stage: StageName;
-  asked_by: string;
-  prompt: string;
-  summary: string;
-  options: Array<{ id: string; label: string; detail?: string; recommended?: boolean }>;
-  head_sha?: string | null;
-  pr_number?: number | null;
-  checks_summary?: string | null;
-  review_verdict?: string | null;
-  created_at: string;
-  resolved: boolean;
-  resolution?: { option_id: string; option_label: string } | null;
+function formatShortTime(iso: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 5);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-function mapCoreDecision(raw: CoreDecisionPayload): DecisionItem {
+function inferQuestionKind(q: PendingQuestionRecord): DecisionKind {
+  const hay = `${q.text} ${q.tags.join(" ")}`.toLowerCase();
+  if (hay.includes("merge") && hay.includes("approve")) return "merge_approval";
+  if (hay.includes("permission") || hay.includes("allow command")) return "permission";
+  if (q.kind === "select" || hay.includes("solution") || hay.includes("select")) {
+    return "solution_selection";
+  }
+  return "question";
+}
+
+function mapCoreDecision(raw: CoreDecisionRecord): InboxDecision {
   return {
     id: raw.id,
-    runId: raw.run_id,
+    source: "decision",
+    sessionId: raw.run_id,
     repo: raw.repo,
     ticketNumber: raw.ticket_number,
-    ticketTitle: raw.ticket_title,
     kind: raw.kind,
     stage: raw.stage,
     askedBy: raw.asked_by,
     prompt: raw.prompt,
     summary: raw.summary,
     options: raw.options,
+    allowFreeText: false,
     headSha: raw.head_sha ?? undefined,
     prNumber: raw.pr_number ?? undefined,
     checksSummary: raw.checks_summary ?? undefined,
     reviewVerdict: raw.review_verdict ?? undefined,
-    createdAt: raw.created_at.includes("T")
-      ? raw.created_at.slice(11, 16)
-      : raw.created_at,
+    createdAt: formatShortTime(raw.created_at),
     resolved: raw.resolved,
     resolution: raw.resolution?.option_label,
   };
 }
 
+function mapPendingQuestion(
+  q: PendingQuestionRecord,
+  sessionsById: Map<string, SessionSummary>,
+): InboxDecision {
+  const session = sessionsById.get(q.session_id);
+  const shaMatch = q.body.match(/Head commit\s+([0-9a-f]{7,40})/i);
+  const prMatch = q.body.match(/Pull request \[?#(\d+)/i);
+  const answerVals = q.answer_payload?.values;
+  const resolution =
+    Array.isArray(answerVals) && answerVals.length > 0
+      ? answerVals.map(String).join(", ")
+      : undefined;
+
+  return {
+    id: q.question_id,
+    source: "question",
+    sessionId: q.session_id,
+    repo: session?.repo ?? "local",
+    ticketNumber: session?.ticket_number ?? 0,
+    kind: inferQuestionKind(q),
+    stage: session?.step || q.thread || "flow",
+    askedBy: q.asked_by || q.thread || "orchestrator",
+    prompt: q.text,
+    summary: q.body,
+    options: q.options.map((opt) => ({
+      id: opt,
+      label: opt,
+      recommended: Boolean(q.default && opt === q.default),
+    })),
+    allowFreeText: q.kind === "chat" || q.options.length === 0 || Boolean(q.other),
+    headSha: shaMatch?.[1],
+    prNumber: prMatch ? Number.parseInt(prMatch[1], 10) : session?.pull_request ?? undefined,
+    createdAt: formatShortTime(q.created_at),
+    resolved: q.resolved,
+    resolution,
+  };
+}
+
 interface OrchestratorContextValue {
-  runs: MockRun[];
-  decisions: DecisionItem[];
-  tasks: BackgroundAgentTask[];
+  sessions: SessionSummary[];
+  decisions: InboxDecision[];
+  workspaces: WorkspaceRecord[];
+  tickets: GithubTicketSummary[];
+  viewer: GithubViewerSummary | null;
+  telemetry: TelemetrySummary | null;
+  historicalRuns: HistoricalRunSummary[];
+  loading: boolean;
+  error: string | null;
+  githubError: string | null;
   tickSec: number;
   theme: ThemeId;
   voiceAlerts: boolean;
@@ -70,23 +122,36 @@ interface OrchestratorContextValue {
   lastEventSeq: number;
   setTheme: (theme: ThemeId) => void;
   setVoiceAlerts: (enabled: boolean) => void;
-  resolveDecision: (decisionId: string, choice: string) => Promise<string | null>;
-  stopRun: (runId: string) => void;
-  stopAllRuns: () => void;
-  addReviewComment: (runId: string, file: string, line: number, body: string) => void;
-  routeFindingToImplementer: (runId: string, findingId: string) => void;
-  launchMockRun: (repo: string, ticketNumber: number, title: string, size: TicketSize) => MockRun;
+  refreshAll: () => Promise<void>;
+  scanWorkspaces: () => Promise<void>;
+  launchSession: (payload: LaunchSessionPayload) => Promise<SessionSummary>;
+  resolveDecision: (
+    item: InboxDecision,
+    choice: string,
+    typedMessage?: boolean,
+  ) => Promise<string | null>;
+  stopSession: (sessionId: string) => Promise<void>;
+  stopAllRuns: () => Promise<void>;
 }
 
 const OrchestratorContext = createContext<OrchestratorContextValue | null>(null);
 
 export function OrchestratorProvider({ children }: { children: ReactNode }) {
-  const [runs, setRuns] = useState<MockRun[]>(INITIAL_RUNS);
-  const [decisions, setDecisions] = useState<DecisionItem[]>(INITIAL_DECISIONS);
-  const [tasks, setTasks] = useState<BackgroundAgentTask[]>(INITIAL_BACKGROUND_TASKS);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [coreDecisions, setCoreDecisions] = useState<CoreDecisionRecord[]>([]);
+  const [questions, setQuestions] = useState<PendingQuestionRecord[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
+  const [tickets, setTickets] = useState<GithubTicketSummary[]>([]);
+  const [viewer, setViewer] = useState<GithubViewerSummary | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetrySummary | null>(null);
+  const [historicalRuns, setHistoricalRuns] = useState<HistoricalRunSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [githubError, setGithubError] = useState<string | null>(null);
   const [tickSec, setTickSec] = useState(0);
   const [streamStatus, setStreamStatus] = useState<StreamStatus>("connecting");
   const [lastEventSeq, setLastEventSeq] = useState(0);
+
   const [theme, setThemeState] = useState<ThemeId>(() => {
     let initial: ThemeId = "bojan-obsidian";
     if (typeof window !== "undefined") {
@@ -112,151 +177,6 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id);
   }, []);
 
-  const applyDecisionOutcome = useCallback(
-    (item: DecisionItem, declined: boolean) => {
-      setDecisions((prev) => {
-        const exists = prev.some((d) => d.id === item.id);
-        return exists ? prev.map((d) => (d.id === item.id ? item : d)) : [item, ...prev];
-      });
-      if (!item.resolved) return;
-
-      const resolutionLabel = item.resolution ?? "";
-      setRuns((prev) =>
-        prev.map((run) => {
-          if (run.id !== item.runId) return run;
-          const idx = run.stages.findIndex((s) => s.id === item.stage);
-          const nextStages = run.stages.map((st, i) => {
-            if (i === idx) {
-              return {
-                ...st,
-                status: declined ? ("waiting" as const) : ("done" as const),
-                currentStep: declined
-                  ? `Held: ${resolutionLabel}`
-                  : `Resolved: ${resolutionLabel}`,
-              };
-            }
-            if (!declined && i === idx + 1 && st.status === "pending") {
-              return { ...st, status: "running" as const };
-            }
-            return st;
-          });
-          const hasNextRunning = nextStages.some((s) => s.status === "running");
-          const allDone = nextStages.every((s) => s.status === "done");
-          return {
-            ...run,
-            overallStatus: declined
-              ? "waiting"
-              : allDone
-                ? "done"
-                : hasNextRunning
-                  ? "running"
-                  : run.overallStatus,
-            stages: nextStages,
-          };
-        }),
-      );
-
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.runId === item.runId && t.stage === item.stage
-            ? { ...t, status: "running", currentStep: `Continuing after: ${resolutionLabel}` }
-            : t,
-        ),
-      );
-    },
-    [],
-  );
-
-  // Connect to persisted sequence-numbered SSE stream (native Last-Event-ID resume).
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof EventSource === "undefined") {
-      setStreamStatus("offline");
-      return;
-    }
-
-    let cancelled = false;
-    let source: EventSource | null = null;
-
-    void fetch("/api/decisions")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { decisions?: CoreDecisionPayload[]; latest_seq?: number } | null) => {
-        if (cancelled) return;
-        if (!data) {
-          setStreamStatus("offline");
-          return;
-        }
-        if (Array.isArray(data.decisions) && data.decisions.length > 0) {
-          setDecisions(data.decisions.map(mapCoreDecision));
-        }
-        if (typeof data.latest_seq === "number") {
-          setLastEventSeq(data.latest_seq);
-        }
-
-        const startSeq = typeof data.latest_seq === "number" ? data.latest_seq : 0;
-        source = new EventSource(`/api/events/global?after_seq=${startSeq}`);
-        source.onopen = () => {
-          if (!cancelled) setStreamStatus("live");
-        };
-        source.onerror = () => {
-          if (!cancelled) setStreamStatus("offline");
-        };
-
-        const trackSeq = (ev: MessageEvent<string>) => {
-          const parsedId = Number.parseInt(ev.lastEventId || "", 10);
-          if (Number.isFinite(parsedId) && parsedId > 0) {
-            setLastEventSeq((prev) => Math.max(prev, parsedId));
-          }
-        };
-
-        source.addEventListener("decision_created", (ev) => {
-          const msg = ev as MessageEvent<string>;
-          trackSeq(msg);
-          try {
-            const payload = JSON.parse(msg.data) as { decision?: CoreDecisionPayload };
-            if (payload.decision) {
-              applyDecisionOutcome(mapCoreDecision(payload.decision), false);
-            }
-          } catch {
-            // Ignore malformed event frames
-          }
-        });
-
-        source.addEventListener("decision_resolved", (ev) => {
-          const msg = ev as MessageEvent<string>;
-          trackSeq(msg);
-          try {
-            const payload = JSON.parse(msg.data) as {
-              decision?: CoreDecisionPayload;
-              declined?: boolean;
-            };
-            if (payload.decision) {
-              applyDecisionOutcome(mapCoreDecision(payload.decision), Boolean(payload.declined));
-            }
-          } catch {
-            // Ignore malformed event frames
-          }
-        });
-
-        source.addEventListener("runs_stopped", (ev) => {
-          const msg = ev as MessageEvent<string>;
-          trackSeq(msg);
-          setTasks([]);
-        });
-      })
-      .catch(() => {
-        if (!cancelled) setStreamStatus("offline");
-      });
-
-    return () => {
-      cancelled = true;
-      source?.close();
-    };
-  }, [applyDecisionOutcome]);
-
-  const setTheme = useCallback((next: ThemeId) => {
-    setThemeState(next);
-  }, []);
-
   const speakAlert = useCallback(
     (text: string) => {
       if (!voiceAlerts) return;
@@ -278,230 +198,312 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
     [voiceAlerts],
   );
 
-  const resolveDecision = useCallback(
-    async (decisionId: string, choice: string): Promise<string | null> => {
-      const target = decisions.find((d) => d.id === decisionId);
-      if (!target || target.resolved) return null;
-
-      // Forward decision resolution to fugue.core.decisions via backend POST command.
-      if (streamStatus === "live") {
-        try {
-          const res = await fetch(`/api/decisions/${encodeURIComponent(decisionId)}/resolve`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              choice,
-              expected_head_sha: target.headSha ?? null,
-              actor: "developer",
-            }),
-          });
-          if (res.ok) {
-            const payload = (await res.json()) as {
-              decision: CoreDecisionPayload;
-              declined: boolean;
-              seq?: number;
-            };
-            if (typeof payload.seq === "number") {
-              setLastEventSeq((prev) => Math.max(prev, payload.seq ?? prev));
-            }
-            const mapped = mapCoreDecision(payload.decision);
-            applyDecisionOutcome(mapped, payload.declined);
-            speakAlert(
-              `Recorded decision for ticket ${mapped.ticketNumber}: ${mapped.resolution ?? choice}`,
-            );
-            return null;
-          }
-          if (res.status === 400 || res.status === 409) {
-            const err = (await res.json().catch(() => ({}))) as { detail?: string };
-            return err.detail ?? "Decision rejected by core policy.";
-          }
-        } catch {
-          // Fall through to local preview update when backend is unavailable
-        }
-      }
-
-      const matched = target.options.find((o) => o.id === choice || o.label === choice);
-      const label = matched?.label ?? choice;
-      const updated: DecisionItem = { ...target, resolved: true, resolution: label };
-      applyDecisionOutcome(updated, false);
-      speakAlert(`Recorded decision for ticket ${target.ticketNumber}: ${label}`);
-      return null;
-    },
-    [decisions, streamStatus, applyDecisionOutcome, speakAlert],
-  );
-
-  const stopRun = useCallback(
-    (runId: string) => {
-      if (streamStatus === "live") {
-        void fetch(`/api/sessions/${encodeURIComponent(runId)}/stop`, { method: "POST" }).catch(
-          () => {},
-        );
-      }
-      setRuns((prev) =>
-        prev.map((r) => {
-          if (r.id !== runId) return r;
-          return {
-            ...r,
-            overallStatus: "stopped",
-            stages: r.stages.map((s) =>
-              s.status === "running" || s.status === "waiting"
-                ? { ...s, status: "failed", currentStep: "Stopped by developer" }
-                : s,
-            ),
-          };
-        }),
-      );
-      setTasks((prev) => prev.filter((t) => t.runId !== runId));
-      setDecisions((prev) =>
-        prev.map((d) =>
-          d.runId === runId && !d.resolved
-            ? { ...d, resolved: true, resolution: "Stopped by developer" }
-            : d,
-        ),
-      );
-      speakAlert(`Stopped run ${runId}.`);
-    },
-    [streamStatus, speakAlert],
-  );
-
-  const stopAllRuns = useCallback(() => {
-    if (streamStatus === "live") {
-      void fetch("/api/decisions/stop-all", { method: "POST" }).catch(() => {});
+  const refreshTelemetry = useCallback(async () => {
+    try {
+      const [tel, hist] = await Promise.all([
+        api.getTelemetrySummary(),
+        api.listHistoricalRuns(),
+      ]);
+      setTelemetry(tel);
+      setHistoricalRuns(hist);
+    } catch {
+      // Keep prior telemetry on transient errors
     }
-    setRuns((prev) =>
-      prev.map((r) =>
-        r.overallStatus === "running" || r.overallStatus === "waiting"
-          ? {
-              ...r,
-              overallStatus: "stopped",
-              stages: r.stages.map((s) =>
-                s.status === "running" || s.status === "waiting"
-                  ? { ...s, status: "failed", currentStep: "Stopped by developer" }
-                  : s,
-              ),
-            }
-          : r,
-      ),
-    );
-    setTasks([]);
-    speakAlert("All active runs halted.");
-  }, [streamStatus, speakAlert]);
-
-  const addReviewComment = useCallback(
-    (runId: string, file: string, line: number, body: string) => {
-      const trimmed = body.trim();
-      if (!trimmed) return;
-      const now = new Date();
-      const stamp = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-      setRuns((prev) =>
-        prev.map((r) =>
-          r.id === runId
-            ? {
-                ...r,
-                inlineComments: [
-                  ...r.inlineComments,
-                  {
-                    id: `ic-${Date.now()}`,
-                    file,
-                    line,
-                    author: "developer",
-                    body: trimmed,
-                    routedToImplementer: true,
-                    createdAt: stamp,
-                  },
-                ],
-              }
-            : r,
-        ),
-      );
-    },
-    [],
-  );
-
-  const routeFindingToImplementer = useCallback((runId: string, findingId: string) => {
-    setRuns((prev) =>
-      prev.map((r) =>
-        r.id === runId
-          ? {
-              ...r,
-              findings: r.findings.map((f) =>
-                f.id === findingId ? { ...f, status: "sent_to_implementer" } : f,
-              ),
-            }
-          : r,
-      ),
-    );
   }, []);
 
-  const launchMockRun = useCallback(
-    (repo: string, ticketNumber: number, title: string, size: TicketSize): MockRun => {
-      const id = `run-${ticketNumber}-${Date.now().toString(36).slice(-3)}`;
-      const stages: MockRun["stages"] =
-        size === "M"
-          ? [
-              { id: "load", label: "Load", status: "done", durationSec: 2, currentStep: "Loaded work item", role: "engine", dependsOn: [] },
-              { id: "validate", label: "Validate", status: "done", durationSec: 1, currentStep: "M analysis required", role: "engine", dependsOn: ["load"] },
-              { id: "analyse", label: "Analyse", status: "running", durationSec: 12, currentStep: "Drafting architecture options", role: "analyst", tokensIn: 8400, tokensOut: 1900, dependsOn: ["validate"] },
-              { id: "select", label: "Select", status: "pending", durationSec: 0, currentStep: "Developer selection", role: "analyst", dependsOn: ["analyse"] },
-              { id: "prepare", label: "Prepare", status: "pending", durationSec: 0, currentStep: "Create branch & worktree", role: "engine", dependsOn: ["select"] },
-            ]
-          : [
-              { id: "load", label: "Load", status: "done", durationSec: 1, currentStep: "Loaded work item", role: "engine", dependsOn: [] },
-              { id: "prepare", label: "Prepare", status: "done", durationSec: 4, currentStep: "Worktree prepared", role: "engine", dependsOn: ["load"] },
-              { id: "implement", label: "Implement", status: "running", durationSec: 9, currentStep: "Editing scoped files", role: "implementer", tokensIn: 6200, tokensOut: 1400, dependsOn: ["prepare"] },
-              { id: "verify", label: "Verify", status: "pending", durationSec: 0, currentStep: "Run checks", role: "engine", dependsOn: ["implement"] },
-              { id: "review", label: "Review", status: "pending", durationSec: 0, currentStep: "Independent review", role: "reviewer", dependsOn: ["verify"] },
-              { id: "merge", label: "Merge", status: "pending", durationSec: 0, currentStep: "Head SHA approval", role: "engine", dependsOn: ["review"] },
-            ];
-      const activeStage: StageName = size === "M" ? "analyse" : "implement";
-      const created: MockRun = {
-        id,
-        repo,
-        ticketNumber,
-        ticketTitle: title || `Simulated ${size} work item #${ticketNumber}`,
-        issueType: size === "M" ? "Feature" : "Task",
-        size,
-        ticketStatus: size === "M" ? "S1: In Analysis" : "S4: In Implementation",
-        overallStatus: "running",
-        branch: `${size === "M" ? "feature" : "task"}/${ticketNumber}-sim`,
-        worktree: `.worktrees/${size === "M" ? "feature" : "task"}/${ticketNumber}-sim`,
-        stages,
-        timeline: [
-          { id: `${id}-t1`, stage: "load", label: "load", status: "done", startMin: 7.5, durationMin: 0.3 },
-          { id: `${id}-t2`, stage: activeStage, label: `${activeStage} (running)`, status: "running", startMin: 7.8, durationMin: 1.6 },
-        ],
-        findings: [],
-        diffFile: "src/fugue/core/example.py",
-        diffLines: [{ oldLine: 1, newLine: 1, kind: "context", text: "# Simulated run in progress…" }],
-        inlineComments: [],
-        transcripts: [],
-      };
-      setRuns((prev) => [created, ...prev]);
-      setTasks((prev) => [
-        {
-          id: `agent-${id}`,
-          runId: id,
-          repo,
-          ticketNumber,
-          role: size === "M" ? "analyst" : "implementer",
-          stage: activeStage,
-          currentStep: size === "M" ? "Drafting architecture options" : "Editing scoped files",
-          status: "running",
-          startedOffsetSec: 5,
-        },
-        ...prev,
+  const refreshAll = useCallback(async () => {
+    setError(null);
+    try {
+      const [sessRes, decRes, qRes, wsRes, viewerRes] = await Promise.all([
+        api.listSessions(),
+        api.listDecisions(),
+        api.listQuestions(false),
+        api.listWorkspaces(),
+        api.getViewer().catch(() => null),
       ]);
+      setSessions(sessRes);
+      setCoreDecisions(decRes.decisions);
+      setLastEventSeq((prev) => Math.max(prev, decRes.latest_seq));
+      setQuestions(qRes);
+      setWorkspaces(wsRes);
+      setViewer(viewerRes);
+      void refreshTelemetry();
+
+      if (viewerRes?.connected) {
+        setGithubError(null);
+        try {
+          const ticketList = await api.listTickets();
+          setTickets(ticketList);
+        } catch (err) {
+          setGithubError(err instanceof Error ? err.message : "Failed to load GitHub work items");
+        }
+      } else {
+        setTickets([]);
+        setGithubError(
+          viewerRes?.error ||
+            "GitHub not connected. Set GITHUB_TOKEN or authenticate with `gh auth login`.",
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to reach the local Fugue backend on 127.0.0.1.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [refreshTelemetry]);
+
+  // Initial load + persisted SSE stream subscription with native Last-Event-ID resume.
+  useEffect(() => {
+    let cancelled = false;
+    let source: EventSource | null = null;
+
+    void refreshAll().then(() => {
+      if (cancelled || typeof EventSource === "undefined") return;
+      source = new EventSource("/api/events/global");
+      source.onopen = () => {
+        if (!cancelled) setStreamStatus("live");
+      };
+      source.onerror = () => {
+        if (!cancelled) setStreamStatus("offline");
+      };
+
+      const trackSeq = (ev: MessageEvent<string>) => {
+        const parsedId = Number.parseInt(ev.lastEventId || "", 10);
+        if (Number.isFinite(parsedId) && parsedId > 0) {
+          setLastEventSeq((prev) => Math.max(prev, parsedId));
+        }
+      };
+
+      const upsertSession = (session: SessionSummary) => {
+        setSessions((prev) => {
+          const exists = prev.some((s) => s.id === session.id);
+          return exists
+            ? prev.map((s) => (s.id === session.id ? session : s))
+            : [session, ...prev];
+        });
+      };
+
+      source.addEventListener("session_created", (ev) => {
+        const msg = ev as MessageEvent<string>;
+        trackSeq(msg);
+        try {
+          const data = JSON.parse(msg.data) as { session?: SessionSummary };
+          if (data.session) upsertSession(data.session);
+          void refreshTelemetry();
+        } catch {
+          // ignore
+        }
+      });
+
+      source.addEventListener("session_updated", (ev) => {
+        const msg = ev as MessageEvent<string>;
+        trackSeq(msg);
+        try {
+          const data = JSON.parse(msg.data) as { session?: SessionSummary };
+          if (data.session) upsertSession(data.session);
+          void refreshTelemetry();
+        } catch {
+          // ignore
+        }
+      });
+
+      source.addEventListener("session_deleted", (ev) => {
+        const msg = ev as MessageEvent<string>;
+        trackSeq(msg);
+        try {
+          const data = JSON.parse(msg.data) as { session_id?: string };
+          if (data.session_id) {
+            setSessions((prev) => prev.filter((s) => s.id !== data.session_id));
+          }
+          void refreshTelemetry();
+        } catch {
+          // ignore
+        }
+      });
+
+      source.addEventListener("question_pending", (ev) => {
+        const msg = ev as MessageEvent<string>;
+        trackSeq(msg);
+        try {
+          const data = JSON.parse(msg.data) as {
+            question?: PendingQuestionRecord;
+            session?: SessionSummary;
+          };
+          if (data.session) upsertSession(data.session);
+          if (data.question) {
+            const q = data.question;
+            setQuestions((prev) => {
+              const exists = prev.some((item) => item.question_id === q.question_id);
+              return exists
+                ? prev.map((item) => (item.question_id === q.question_id ? q : item))
+                : [q, ...prev];
+            });
+            speakAlert(`Decision needed: ${q.text}`);
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      source.addEventListener("question_resolved", (ev) => {
+        const msg = ev as MessageEvent<string>;
+        trackSeq(msg);
+        try {
+          const data = JSON.parse(msg.data) as {
+            question_id?: string;
+            session?: SessionSummary;
+          };
+          if (data.session) upsertSession(data.session);
+          if (data.question_id) {
+            setQuestions((prev) =>
+              prev.map((q) =>
+                q.question_id === data.question_id ? { ...q, resolved: true } : q,
+              ),
+            );
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      source.addEventListener("decision_created", (ev) => {
+        const msg = ev as MessageEvent<string>;
+        trackSeq(msg);
+        try {
+          const data = JSON.parse(msg.data) as { decision?: CoreDecisionRecord };
+          if (data.decision) {
+            const d = data.decision;
+            setCoreDecisions((prev) => {
+              const exists = prev.some((item) => item.id === d.id);
+              return exists ? prev.map((item) => (item.id === d.id ? d : item)) : [d, ...prev];
+            });
+            speakAlert(`Decision needed: ${d.prompt}`);
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      source.addEventListener("decision_resolved", (ev) => {
+        const msg = ev as MessageEvent<string>;
+        trackSeq(msg);
+        try {
+          const data = JSON.parse(msg.data) as { decision?: CoreDecisionRecord };
+          if (data.decision) {
+            const d = data.decision;
+            setCoreDecisions((prev) =>
+              prev.map((item) => (item.id === d.id ? d : item)),
+            );
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      source.addEventListener("runs_stopped", (ev) => {
+        const msg = ev as MessageEvent<string>;
+        trackSeq(msg);
+        void refreshAll();
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      source?.close();
+    };
+  }, [refreshAll, refreshTelemetry, speakAlert]);
+
+  const decisions = useMemo<InboxDecision[]>(() => {
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    const mappedCore = coreDecisions.map(mapCoreDecision);
+    const mappedQuestions = questions.map((q) => mapPendingQuestion(q, byId));
+    return [...mappedCore, ...mappedQuestions];
+  }, [coreDecisions, questions, sessions]);
+
+  const setTheme = useCallback((next: ThemeId) => {
+    setThemeState(next);
+  }, []);
+
+  const scanWorkspaces = useCallback(async () => {
+    await api.scanWorkspaces();
+    await refreshAll();
+  }, [refreshAll]);
+
+  const launchSession = useCallback(
+    async (payload: LaunchSessionPayload): Promise<SessionSummary> => {
+      const created = await api.launchSession(payload);
+      setSessions((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+      void refreshTelemetry();
       return created;
     },
-    [],
+    [refreshTelemetry],
   );
+
+  const resolveDecision = useCallback(
+    async (
+      item: InboxDecision,
+      choice: string,
+      typedMessage = false,
+    ): Promise<string | null> => {
+      try {
+        if (item.source === "decision") {
+          const res = await api.resolveDecision(item.id, choice, item.headSha);
+          setCoreDecisions((prev) =>
+            prev.map((d) => (d.id === res.decision.id ? res.decision : d)),
+          );
+          setLastEventSeq((prev) => Math.max(prev, res.seq));
+          speakAlert(`Recorded decision for ticket ${item.ticketNumber}.`);
+          return null;
+        }
+        await api.answerQuestion(item.sessionId, item.id, [choice], typedMessage);
+        setQuestions((prev) =>
+          prev.map((q) =>
+            q.question_id === item.id
+              ? { ...q, resolved: true, answer_payload: { values: [choice] } }
+              : q,
+          ),
+        );
+        speakAlert(`Answered prompt for ticket ${item.ticketNumber}.`);
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : "Failed to submit decision.";
+      }
+    },
+    [speakAlert],
+  );
+
+  const stopSession = useCallback(
+    async (sessionId: string) => {
+      const updated = await api.stopSession(sessionId);
+      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      void refreshTelemetry();
+      speakAlert("Session stopped.");
+    },
+    [refreshTelemetry, speakAlert],
+  );
+
+  const stopAllRuns = useCallback(async () => {
+    await api.stopAllRuns();
+    await refreshAll();
+    speakAlert("All active runs halted.");
+  }, [refreshAll, speakAlert]);
 
   return (
     <OrchestratorContext.Provider
       value={{
-        runs,
+        sessions,
         decisions,
-        tasks,
+        workspaces,
+        tickets,
+        viewer,
+        telemetry,
+        historicalRuns,
+        loading,
+        error,
+        githubError,
         tickSec,
         theme,
         voiceAlerts,
@@ -509,12 +511,12 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
         lastEventSeq,
         setTheme,
         setVoiceAlerts,
+        refreshAll,
+        scanWorkspaces,
+        launchSession,
         resolveDecision,
-        stopRun,
+        stopSession,
         stopAllRuns,
-        addReviewComment,
-        routeFindingToImplementer,
-        launchMockRun,
       }}
     >
       {children}

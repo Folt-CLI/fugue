@@ -40,6 +40,7 @@ from backend.models import (
 from backend.orchestrator import OrchestratorService
 from backend.security import LOCALHOST_ORIGIN_REGEX, enforce_localhost_origin
 from backend.session_manager import SessionManager
+from backend.telemetry import build_telemetry_summary, read_session_diff
 from backend.voice import SpeechToTextService, VoiceService
 from fugue.configfiles import ConfigFiles, Scope
 from fugue.core.decisions import (
@@ -64,6 +65,12 @@ class SpeakRequest(BaseModel):
     voice: str = ""
     rate: float = 1.04
     pitch: float = 0.95
+
+
+class ReviewCommentRequest(BaseModel):
+    file: str = Field(min_length=1)
+    line: int = Field(ge=1)
+    body: str = Field(min_length=1)
 
 
 @dataclass
@@ -392,6 +399,54 @@ def create_app(
         limit: int = Query(default=100, ge=1, le=500),
     ) -> dict[str, Any]:
         return await sessions.read_agent_log(session_id, agent, offset=offset, limit=limit)
+
+    @app.get("/api/sessions/{session_id}/diff")
+    async def get_session_diff(session_id: str) -> dict[str, Any]:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        events = await store.list_events(session_id, limit=1000)
+        return await read_session_diff(session, events)
+
+    @app.post("/api/sessions/{session_id}/review-comments")
+    async def add_session_review_comment(
+        session_id: str, body: ReviewCommentRequest
+    ) -> dict[str, Any]:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        routed = False
+        with suppress(FugueError):
+            await sessions.send_thread_message(
+                session_id,
+                thread_name="implementer",
+                text=f"Review comment on {body.file}:{body.line}: {body.body}",
+            )
+            routed = True
+        comment_payload = {
+            "id": f"rc-{session_id[:6]}-{body.line}",
+            "file": body.file,
+            "line": body.line,
+            "author": "developer",
+            "body": body.body,
+            "routed_to_implementer": routed,
+        }
+        ev = await store.append_event(session_id, "review_comment", comment_payload)
+        comment_payload["id"] = f"rc-{ev.seq}"
+        comment_payload["created_at"] = ev.created_at
+        stream_rec = await bus.publish(
+            f"session:{session_id}",
+            {"type": "review_comment", "session_id": session_id, "comment": comment_payload},
+        )
+        return {"comment": comment_payload, "routed_to_implementer": routed, "seq": stream_rec.seq}
+
+    @app.get("/api/telemetry/summary")
+    async def get_telemetry_summary(limit: int = Query(default=40, ge=1, le=100)) -> dict[str, Any]:
+        recent_sessions = await store.list_sessions(limit=limit)
+        events_by_session: dict[str, list[Any]] = {}
+        for s in recent_sessions:
+            events_by_session[s.id] = await store.list_events(s.id, limit=1000)
+        return build_telemetry_summary(recent_sessions, events_by_session)
 
     @app.post("/api/sessions/{session_id}/questions/{question_id}/answer")
     async def answer_session_question(

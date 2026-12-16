@@ -19,7 +19,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { AlertTriangle, CheckCircle2, Circle, Loader2, RotateCcw, XCircle } from "lucide-react";
-import type { StageNodeData } from "../data/mockOrchestrator";
+import type { StageNodeData } from "../types/orchestrator";
 
 const NODE_WIDTH = 174;
 const NODE_HEIGHT = 94;

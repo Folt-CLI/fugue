@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Inbox, OctagonX } from "lucide-react";
-import type { DecisionKind } from "../data/mockOrchestrator";
+import type { DecisionKind } from "../types/orchestrator";
 import { useOrchestrator } from "../state/OrchestratorContext";
 import { DecisionCard } from "../components/DecisionCard";
 
@@ -13,7 +13,7 @@ const FILTERS: Array<{ id: "all" | DecisionKind; label: string }> = [
 ];
 
 export function DecisionInboxView() {
-  const { decisions, runs, stopAllRuns } = useOrchestrator();
+  const { decisions, sessions, loading, error, stopAllRuns } = useOrchestrator();
   const [kindFilter, setKindFilter] = useState<"all" | DecisionKind>("all");
   const [showResolved, setShowResolved] = useState(false);
 
@@ -22,8 +22,8 @@ export function DecisionInboxView() {
   const visible = (showResolved ? decisions : openDecisions).filter(
     (d) => kindFilter === "all" || d.kind === kindFilter,
   );
-  const activeRunCount = runs.filter(
-    (r) => r.overallStatus === "running" || r.overallStatus === "waiting",
+  const activeRunCount = sessions.filter((s) =>
+    ["queued", "running", "waiting", "held"].includes(s.status),
   ).length;
 
   return (
@@ -42,13 +42,15 @@ export function DecisionInboxView() {
             className={`btn sm ${showResolved ? "primary" : ""}`}
             onClick={() => setShowResolved((v) => !v)}
           >
-            {showResolved ? `Showing All (${decisions.length})` : `Show Resolved (${resolvedDecisions.length})`}
+            {showResolved
+              ? `Showing All (${decisions.length})`
+              : `Show Resolved (${resolvedDecisions.length})`}
           </button>
           <button
             type="button"
             className="btn stop sm"
             disabled={activeRunCount === 0}
-            onClick={stopAllRuns}
+            onClick={() => void stopAllRuns()}
           >
             <OctagonX size={12} /> Stop All Runs ({activeRunCount})
           </button>
@@ -63,6 +65,7 @@ export function DecisionInboxView() {
           borderBottom: "1px solid var(--border-subtle)",
           background: "var(--bg-elevated)",
           flexWrap: "wrap",
+          gap: 8,
         }}
       >
         <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
@@ -86,10 +89,34 @@ export function DecisionInboxView() {
       </div>
 
       <div className="panel-body">
-        {visible.length === 0 ? (
-          <div className="card mono muted" style={{ padding: 24, textAlign: "center" }}>
-            No pending decisions in this filter. Select any work item in the left rail to inspect its
-            live workflow graph.
+        {error && (
+          <div
+            className="card"
+            style={{
+              marginBottom: 12,
+              borderLeft: "3px solid var(--state-failed)",
+              color: "var(--state-failed)",
+              fontSize: 13,
+            }}
+          >
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="card muted" style={{ padding: 24, textAlign: "center" }}>
+            Loading decisions from local SQLite store…
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="card muted" style={{ padding: 28, textAlign: "center" }}>
+            <div style={{ fontWeight: 600, color: "var(--text-primary)", marginBottom: 6 }}>
+              No pending decisions
+            </div>
+            <div style={{ fontSize: 13 }}>
+              Questions, solution selections, head-SHA merge approvals, and permission prompts from
+              your running sessions appear here automatically via SSE. Click any GitHub work item in
+              the left rail or press <strong>+ Run</strong> to start a flow.
+            </div>
           </div>
         ) : (
           <div
@@ -100,7 +127,7 @@ export function DecisionInboxView() {
             }}
           >
             {visible.map((item) => (
-              <DecisionCard key={item.id} item={item} />
+              <DecisionCard key={`${item.source}-${item.id}`} item={item} />
             ))}
           </div>
         )}

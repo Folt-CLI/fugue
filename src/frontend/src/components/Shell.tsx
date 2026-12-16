@@ -7,6 +7,7 @@ import {
   Inbox,
   Moon,
   OctagonX,
+  RefreshCw,
   Sun,
   Volume2,
   VolumeX,
@@ -18,23 +19,24 @@ import { TaskTray } from "./TaskTray";
 
 export function Shell({ children }: { children: ReactNode }) {
   const {
-    runs,
+    sessions,
     decisions,
+    viewer,
     theme,
     setTheme,
     voiceAlerts,
     setVoiceAlerts,
     stopAllRuns,
+    refreshAll,
     streamStatus,
     lastEventSeq,
   } = useOrchestrator();
   const location = useLocation();
   const pendingCount = decisions.filter((d) => !d.resolved).length;
-  const activeCount = runs.filter(
-    (r) => r.overallStatus === "running" || r.overallStatus === "waiting",
+  const activeCount = sessions.filter((s) =>
+    ["queued", "running", "waiting", "held"].includes(s.status),
   ).length;
-  const defaultRunId = runs[0]?.id ?? "run-402";
-  // When already viewing the full-page Decision Inbox at "/", hide the duplicate right rail.
+  const defaultRunId = sessions[0]?.id;
   const isHomeInbox = location.pathname === "/";
 
   return (
@@ -45,7 +47,10 @@ export function Shell({ children }: { children: ReactNode }) {
           <span className="orch-brand-meta">
             {streamStatus === "live"
               ? `SSE Live · seq #${lastEventSeq}`
-              : "Personal Orchestrator"}
+              : streamStatus === "connecting"
+                ? "Connecting to backend…"
+                : "Backend offline"}
+            {viewer?.connected ? ` · @${viewer.login}` : ""}
           </span>
         </Link>
 
@@ -55,31 +60,31 @@ export function Shell({ children }: { children: ReactNode }) {
             end
             className={({ isActive }) => `orch-nav-link ${isActive ? "active" : ""}`}
           >
-            <Inbox size={13} />
+            <Inbox size={14} />
             Decision Inbox
             {pendingCount > 0 && <span className="orch-nav-count">{pendingCount}</span>}
           </NavLink>
           <NavLink
-            to={`/runs/${defaultRunId}`}
+            to={defaultRunId ? `/runs/${defaultRunId}` : "/runs/none"}
             className={() =>
               `orch-nav-link ${location.pathname.startsWith("/runs/") ? "active" : ""}`
             }
           >
-            <GitFork size={13} />
+            <GitFork size={14} />
             Workflow Graph
           </NavLink>
           <NavLink
             to="/timeline"
             className={({ isActive }) => `orch-nav-link ${isActive ? "active" : ""}`}
           >
-            <Clock3 size={13} />
+            <Clock3 size={14} />
             Execution Timeline
           </NavLink>
           <NavLink
             to="/usage"
             className={({ isActive }) => `orch-nav-link ${isActive ? "active" : ""}`}
           >
-            <BarChart3 size={13} />
+            <BarChart3 size={14} />
             Usage
           </NavLink>
         </nav>
@@ -87,12 +92,21 @@ export function Shell({ children }: { children: ReactNode }) {
         <div className="row" style={{ gap: 8 }}>
           <button
             type="button"
+            className="btn ghost sm"
+            onClick={() => void refreshAll()}
+            title="Refresh sessions, workspaces, and GitHub work items"
+          >
+            <RefreshCw size={13} />
+          </button>
+
+          <button
+            type="button"
             className="btn stop sm"
             disabled={activeCount === 0}
-            onClick={stopAllRuns}
-            title="Always-available emergency stop for all running agents"
+            onClick={() => void stopAllRuns()}
+            title="Always-available stop control for all active runs"
           >
-            <OctagonX size={12} /> Stop ({activeCount})
+            <OctagonX size={13} /> Stop ({activeCount})
           </button>
 
           <button
@@ -101,17 +115,19 @@ export function Shell({ children }: { children: ReactNode }) {
             onClick={() => setVoiceAlerts(!voiceAlerts)}
             title="Toggle spoken attention alerts via local voice service"
           >
-            {voiceAlerts ? <Volume2 size={12} /> : <VolumeX size={12} />}
+            {voiceAlerts ? <Volume2 size={13} /> : <VolumeX size={13} />}
             {voiceAlerts ? "Alerts On" : "Alerts Off"}
           </button>
 
           <button
             type="button"
             className="btn sm"
-            onClick={() => setTheme(theme === "bojan-obsidian" ? "bojan-daylight" : "bojan-obsidian")}
+            onClick={() =>
+              setTheme(theme === "bojan-obsidian" ? "bojan-daylight" : "bojan-obsidian")
+            }
             title="Toggle dark / daylight theme"
           >
-            {theme === "bojan-obsidian" ? <Sun size={12} /> : <Moon size={12} />}
+            {theme === "bojan-obsidian" ? <Sun size={13} /> : <Moon size={13} />}
             {theme === "bojan-obsidian" ? "Daylight" : "Dark"}
           </button>
         </div>

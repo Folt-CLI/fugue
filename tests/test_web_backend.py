@@ -394,3 +394,47 @@ def test_event_bus_sse_deduplicates_without_gap(tmp_path: Path) -> None:
 
     frames = asyncio.run(_run())
     assert len(frames) == 2
+
+
+def test_telemetry_summary_and_session_review_comments(tmp_path: Path) -> None:
+    with _make_client(tmp_path) as client:
+        launch = client.post(
+            "/api/sessions",
+            json={
+                "kind": "unit",
+                "repo": "Folt-CLI/fugue",
+                "ticket_number": 430,
+                "auto": True,
+                "simulation": True,
+            },
+        )
+        assert launch.status_code == 200
+        sid = launch.json()["session"]["id"]
+
+        # Wait briefly for step events to accumulate
+        deadline = time.monotonic() + 6.0
+        summary: dict[str, object] = {}
+        while time.monotonic() < deadline:
+            summary = client.get("/api/telemetry/summary").json()
+            lanes = summary.get("timeline_lanes", [])
+            if isinstance(lanes, list) and lanes and lanes[0].get("spans"):
+                break
+            time.sleep(0.1)
+
+        assert summary["timeline_lanes"]
+        assert summary["usage_rows"]
+        assert "totals" in summary
+
+        # Post a real inline review comment and verify it appears in /diff
+        comment_res = client.post(
+            f"/api/sessions/{sid}/review-comments",
+            json={"file": "src/backend/app.py", "line": 42, "body": "Check error status code"},
+        )
+        assert comment_res.status_code == 200
+        assert comment_res.json()["comment"]["line"] == 42
+
+        diff_res = client.get(f"/api/sessions/{sid}/diff")
+        assert diff_res.status_code == 200
+        comments = diff_res.json()["comments"]
+        assert len(comments) == 1
+        assert comments[0]["body"] == "Check error status code"

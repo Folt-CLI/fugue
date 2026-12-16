@@ -10,13 +10,14 @@ import {
   HelpCircle,
   Layers,
   OctagonX,
+  Send,
   ShieldAlert,
   X,
 } from "lucide-react";
-import type { DecisionItem } from "../data/mockOrchestrator";
+import type { InboxDecision } from "../types/orchestrator";
 import { useOrchestrator } from "../state/OrchestratorContext";
 
-const KIND_META: Record<DecisionItem["kind"], { label: string; icon: typeof HelpCircle }> = {
+const KIND_META: Record<InboxDecision["kind"], { label: string; icon: typeof HelpCircle }> = {
   question: { label: "Question", icon: HelpCircle },
   solution_selection: { label: "Solution Selection", icon: Layers },
   merge_approval: { label: "Merge Approval", icon: GitPullRequest },
@@ -27,13 +28,16 @@ export function DecisionCard({
   item,
   compact = false,
 }: {
-  item: DecisionItem;
+  item: InboxDecision;
   compact?: boolean;
 }) {
-  const { resolveDecision, stopRun } = useOrchestrator();
+  const { resolveDecision, stopSession } = useOrchestrator();
   const [searchParams, setSearchParams] = useSearchParams();
   const [open, setOpen] = useState(() => searchParams.get("decision") === item.id);
   const [policyError, setPolicyError] = useState<string | null>(null);
+  const [freeText, setFreeText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
   const meta = KIND_META[item.kind];
   const Icon = meta.icon;
   const shortRepo = item.repo.split("/")[1] ?? item.repo;
@@ -53,18 +57,24 @@ export function DecisionCard({
     }
   };
 
-  const handleResolve = async (choice: string) => {
+  const handleResolve = async (choice: string, typedMessage = false) => {
     setPolicyError(null);
-    const err = await resolveDecision(item.id, choice);
-    if (err) {
-      setPolicyError(err);
-      return;
+    setSubmitting(true);
+    try {
+      const err = await resolveDecision(item, choice, typedMessage);
+      if (err) {
+        setPolicyError(err);
+        return;
+      }
+      setFreeText("");
+      handleOpenChange(false);
+    } finally {
+      setSubmitting(false);
     }
-    handleOpenChange(false);
   };
 
-  const handleStop = () => {
-    stopRun(item.runId);
+  const handleStop = async () => {
+    await stopSession(item.sessionId);
     handleOpenChange(false);
   };
 
@@ -83,17 +93,15 @@ export function DecisionCard({
             </span>
             <span className="row mono muted" style={{ fontSize: 11.5, gap: 6 }}>
               <span style={{ color: "var(--state-running)", fontWeight: 500 }}>
-                {shortRepo}#{item.ticketNumber}
+                {shortRepo}
+                {item.ticketNumber > 0 ? `#${item.ticketNumber}` : ""}
               </span>
-              <span>· {item.createdAt}</span>
+              {item.createdAt && <span>· {item.createdAt}</span>}
             </span>
           </div>
 
           {/* Row 2: Crisp 1-2 line prompt */}
-          <div
-            className="decision-card-prompt"
-            style={{ fontSize: compact ? 13 : 14 }}
-          >
+          <div className="decision-card-prompt" style={{ fontSize: compact ? 13 : 14 }}>
             {item.prompt}
           </div>
 
@@ -102,7 +110,7 @@ export function DecisionCard({
             {item.resolved ? (
               <span className="row" style={{ fontSize: 12, color: "var(--state-done)", gap: 5 }}>
                 <CheckCircle2 size={13} />
-                <span className="truncate">{item.resolution}</span>
+                <span className="truncate">{item.resolution || "Resolved"}</span>
               </span>
             ) : item.kind === "merge_approval" && item.headSha ? (
               <span className="row" style={{ gap: 6, minWidth: 0 }}>
@@ -118,7 +126,9 @@ export function DecisionCard({
               </span>
             ) : (
               <span className="muted truncate" style={{ fontSize: 12 }}>
-                {item.options.length} choices · {item.askedBy}
+                {item.options.length > 0
+                  ? `${item.options.length} choices · ${item.askedBy}`
+                  : `Response needed · ${item.askedBy}`}
               </span>
             )}
 
@@ -133,7 +143,6 @@ export function DecisionCard({
       <Dialog.Portal>
         <Dialog.Overlay className="rx-dialog-overlay" />
         <Dialog.Content className="rx-dialog-content decision-modal">
-          {/* Header */}
           <div className="panel-header">
             <div className="row" style={{ gap: 8 }}>
               <span className={`badge ${item.resolved ? "done" : "waiting"}`}>
@@ -141,7 +150,7 @@ export function DecisionCard({
                 {meta.label}
               </span>
               <Link
-                to={`/runs/${item.runId}`}
+                to={`/runs/${item.sessionId}`}
                 onClick={() => handleOpenChange(false)}
                 className="row mono"
                 style={{
@@ -151,7 +160,8 @@ export function DecisionCard({
                   gap: 4,
                 }}
               >
-                {item.repo}#{item.ticketNumber}
+                {item.repo}
+                {item.ticketNumber > 0 ? `#${item.ticketNumber}` : ""}
                 <ExternalLink size={12} />
               </Link>
             </div>
@@ -162,18 +172,26 @@ export function DecisionCard({
             </Dialog.Close>
           </div>
 
-          {/* Body */}
           <div className="panel-body col" style={{ gap: 16 }}>
             <div className="col" style={{ gap: 6 }}>
               <Dialog.Title style={{ margin: 0, fontSize: 17, fontWeight: 600, lineHeight: 1.35 }}>
                 {item.prompt}
               </Dialog.Title>
-              <Dialog.Description className="secondary" style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55 }}>
-                {item.summary}
-              </Dialog.Description>
+              {item.summary && (
+                <Dialog.Description
+                  className="secondary"
+                  style={{
+                    margin: 0,
+                    fontSize: 13.5,
+                    lineHeight: 1.55,
+                    whiteSpace: "pre-wrap",
+                  }}
+                >
+                  {item.summary}
+                </Dialog.Description>
+              )}
             </div>
 
-            {/* Merge Approval SHA-binding verification box */}
             {item.kind === "merge_approval" && item.headSha && (
               <div className="decision-sha-box col" style={{ gap: 8 }}>
                 <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
@@ -190,7 +208,9 @@ export function DecisionCard({
                   </div>
                 )}
                 <div className="muted" style={{ fontSize: 12 }}>
-                  Merge approval binds strictly to head commit <span className="mono">{item.headSha}</span>. Any new commit invalidates this approval.
+                  Merge approval binds strictly to head commit{" "}
+                  <span className="mono">{item.headSha}</span>. Any new commit invalidates this
+                  approval.
                 </div>
               </div>
             )}
@@ -208,7 +228,6 @@ export function DecisionCard({
               </div>
             )}
 
-            {/* Resolution or Selectable Options */}
             {item.resolved ? (
               <div
                 className="card row"
@@ -221,53 +240,86 @@ export function DecisionCard({
                 }}
               >
                 <CheckCircle2 size={16} />
-                <span>Recorded decision: {item.resolution}</span>
+                <span>Recorded decision: {item.resolution || "Resolved"}</span>
               </div>
             ) : (
-              <div className="col" style={{ gap: 8 }}>
-                <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
-                  Choose an action
-                </div>
-                {item.options.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={`decision-option ${
-                      opt.recommended
-                        ? item.kind === "merge_approval"
-                          ? "approve"
-                          : "recommended"
-                        : ""
-                    }`}
-                    onClick={() => void handleResolve(opt.id)}
-                  >
-                    <div className="between" style={{ width: "100%", gap: 8 }}>
-                      <span className="decision-option-title">{opt.label}</span>
-                      {opt.recommended && (
-                        <span
-                          className={`badge ${
-                            item.kind === "merge_approval" ? "done" : "running"
-                          }`}
-                        >
-                          Recommended
-                        </span>
-                      )}
+              <div className="col" style={{ gap: 10 }}>
+                {item.options.length > 0 && (
+                  <div className="col" style={{ gap: 8 }}>
+                    <div className="muted" style={{ fontSize: 12, fontWeight: 600 }}>
+                      Choose an action
                     </div>
-                    {opt.detail && <div className="decision-option-detail">{opt.detail}</div>}
-                  </button>
-                ))}
+                    {item.options.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={submitting}
+                        className={`decision-option ${
+                          opt.recommended
+                            ? item.kind === "merge_approval"
+                              ? "approve"
+                              : "recommended"
+                            : ""
+                        }`}
+                        onClick={() => void handleResolve(opt.id)}
+                      >
+                        <div className="between" style={{ width: "100%", gap: 8 }}>
+                          <span className="decision-option-title">{opt.label}</span>
+                          {opt.recommended && (
+                            <span
+                              className={`badge ${
+                                item.kind === "merge_approval" ? "done" : "running"
+                              }`}
+                            >
+                              Recommended
+                            </span>
+                          )}
+                        </div>
+                        {opt.detail && <div className="decision-option-detail">{opt.detail}</div>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {item.allowFreeText && (
+                  <div className="row" style={{ gap: 8 }}>
+                    <input
+                      className="field-input"
+                      placeholder="Write a direct answer…"
+                      value={freeText}
+                      onChange={(e) => setFreeText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && freeText.trim()) {
+                          void handleResolve(freeText.trim(), true);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn primary sm"
+                      disabled={submitting || !freeText.trim()}
+                      onClick={() => void handleResolve(freeText.trim(), true)}
+                    >
+                      <Send size={12} /> Send
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          {/* Footer with metadata & always-visible Stop control */}
           <div className="decision-modal-footer">
             <span className="mono muted" style={{ fontSize: 11.5 }}>
-              role: {item.askedBy} · stage: {item.stage} · {item.createdAt}
+              role: {item.askedBy} · stage: {item.stage}
+              {item.createdAt ? ` · ${item.createdAt}` : ""}
             </span>
             <div className="row" style={{ gap: 8 }}>
               {!item.resolved && (
-                <button type="button" className="btn stop sm" onClick={handleStop}>
+                <button
+                  type="button"
+                  className="btn stop sm"
+                  onClick={() => void handleStop()}
+                >
                   <OctagonX size={13} /> Stop Run
                 </button>
               )}
