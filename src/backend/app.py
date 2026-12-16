@@ -263,6 +263,23 @@ def create_app(
         except FugueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.get("/api/github/ticket-tree")
+    async def github_ticket_tree(
+        repo: str | None = None,
+        state: Literal["open", "closed", "all"] = "open",
+        mode: Literal["hierarchy", "dependencies"] = "hierarchy",
+        limit: int = Query(default=80, ge=1, le=150),
+    ) -> dict[str, Any]:
+        try:
+            return await github.get_ticket_tree(
+                repo=repo or None,
+                state=state,
+                mode=mode,
+                limit=limit,
+            )
+        except FugueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/github/tickets/{owner}/{repo}/{number}")
     async def github_ticket_detail(owner: str, repo: str, number: int) -> dict[str, Any]:
         try:

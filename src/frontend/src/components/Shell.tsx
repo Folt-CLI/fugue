@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 import {
   BarChart3,
   Clock3,
+  FolderTree,
   GitFork,
   Inbox,
   Moon,
@@ -37,7 +38,7 @@ export function Shell({ children }: { children: ReactNode }) {
     ["queued", "running", "waiting", "held"].includes(s.status),
   ).length;
   const defaultRunId = sessions[0]?.id;
-  const isHomeInbox = location.pathname === "/";
+  const hideRightRail = location.pathname === "/" || location.pathname.startsWith("/github");
 
   return (
     <div className="orch-shell">
@@ -63,6 +64,13 @@ export function Shell({ children }: { children: ReactNode }) {
             <Inbox size={14} />
             Decision Inbox
             {pendingCount > 0 && <span className="orch-nav-count">{pendingCount}</span>}
+          </NavLink>
+          <NavLink
+            to="/github"
+            className={({ isActive }) => `orch-nav-link ${isActive ? "active" : ""}`}
+          >
+            <FolderTree size={14} />
+            GitHub
           </NavLink>
           <NavLink
             to={defaultRunId ? `/runs/${defaultRunId}` : "/runs/none"}
@@ -133,10 +141,10 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <div className={`orch-zones ${isHomeInbox ? "no-right-rail" : ""}`}>
+      <div className={`orch-zones ${hideRightRail ? "no-right-rail" : ""}`}>
         <LeftRail />
         <main className="orch-centre">{children}</main>
-        {!isHomeInbox && <RightDecisionRail />}
+        {!hideRightRail && <RightDecisionRail />}
       </div>
 
       <TaskTray />

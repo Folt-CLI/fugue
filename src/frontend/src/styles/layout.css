@@ -1016,6 +1016,128 @@
   white-space: nowrap;
 }
 
+/* GitHub Dependency & Relationship Tree View (/github) */
+.gh-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 390px;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 1180px) {
+  .gh-workspace {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+}
+
+.gh-tree-pane {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.gh-tree-list {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  gap: 2px;
+}
+
+.gh-tree-branch {
+  display: flex;
+  flex-direction: column;
+}
+
+.gh-tree-children {
+  position: relative;
+}
+
+.gh-tree-children::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 14px;
+  left: var(--tree-indent, 18px);
+  width: 1px;
+  background: var(--border-strong);
+}
+
+.gh-tree-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease;
+}
+
+.gh-tree-row:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-subtle);
+}
+
+.gh-tree-row.selected {
+  background: var(--state-running-bg);
+  border-color: rgba(var(--state-running-rgb), 0.55);
+}
+
+.gh-tree-row.blocked {
+  border-left: 3px solid var(--state-waiting);
+}
+
+.gh-tree-elbow {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 1px;
+  background: var(--border-strong);
+  pointer-events: none;
+}
+
+.gh-tree-chevron {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.gh-tree-chevron:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.gh-tree-chevron:disabled {
+  cursor: default;
+}
+
+.gh-tree-leaf-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.gh-inspector {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--bg-surface);
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -1,6 +1,8 @@
 import type {
   CoreDecisionRecord,
+  GithubRepoSummary,
   GithubTicketSummary,
+  GithubTicketTreeResponse,
   GithubViewerSummary,
   HistoricalRunSummary,
   LaunchSessionPayload,
@@ -41,6 +43,31 @@ export const api = {
     if (repo) params.set("repo", repo);
     return fetchJson<{ tickets: GithubTicketSummary[] }>(`/api/github/tickets?${params}`).then(
       (r) => r.tickets,
+    );
+  },
+
+  listRepos: () =>
+    fetchJson<{ repos: GithubRepoSummary[] }>("/api/github/repos?limit=100").then((r) => r.repos),
+
+  getTicketTree: (options: {
+    repo?: string;
+    state?: "open" | "closed" | "all";
+    mode?: "hierarchy" | "dependencies";
+    limit?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (options.repo) params.set("repo", options.repo);
+    params.set("state", options.state ?? "open");
+    params.set("mode", options.mode ?? "hierarchy");
+    params.set("limit", String(options.limit ?? 100));
+    return fetchJson<GithubTicketTreeResponse>(`/api/github/ticket-tree?${params}`);
+  },
+
+  commentTicket: (repo: string, number: number, body: string) => {
+    const [owner, name] = repo.split("/");
+    return fetchJson<{ comment: { id: number; author: string; body: string; created_at: string } }>(
+      `/api/github/tickets/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${number}/comments`,
+      { method: "POST", body: JSON.stringify({ body }) },
     );
   },
 

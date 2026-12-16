@@ -438,3 +438,67 @@ def test_telemetry_summary_and_session_review_comments(tmp_path: Path) -> None:
         comments = diff_res.json()["comments"]
         assert len(comments) == 1
         assert comments[0]["body"] == "Check error status code"
+
+
+def test_github_ticket_tree_hierarchy_and_dependency_modes() -> None:
+    from backend.github_global import build_ticket_tree
+    from backend.models import GithubIssueRef, GithubTicketRelationNode
+
+    epic = GithubTicketRelationNode(
+        id="Folt-CLI/fugue#1",
+        repo="Folt-CLI/fugue",
+        number=1,
+        title="Release v0.5",
+        state="open",
+        issue_type="Epic",
+        sub_issues=[GithubIssueRef(repo="Folt-CLI/fugue", number=10, title="Core policy")],
+    )
+    feature = GithubTicketRelationNode(
+        id="Folt-CLI/fugue#10",
+        repo="Folt-CLI/fugue",
+        number=10,
+        title="Core policy",
+        state="open",
+        issue_type="Feature",
+        parent=GithubIssueRef(repo="Folt-CLI/fugue", number=1, title="Release v0.5"),
+        sub_issues=[
+            GithubIssueRef(repo="Folt-CLI/fugue", number=11, title="Unit A", state="closed"),
+            GithubIssueRef(repo="Folt-CLI/fugue", number=12, title="Unit B", state="open"),
+        ],
+    )
+    unit_a = GithubTicketRelationNode(
+        id="Folt-CLI/fugue#11",
+        repo="Folt-CLI/fugue",
+        number=11,
+        title="Unit A",
+        state="open",
+        issue_type="Task",
+        parent=GithubIssueRef(repo="Folt-CLI/fugue", number=10, title="Core policy"),
+        blocking=[GithubIssueRef(repo="Folt-CLI/fugue", number=12, title="Unit B", state="open")],
+    )
+    unit_b = GithubTicketRelationNode(
+        id="Folt-CLI/fugue#12",
+        repo="Folt-CLI/fugue",
+        number=12,
+        title="Unit B",
+        state="open",
+        issue_type="Task",
+        parent=GithubIssueRef(repo="Folt-CLI/fugue", number=10, title="Core policy"),
+        blocked_by=[GithubIssueRef(repo="Folt-CLI/fugue", number=11, title="Unit A", state="open")],
+    )
+
+    hierarchy = build_ticket_tree([unit_b, feature, epic, unit_a], mode="hierarchy")
+    assert len(hierarchy["roots"]) == 1
+    root = hierarchy["roots"][0]
+    assert root["id"] == "Folt-CLI/fugue#1"
+    assert root["children"][0]["id"] == "Folt-CLI/fugue#10"
+    child_ids = [c["id"] for c in root["children"][0]["children"]]
+    assert child_ids == ["Folt-CLI/fugue#11", "Folt-CLI/fugue#12"]
+    assert root["children"][0]["children"][1]["open_blocker_count"] == 1
+    assert hierarchy["stats"]["blocked"] == 1
+    edge_kinds = {e["kind"] for e in hierarchy["edges"]}
+    assert edge_kinds == {"parent", "blocks"}
+
+    deps = build_ticket_tree([unit_b, feature, epic, unit_a], mode="dependencies")
+    unit_a_branch = next(r for r in deps["roots"] if r["id"] == "Folt-CLI/fugue#11")
+    assert [c["id"] for c in unit_a_branch["children"]] == ["Folt-CLI/fugue#12"]

@@ -16,10 +16,12 @@ from pydantic import SecretStr
 
 from backend.database import WebStore
 from backend.models import (
+    GithubIssueRef,
     GithubProjectFieldSummary,
     GithubProjectSummary,
     GithubPullSummary,
     GithubRepoSummary,
+    GithubTicketRelationNode,
     GithubTicketSummary,
     GithubViewerSummary,
     WorkspaceRecord,
@@ -153,6 +155,267 @@ query($projectId: ID!, $first: Int!) {
 def _tier_for(issue_type: str) -> str:
     tier = Route.TIERS.get(issue_type)
     return tier.value if tier is not None else ""
+
+
+REPO_TICKET_TREE_QUERY = """
+query($owner: String!, $name: String!, $states: [IssueState!], $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    issues(first: $first, states: $states, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        title
+        body
+        state
+        url
+        updatedAt
+        comments { totalCount }
+        author { login }
+        issueType { name }
+        labels(first: 15) { nodes { name } }
+        assignees(first: 10) { nodes { login } }
+        parent {
+          number
+          title
+          state
+          repository { nameWithOwner }
+          issueType { name }
+        }
+        subIssues(first: 50) {
+          nodes {
+            number
+            title
+            state
+            repository { nameWithOwner }
+            issueType { name }
+          }
+        }
+        blockedBy(first: 25) {
+          nodes {
+            number
+            title
+            state
+            repository { nameWithOwner }
+            issueType { name }
+          }
+        }
+        blocking(first: 25) {
+          nodes {
+            number
+            title
+            state
+            repository { nameWithOwner }
+            issueType { name }
+          }
+        }
+        projectItems(first: 5) {
+          nodes {
+            fieldValues(first: 15) {
+              nodes {
+                ... on ProjectV2ItemFieldSingleSelectValue {
+                  name
+                  field { ... on ProjectV2FieldCommon { name } }
+                }
+                ... on ProjectV2ItemFieldTextValue {
+                  text
+                  field { ... on ProjectV2FieldCommon { name } }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+REPO_TICKET_HIERARCHY_QUERY = """
+query($owner: String!, $name: String!, $states: [IssueState!], $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    nameWithOwner
+    issues(first: $first, states: $states, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {
+        number
+        title
+        body
+        state
+        url
+        updatedAt
+        comments { totalCount }
+        author { login }
+        issueType { name }
+        labels(first: 15) { nodes { name } }
+        assignees(first: 10) { nodes { login } }
+        parent {
+          number
+          title
+          state
+          repository { nameWithOwner }
+          issueType { name }
+        }
+        subIssues(first: 50) {
+          nodes {
+            number
+            title
+            state
+            repository { nameWithOwner }
+            issueType { name }
+          }
+        }
+        projectItems(first: 5) {
+          nodes {
+            fieldValues(first: 15) {
+              nodes {
+                ... on ProjectV2ItemFieldSingleSelectValue {
+                  name
+                  field { ... on ProjectV2FieldCommon { name } }
+                }
+                ... on ProjectV2ItemFieldTextValue {
+                  text
+                  field { ... on ProjectV2FieldCommon { name } }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def build_ticket_tree(
+    nodes: list[GithubTicketRelationNode],
+    *,
+    mode: Literal["hierarchy", "dependencies"] = "hierarchy",
+) -> dict[str, Any]:
+    """Assemble cycle-safe nested tree roots and directed relationship edges from ticket nodes.
+
+    - `hierarchy`: nests sub-issues beneath their native GitHub parent issue (Epic -> M -> units),
+      retaining `blocked_by` / `blocking` dependency metadata on every node.
+    - `dependencies`: nests blocked work items beneath their `blocked_by` prerequisites so
+      execution order and critical-path chains are directly inspectable.
+    """
+    by_id: dict[str, GithubTicketRelationNode] = {n.id: n for n in nodes}
+    children_map: dict[str, list[str]] = {n.id: [] for n in nodes}
+    has_in_set_parent: set[str] = set()
+    edges: list[dict[str, str]] = []
+    edge_keys: set[tuple[str, str, str]] = set()
+
+    def _add_edge(src: str, dst: str, kind: str) -> None:
+        if src == dst or src not in by_id or dst not in by_id:
+            return
+        key = (src, dst, kind)
+        if key not in edge_keys:
+            edge_keys.add(key)
+            edges.append({"id": f"{kind}:{src}->{dst}", "source": src, "target": dst, "kind": kind})
+
+    for node in nodes:
+        if node.parent is not None:
+            pid = f"{node.parent.repo}#{node.parent.number}"
+            _add_edge(pid, node.id, "parent")
+            if mode == "hierarchy" and pid in by_id and pid != node.id:
+                if node.id not in children_map[pid]:
+                    children_map[pid].append(node.id)
+                has_in_set_parent.add(node.id)
+        for sub in node.sub_issues:
+            sid = f"{sub.repo}#{sub.number}"
+            _add_edge(node.id, sid, "parent")
+            if mode == "hierarchy" and sid in by_id and sid != node.id:
+                if sid not in children_map[node.id]:
+                    children_map[node.id].append(sid)
+                has_in_set_parent.add(sid)
+        for blocker in node.blocked_by:
+            bid = f"{blocker.repo}#{blocker.number}"
+            _add_edge(bid, node.id, "blocks")
+            if mode == "dependencies" and bid in by_id and bid != node.id:
+                if node.id not in children_map[bid]:
+                    children_map[bid].append(node.id)
+                has_in_set_parent.add(node.id)
+        for blocked in node.blocking:
+            tid = f"{blocked.repo}#{blocked.number}"
+            _add_edge(node.id, tid, "blocks")
+            if mode == "dependencies" and tid in by_id and tid != node.id:
+                if tid not in children_map[node.id]:
+                    children_map[node.id].append(tid)
+                has_in_set_parent.add(tid)
+
+    # Sort children deterministically (open before closed, then ticket number ascending)
+    def _sort_key(nid: str) -> tuple[int, str, int]:
+        item = by_id[nid]
+        return (0 if item.state == "open" else 1, item.repo.lower(), item.number)
+
+    for kids in children_map.values():
+        kids.sort(key=_sort_key)
+
+    root_ids = [n.id for n in nodes if n.id not in has_in_set_parent]
+    # Include nodes inside pure cycles so no ticket is ever hidden
+    if not root_ids and nodes:
+        root_ids = [nodes[0].id]
+
+    def _root_sort_key(nid: str) -> tuple[int, int, str, int]:
+        item = by_id[nid]
+        is_epic = 0 if item.issue_type.lower() == "epic" else 1
+        has_kids = 0 if children_map.get(nid) else 1
+        return (is_epic, has_kids, item.repo.lower(), item.number)
+
+    root_ids.sort(key=_root_sort_key)
+
+    def _build_branch(nid: str, path: frozenset[str]) -> dict[str, Any]:
+        item = by_id[nid]
+        next_path = path | {nid}
+        kids = [
+            _build_branch(cid, next_path)
+            for cid in children_map.get(nid, ())
+            if cid not in next_path
+        ]
+        open_blockers = [b for b in item.blocked_by if b.state == "open"]
+        sub_done = sum(1 for c in kids if c["ticket"]["state"] != "open")
+        return {
+            "id": nid,
+            "ticket": item.model_dump(mode="json"),
+            "open_blocker_count": len(open_blockers),
+            "children_total": len(kids),
+            "children_done": sub_done,
+            "children": kids,
+        }
+
+    roots = [_build_branch(rid, frozenset()) for rid in root_ids]
+    covered: set[str] = set()
+
+    def _collect(branch: dict[str, Any]) -> None:
+        covered.add(str(branch["id"]))
+        for child in branch["children"]:
+            _collect(child)
+
+    for root in roots:
+        _collect(root)
+
+    for node in nodes:
+        if node.id not in covered:
+            roots.append(_build_branch(node.id, frozenset()))
+
+    open_count = sum(1 for n in nodes if n.state == "open")
+    blocked_count = sum(
+        1 for n in nodes if n.state == "open" and any(b.state == "open" for b in n.blocked_by)
+    )
+    repos = sorted({n.repo for n in nodes})
+    return {
+        "mode": mode,
+        "repos": repos,
+        "nodes": [n.model_dump(mode="json") for n in nodes],
+        "roots": roots,
+        "edges": edges,
+        "stats": {
+            "total": len(nodes),
+            "open": open_count,
+            "blocked": blocked_count,
+            "roots": len(roots),
+            "edges": len(edges),
+        },
+    }
 
 
 class GlobalGithubService:
@@ -515,6 +778,203 @@ class GlobalGithubService:
                 t for t in tickets if t.issue_type.lower() == wanted or t.tier.lower() == wanted
             ]
         return tickets[:limit]
+
+    async def get_ticket_tree(
+        self,
+        *,
+        repo: str | None = None,
+        state: Literal["open", "closed", "all"] = "open",
+        mode: Literal["hierarchy", "dependencies"] = "hierarchy",
+        limit: int = 80,
+    ) -> dict[str, Any]:
+        """Fetch GitHub work items with native parent/sub-issue and blocked_by/blocking links."""
+        target_repos: list[str] = []
+        if repo and repo.strip():
+            target_repos = [repo.strip()]
+        else:
+            workspaces = await self._store.list_workspaces()
+            target_repos = [ws.slug for ws in workspaces[:6]]
+            if not target_repos:
+                repos = await self.list_repos(limit=6)
+                target_repos = [r.slug for r in repos[:5]]
+
+        per_repo_limit = min(100, max(20, limit // max(1, len(target_repos))))
+        all_nodes: list[GithubTicketRelationNode] = []
+        for slug in target_repos:
+            repo_nodes = await self._fetch_repo_ticket_relations(
+                slug, state=state, limit=per_repo_limit
+            )
+            all_nodes.extend(repo_nodes)
+
+        return build_ticket_tree(all_nodes[:limit], mode=mode)
+
+    async def _fetch_repo_ticket_relations(
+        self,
+        repo: str,
+        *,
+        state: Literal["open", "closed", "all"],
+        limit: int,
+    ) -> list[GithubTicketRelationNode]:
+        owner, _, name = repo.partition("/")
+        if not owner or not name:
+            raise GitHubError(f"Invalid repo slug {repo!r}; expected owner/repo")
+
+        states = ["OPEN", "CLOSED"] if state == "all" else [state.upper()]
+        client = self._client()
+        variables = {"owner": owner, "name": name, "states": states, "first": min(limit, 100)}
+        used_fallback_deps = False
+
+        try:
+            resp = await client.async_graphql(REPO_TICKET_TREE_QUERY, variables=variables)
+            raw_issues = (((resp or {}).get("repository") or {}).get("issues") or {}).get(
+                "nodes"
+            ) or []
+        except Exception:
+            used_fallback_deps = True
+            try:
+                resp = await client.async_graphql(REPO_TICKET_HIERARCHY_QUERY, variables=variables)
+                raw_issues = (((resp or {}).get("repository") or {}).get("issues") or {}).get(
+                    "nodes"
+                ) or []
+            except Exception as exc:
+                raise GitHubError(f"Failed to load issue relationships for {repo}: {exc}") from exc
+
+        nodes: list[GithubTicketRelationNode] = []
+        for raw in raw_issues:
+            if not isinstance(raw, dict):
+                continue
+            nodes.append(self._graphql_issue_to_relation_node(raw, repo))
+
+        if used_fallback_deps and nodes:
+            sem = asyncio.Semaphore(6)
+
+            async def _enrich_deps(node: GithubTicketRelationNode) -> GithubTicketRelationNode:
+                async with sem:
+                    blocked_by = await self._rest_dependencies(
+                        owner, name, node.number, "blocked_by"
+                    )
+                    blocking = await self._rest_dependencies(owner, name, node.number, "blocking")
+                    return node.model_copy(update={"blocked_by": blocked_by, "blocking": blocking})
+
+            nodes = list(await asyncio.gather(*(_enrich_deps(n) for n in nodes[:40]))) + nodes[40:]
+
+        return nodes
+
+    async def _rest_dependencies(
+        self,
+        owner: str,
+        name: str,
+        number: int,
+        direction: Literal["blocked_by", "blocking"],
+    ) -> list[GithubIssueRef]:
+        client = self._client()
+        try:
+            resp = await client.arequest(
+                "GET",
+                f"/repos/{owner}/{name}/issues/{number}/dependencies/{direction}",
+                params={"per_page": 25},
+            )
+            data = resp.json()
+        except Exception:
+            return []
+        if not isinstance(data, list):
+            return []
+        refs: list[GithubIssueRef] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            repo_url = str(item.get("repository_url") or "")
+            slug = "/".join(repo_url.rstrip("/").split("/")[-2:]) if repo_url else f"{owner}/{name}"
+            issue_type = str((item.get("type") or {}).get("name") or "")
+            refs.append(
+                GithubIssueRef(
+                    repo=slug,
+                    number=int(item.get("number") or 0),
+                    title=str(item.get("title") or ""),
+                    state=str(item.get("state") or "open").lower(),
+                    issue_type=issue_type,
+                )
+            )
+        return refs
+
+    @staticmethod
+    def _parse_graphql_ref(raw: Any, fallback_repo: str) -> GithubIssueRef | None:
+        if not isinstance(raw, dict) or not raw.get("number"):
+            return None
+        slug = str((raw.get("repository") or {}).get("nameWithOwner") or fallback_repo)
+        return GithubIssueRef(
+            repo=slug,
+            number=int(raw["number"]),
+            title=str(raw.get("title") or ""),
+            state=str(raw.get("state") or "OPEN").lower(),
+            issue_type=str((raw.get("issueType") or {}).get("name") or ""),
+        )
+
+    def _graphql_issue_to_relation_node(
+        self, raw: dict[str, Any], repo: str
+    ) -> GithubTicketRelationNode:
+        number = int(raw.get("number") or 0)
+        issue_type = str((raw.get("issueType") or {}).get("name") or "")
+        labels = [
+            str(lb.get("name"))
+            for lb in ((raw.get("labels") or {}).get("nodes") or [])
+            if isinstance(lb, dict) and lb.get("name")
+        ]
+        assignees = [
+            str(a.get("login"))
+            for a in ((raw.get("assignees") or {}).get("nodes") or [])
+            if isinstance(a, dict) and a.get("login")
+        ]
+        field_map: dict[str, str] = {}
+        for item in (raw.get("projectItems") or {}).get("nodes") or []:
+            if not isinstance(item, dict):
+                continue
+            for fv in (item.get("fieldValues") or {}).get("nodes") or []:
+                if not isinstance(fv, dict):
+                    continue
+                fname = str((fv.get("field") or {}).get("name") or "")
+                val = fv.get("name") or fv.get("text")
+                if fname and val is not None:
+                    field_map[fname] = str(val)
+
+        parent_ref = self._parse_graphql_ref(raw.get("parent"), repo)
+        sub_refs = [
+            ref
+            for item in ((raw.get("subIssues") or {}).get("nodes") or [])
+            if (ref := self._parse_graphql_ref(item, repo)) is not None
+        ]
+        blocked_refs = [
+            ref
+            for item in ((raw.get("blockedBy") or {}).get("nodes") or [])
+            if (ref := self._parse_graphql_ref(item, repo)) is not None
+        ]
+        blocking_refs = [
+            ref
+            for item in ((raw.get("blocking") or {}).get("nodes") or [])
+            if (ref := self._parse_graphql_ref(item, repo)) is not None
+        ]
+
+        return GithubTicketRelationNode(
+            id=f"{repo}#{number}",
+            repo=repo,
+            number=number,
+            title=str(raw.get("title") or ""),
+            body=str(raw.get("body") or ""),
+            state=str(raw.get("state") or "OPEN").lower(),
+            issue_type=issue_type,
+            tier=_tier_for(issue_type),
+            labels=labels,
+            assignees=assignees,
+            author=str((raw.get("author") or {}).get("login") or ""),
+            comments=int((raw.get("comments") or {}).get("totalCount") or 0),
+            url=str(raw.get("url") or ""),
+            updated_at=str(raw.get("updatedAt") or ""),
+            project_fields=field_map,
+            parent=parent_ref,
+            sub_issues=sub_refs,
+            blocked_by=blocked_refs,
+            blocking=blocking_refs,
+        )
 
     async def get_ticket_detail(self, repo: str, number: int) -> dict[str, Any]:
         owner, _, name = repo.partition("/")

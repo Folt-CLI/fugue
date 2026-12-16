@@ -112,6 +112,40 @@ class GithubTicketSummary(BaseModel):
     tier: str = ""  # epic | question | logic | unit | ""
 
 
+class GithubIssueRef(BaseModel):
+    """Lightweight reference to a related GitHub issue (parent, sub-issue, blocker, or blocked)."""
+
+    repo: str
+    number: int
+    title: str = ""
+    state: str = "open"
+    issue_type: str = ""
+
+
+class GithubTicketRelationNode(BaseModel):
+    """GitHub work item enriched with native parent, sub-issue, and dependency relationships."""
+
+    id: str  # owner/repo#number
+    repo: str
+    number: int
+    title: str
+    body: str = ""
+    state: str = "open"
+    issue_type: str = ""
+    tier: str = ""
+    labels: list[str] = Field(default_factory=list)
+    assignees: list[str] = Field(default_factory=list)
+    author: str = ""
+    comments: int = 0
+    url: str = ""
+    updated_at: str = ""
+    project_fields: dict[str, str] = Field(default_factory=dict)
+    parent: GithubIssueRef | None = None
+    sub_issues: list[GithubIssueRef] = Field(default_factory=list)
+    blocked_by: list[GithubIssueRef] = Field(default_factory=list)
+    blocking: list[GithubIssueRef] = Field(default_factory=list)
+
+
 class GithubPullSummary(BaseModel):
     number: int
     repo: str

@@ -311,3 +311,77 @@ export interface LaunchSessionPayload {
   auto?: boolean;
   simulation?: boolean;
 }
+
+export interface GithubRepoSummary {
+  id: number;
+  slug: string;
+  owner: string;
+  name: string;
+  description: string;
+  private: boolean;
+  default_branch: string;
+  open_issues_count: number;
+  html_url: string;
+  updated_at: string;
+}
+
+export interface GithubIssueRef {
+  repo: string;
+  number: number;
+  title: string;
+  state: string;
+  issue_type: string;
+}
+
+export interface GithubTicketRelationNode {
+  id: string;
+  repo: string;
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  issue_type: string;
+  tier: string;
+  labels: string[];
+  assignees: string[];
+  author: string;
+  comments: number;
+  url: string;
+  updated_at: string;
+  project_fields: Record<string, string>;
+  parent: GithubIssueRef | null;
+  sub_issues: GithubIssueRef[];
+  blocked_by: GithubIssueRef[];
+  blocking: GithubIssueRef[];
+}
+
+export interface GithubTreeBranch {
+  id: string;
+  ticket: GithubTicketRelationNode;
+  open_blocker_count: number;
+  children_total: number;
+  children_done: number;
+  children: GithubTreeBranch[];
+}
+
+export interface GithubTreeEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: "parent" | "blocks";
+}
+
+export interface GithubTicketTreeResponse {
+  mode: "hierarchy" | "dependencies";
+  repos: string[];
+  nodes: GithubTicketRelationNode[];
+  roots: GithubTreeBranch[];
+  edges: GithubTreeEdge[];
+  stats: {
+    total: number;
+    open: number;
+    blocked: number;
+    roots: number;
+    edges: number;
+  };
+}
