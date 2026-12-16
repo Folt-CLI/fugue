@@ -1,4 +1,4 @@
-"""Concurrent session manager bridging `fugue.core` flows to FastAPI, SQLite, and WebSockets."""
+"""Concurrent session manager bridging `fugue.core` flows to FastAPI, SQLite, and SSE."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""WebReporter: bridges `fugue.core.reporting.Reporter` to SQLite persistence and WebSockets."""
+"""WebReporter: bridges `fugue.core.reporting.Reporter` to SQLite persistence and SSE."""
 
 from __future__ import annotations
 

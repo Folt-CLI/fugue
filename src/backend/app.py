@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -10,16 +9,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend import __version__
 from backend.briefing import BriefingService
 from backend.database import WebStore
-from backend.event_bus import EventBus
+from backend.event_bus import EventBus, parse_last_event_id
 from backend.github_global import GlobalGithubService
 from backend.models import (
     AnswerQuestionRequest,
@@ -27,6 +26,7 @@ from backend.models import (
     LaunchSessionRequest,
     OrchestratorSendRequest,
     RegisterWorkspaceRequest,
+    ResolveDecisionRequest,
     ScanWorkspacesRequest,
     SendThreadMessageRequest,
     SessionKind,
@@ -35,12 +35,26 @@ from backend.models import (
     TicketCommentRequest,
     UiPreferences,
     UpdateSettingRequest,
+    VerifyMergeApprovalRequest,
 )
 from backend.orchestrator import OrchestratorService
 from backend.security import LOCALHOST_ORIGIN_REGEX, enforce_localhost_origin
 from backend.session_manager import SessionManager
 from backend.voice import SpeechToTextService, VoiceService
 from fugue.configfiles import ConfigFiles, Scope
+from fugue.core.decisions import (
+    ApprovalBindingError,
+    DecisionPolicyError,
+    DecisionRecord,
+    PullRequestReadinessInput,
+    ReadinessError,
+    SelectionError,
+    WorkItemReadinessInput,
+    evaluate_pr_readiness,
+    evaluate_work_item_readiness,
+    resolve_decision,
+    verify_merge_approval,
+)
 from fugue.core.settings import Settings
 from fugue.errors import FugueError
 
@@ -79,7 +93,7 @@ def create_app(
     auto_scan_workspaces: bool = True,
 ) -> FastAPI:
     store = WebStore(db_path or default_db_path())
-    bus = EventBus()
+    bus = EventBus(store)
     github = GlobalGithubService(store)
     sessions = SessionManager(store, bus, github)
     orchestrator = OrchestratorService(store, bus, github, sessions)
@@ -429,12 +443,118 @@ def create_app(
         await bus.publish("global", {"type": "session_deleted", "session_id": session_id})
         return {"deleted": True}
 
-    # ----- Global Pending Decisions Queue -----
+    # ----- Global Pending Decisions Queue (delegates policy to fugue.core.decisions) -----
 
     @app.get("/api/questions")
     async def list_pending_questions(unresolved_only: bool = True) -> dict[str, Any]:
         qs = await store.list_questions(unresolved_only=unresolved_only)
         return {"questions": [q.model_dump(mode="json") for q in qs]}
+
+    @app.get("/api/decisions")
+    async def list_decisions(
+        run_id: str | None = None,
+        unresolved_only: bool = False,
+    ) -> dict[str, Any]:
+        items = await store.list_decisions(run_id=run_id, unresolved_only=unresolved_only)
+        latest_seq = await store.latest_stream_seq("global")
+        return {
+            "decisions": [d.model_dump(mode="json") for d in items],
+            "latest_seq": latest_seq,
+        }
+
+    @app.post("/api/decisions")
+    async def create_decision(body: DecisionRecord) -> dict[str, Any]:
+        saved = await store.save_decision(body)
+        record = await bus.publish(
+            "global",
+            {"type": "decision_created", "decision": saved.model_dump(mode="json")},
+        )
+        return {"decision": saved.model_dump(mode="json"), "seq": record.seq}
+
+    @app.post("/api/decisions/{decision_id}/resolve")
+    async def resolve_decision_endpoint(
+        decision_id: str, body: ResolveDecisionRequest
+    ) -> dict[str, Any]:
+        existing = await store.get_decision(decision_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Decision not found")
+        try:
+            outcome = resolve_decision(
+                existing,
+                choice=body.choice,
+                expected_head_sha=body.expected_head_sha,
+                actor=body.actor,
+            )
+        except (ReadinessError, ApprovalBindingError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (SelectionError, DecisionPolicyError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        await store.save_decision(outcome.decision)
+        event_record = await bus.publish(
+            "global",
+            {
+                "type": "decision_resolved",
+                "decision": outcome.decision.model_dump(mode="json"),
+                "declined": outcome.declined,
+                "approval_binding": (
+                    outcome.approval_binding.model_dump(mode="json")
+                    if outcome.approval_binding is not None
+                    else None
+                ),
+            },
+        )
+        return {
+            "decision": outcome.decision.model_dump(mode="json"),
+            "declined": outcome.declined,
+            "approval_binding": (
+                outcome.approval_binding.model_dump(mode="json")
+                if outcome.approval_binding is not None
+                else None
+            ),
+            "seq": event_record.seq,
+        }
+
+    @app.post("/api/decisions/{decision_id}/verify-merge")
+    async def verify_decision_merge_approval(
+        decision_id: str, body: VerifyMergeApprovalRequest
+    ) -> dict[str, Any]:
+        existing = await store.get_decision(decision_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="Decision not found")
+        if existing.approval_binding is None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Decision {decision_id!r} has no recorded merge approval binding.",
+            )
+        verification = verify_merge_approval(
+            existing.approval_binding,
+            current_head_sha=body.current_head_sha,
+            current_base_branch=body.current_base_branch,
+            pr_state=body.pr_state,
+        )
+        return verification.model_dump(mode="json")
+
+    @app.post("/api/decisions/readiness/pr")
+    async def check_pr_readiness(body: PullRequestReadinessInput) -> dict[str, Any]:
+        return evaluate_pr_readiness(body).model_dump(mode="json")
+
+    @app.post("/api/decisions/readiness/work-item")
+    async def check_work_item_readiness(body: WorkItemReadinessInput) -> dict[str, Any]:
+        return evaluate_work_item_readiness(body).model_dump(mode="json")
+
+    @app.post("/api/decisions/stop-all")
+    async def stop_all_runs_endpoint() -> dict[str, Any]:
+        stopped_sessions: list[str] = []
+        for sid in list(sessions.live_sessions().keys()):
+            summary = await sessions.stop_session(sid)
+            if summary is not None:
+                stopped_sessions.append(sid)
+        event_record = await bus.publish(
+            "global",
+            {"type": "runs_stopped", "stopped_sessions": stopped_sessions},
+        )
+        return {"stopped_sessions": stopped_sessions, "seq": event_record.seq}
 
     # ----- Historical .fugue/runs/*.jsonl -----
 
@@ -550,32 +670,79 @@ def create_app(
         except FugueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    # ----- Live WebSockets -----
+    # ----- Persisted Sequence-Numbered SSE Streams (Last-Event-ID resume) -----
 
-    async def _stream_channel(ws: WebSocket, channel: str) -> None:
-        await ws.accept()
-        async with bus.subscribe(channel) as queue:
-            ping_task = asyncio.create_task(_ws_keepalive(ws))
-            try:
-                while True:
-                    payload = await queue.get()
-                    await ws.send_json(payload)
-            except (WebSocketDisconnect, RuntimeError):
-                pass
-            finally:
-                ping_task.cancel()
+    def _sse_response(
+        channel: str,
+        *,
+        last_event_id_header: str | None,
+        last_event_id_query: int | None,
+        max_events: int | None = None,
+    ) -> StreamingResponse:
+        cursor = parse_last_event_id(last_event_id_header, last_event_id_query)
+        return StreamingResponse(
+            bus.stream_sse(channel, last_event_id=cursor, max_events=max_events),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
-    @app.websocket("/ws/global")
-    async def ws_global(websocket: WebSocket) -> None:
-        await _stream_channel(websocket, "global")
+    @app.get("/api/events/log")
+    async def list_stream_event_log(
+        channel: str = "global",
+        after_seq: int = Query(default=0, ge=0),
+        limit: int = Query(default=200, ge=1, le=1000),
+    ) -> dict[str, Any]:
+        items = await store.list_stream_events(channel, after_seq=after_seq, limit=limit)
+        return {
+            "channel": channel,
+            "events": [e.model_dump(mode="json") for e in items],
+            "latest_seq": await store.latest_stream_seq(channel),
+        }
 
-    @app.websocket("/ws/orchestrator")
-    async def ws_orchestrator(websocket: WebSocket) -> None:
-        await _stream_channel(websocket, "orchestrator")
+    @app.get("/api/events")
+    @app.get("/api/events/global")
+    async def sse_global(
+        last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+        after_seq: int | None = Query(default=None, ge=0),
+        max_events: int | None = Query(default=None, ge=1, le=500),
+    ) -> StreamingResponse:
+        return _sse_response(
+            "global",
+            last_event_id_header=last_event_id,
+            last_event_id_query=after_seq,
+            max_events=max_events,
+        )
 
-    @app.websocket("/ws/sessions/{session_id}")
-    async def ws_session(websocket: WebSocket, session_id: str) -> None:
-        await _stream_channel(websocket, f"session:{session_id}")
+    @app.get("/api/events/orchestrator")
+    async def sse_orchestrator(
+        last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+        after_seq: int | None = Query(default=None, ge=0),
+        max_events: int | None = Query(default=None, ge=1, le=500),
+    ) -> StreamingResponse:
+        return _sse_response(
+            "orchestrator",
+            last_event_id_header=last_event_id,
+            last_event_id_query=after_seq,
+            max_events=max_events,
+        )
+
+    @app.get("/api/events/sessions/{session_id}")
+    async def sse_session(
+        session_id: str,
+        last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+        after_seq: int | None = Query(default=None, ge=0),
+        max_events: int | None = Query(default=None, ge=1, le=500),
+    ) -> StreamingResponse:
+        return _sse_response(
+            f"session:{session_id}",
+            last_event_id_header=last_event_id,
+            last_event_id_query=after_seq,
+            max_events=max_events,
+        )
 
     # ----- Built SPA Static Serving -----
 
@@ -601,15 +768,6 @@ def create_app(
         }
 
     return app
-
-
-async def _ws_keepalive(ws: WebSocket) -> None:
-    try:
-        while True:
-            await asyncio.sleep(25)
-            await ws.send_json({"type": "heartbeat"})
-    except Exception:
-        return
 
 
 app = create_app()

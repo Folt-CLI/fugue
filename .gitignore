@@ -13,3 +13,4 @@ src-temp/
 .fugue/runs/
 .fugue/config.local.toml
 node_modules/
+*.tsbuildinfo

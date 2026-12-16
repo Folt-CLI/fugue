@@ -348,6 +348,32 @@ class TicketUpdateRequest(BaseModel):
     state: Literal["open", "closed"] | None = None
     title: str | None = None
     body: str | None = None
+
+
+class StreamEventRecord(BaseModel):
+    """Persisted, monotonically sequence-numbered SSE event log entry."""
+
+    seq: int
+    channel: str
+    event_type: str
+    payload: dict[str, Any]
+    created_at: str
+
+
+class ResolveDecisionRequest(BaseModel):
+    """Payload forwarded directly to `fugue.core.decisions.resolve_decision`."""
+
+    choice: str = Field(min_length=1)
+    expected_head_sha: str | None = None
+    actor: str = "developer"
+
+
+class VerifyMergeApprovalRequest(BaseModel):
+    """Payload forwarded directly to `fugue.core.decisions.verify_merge_approval`."""
+
+    current_head_sha: str = Field(min_length=7)
+    current_base_branch: str = "develop"
+    pr_state: str = "open"
     labels: list[str] | None = None
 
 

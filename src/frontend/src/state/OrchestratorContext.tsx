@@ -11,6 +11,53 @@ import {
 } from "../data/mockOrchestrator";
 
 export type ThemeId = "bojan-obsidian" | "bojan-daylight";
+export type StreamStatus = "connecting" | "live" | "offline";
+
+interface CoreDecisionPayload {
+  id: string;
+  run_id: string;
+  repo: string;
+  ticket_number: number;
+  ticket_title: string;
+  kind: DecisionItem["kind"];
+  stage: StageName;
+  asked_by: string;
+  prompt: string;
+  summary: string;
+  options: Array<{ id: string; label: string; detail?: string; recommended?: boolean }>;
+  head_sha?: string | null;
+  pr_number?: number | null;
+  checks_summary?: string | null;
+  review_verdict?: string | null;
+  created_at: string;
+  resolved: boolean;
+  resolution?: { option_id: string; option_label: string } | null;
+}
+
+function mapCoreDecision(raw: CoreDecisionPayload): DecisionItem {
+  return {
+    id: raw.id,
+    runId: raw.run_id,
+    repo: raw.repo,
+    ticketNumber: raw.ticket_number,
+    ticketTitle: raw.ticket_title,
+    kind: raw.kind,
+    stage: raw.stage,
+    askedBy: raw.asked_by,
+    prompt: raw.prompt,
+    summary: raw.summary,
+    options: raw.options,
+    headSha: raw.head_sha ?? undefined,
+    prNumber: raw.pr_number ?? undefined,
+    checksSummary: raw.checks_summary ?? undefined,
+    reviewVerdict: raw.review_verdict ?? undefined,
+    createdAt: raw.created_at.includes("T")
+      ? raw.created_at.slice(11, 16)
+      : raw.created_at,
+    resolved: raw.resolved,
+    resolution: raw.resolution?.option_label,
+  };
+}
 
 interface OrchestratorContextValue {
   runs: MockRun[];
@@ -19,9 +66,11 @@ interface OrchestratorContextValue {
   tickSec: number;
   theme: ThemeId;
   voiceAlerts: boolean;
+  streamStatus: StreamStatus;
+  lastEventSeq: number;
   setTheme: (theme: ThemeId) => void;
   setVoiceAlerts: (enabled: boolean) => void;
-  resolveDecision: (decisionId: string, resolution: string) => void;
+  resolveDecision: (decisionId: string, choice: string) => Promise<string | null>;
   stopRun: (runId: string) => void;
   stopAllRuns: () => void;
   addReviewComment: (runId: string, file: string, line: number, body: string) => void;
@@ -36,6 +85,8 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
   const [decisions, setDecisions] = useState<DecisionItem[]>(INITIAL_DECISIONS);
   const [tasks, setTasks] = useState<BackgroundAgentTask[]>(INITIAL_BACKGROUND_TASKS);
   const [tickSec, setTickSec] = useState(0);
+  const [streamStatus, setStreamStatus] = useState<StreamStatus>("connecting");
+  const [lastEventSeq, setLastEventSeq] = useState(0);
   const [theme, setThemeState] = useState<ThemeId>(() => {
     let initial: ThemeId = "bojan-obsidian";
     if (typeof window !== "undefined") {
@@ -60,6 +111,147 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
     const id = window.setInterval(() => setTickSec((s) => s + 1), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  const applyDecisionOutcome = useCallback(
+    (item: DecisionItem, declined: boolean) => {
+      setDecisions((prev) => {
+        const exists = prev.some((d) => d.id === item.id);
+        return exists ? prev.map((d) => (d.id === item.id ? item : d)) : [item, ...prev];
+      });
+      if (!item.resolved) return;
+
+      const resolutionLabel = item.resolution ?? "";
+      setRuns((prev) =>
+        prev.map((run) => {
+          if (run.id !== item.runId) return run;
+          const idx = run.stages.findIndex((s) => s.id === item.stage);
+          const nextStages = run.stages.map((st, i) => {
+            if (i === idx) {
+              return {
+                ...st,
+                status: declined ? ("waiting" as const) : ("done" as const),
+                currentStep: declined
+                  ? `Held: ${resolutionLabel}`
+                  : `Resolved: ${resolutionLabel}`,
+              };
+            }
+            if (!declined && i === idx + 1 && st.status === "pending") {
+              return { ...st, status: "running" as const };
+            }
+            return st;
+          });
+          const hasNextRunning = nextStages.some((s) => s.status === "running");
+          const allDone = nextStages.every((s) => s.status === "done");
+          return {
+            ...run,
+            overallStatus: declined
+              ? "waiting"
+              : allDone
+                ? "done"
+                : hasNextRunning
+                  ? "running"
+                  : run.overallStatus,
+            stages: nextStages,
+          };
+        }),
+      );
+
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.runId === item.runId && t.stage === item.stage
+            ? { ...t, status: "running", currentStep: `Continuing after: ${resolutionLabel}` }
+            : t,
+        ),
+      );
+    },
+    [],
+  );
+
+  // Connect to persisted sequence-numbered SSE stream (native Last-Event-ID resume).
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof EventSource === "undefined") {
+      setStreamStatus("offline");
+      return;
+    }
+
+    let cancelled = false;
+    let source: EventSource | null = null;
+
+    void fetch("/api/decisions")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { decisions?: CoreDecisionPayload[]; latest_seq?: number } | null) => {
+        if (cancelled) return;
+        if (!data) {
+          setStreamStatus("offline");
+          return;
+        }
+        if (Array.isArray(data.decisions) && data.decisions.length > 0) {
+          setDecisions(data.decisions.map(mapCoreDecision));
+        }
+        if (typeof data.latest_seq === "number") {
+          setLastEventSeq(data.latest_seq);
+        }
+
+        const startSeq = typeof data.latest_seq === "number" ? data.latest_seq : 0;
+        source = new EventSource(`/api/events/global?after_seq=${startSeq}`);
+        source.onopen = () => {
+          if (!cancelled) setStreamStatus("live");
+        };
+        source.onerror = () => {
+          if (!cancelled) setStreamStatus("offline");
+        };
+
+        const trackSeq = (ev: MessageEvent<string>) => {
+          const parsedId = Number.parseInt(ev.lastEventId || "", 10);
+          if (Number.isFinite(parsedId) && parsedId > 0) {
+            setLastEventSeq((prev) => Math.max(prev, parsedId));
+          }
+        };
+
+        source.addEventListener("decision_created", (ev) => {
+          const msg = ev as MessageEvent<string>;
+          trackSeq(msg);
+          try {
+            const payload = JSON.parse(msg.data) as { decision?: CoreDecisionPayload };
+            if (payload.decision) {
+              applyDecisionOutcome(mapCoreDecision(payload.decision), false);
+            }
+          } catch {
+            // Ignore malformed event frames
+          }
+        });
+
+        source.addEventListener("decision_resolved", (ev) => {
+          const msg = ev as MessageEvent<string>;
+          trackSeq(msg);
+          try {
+            const payload = JSON.parse(msg.data) as {
+              decision?: CoreDecisionPayload;
+              declined?: boolean;
+            };
+            if (payload.decision) {
+              applyDecisionOutcome(mapCoreDecision(payload.decision), Boolean(payload.declined));
+            }
+          } catch {
+            // Ignore malformed event frames
+          }
+        });
+
+        source.addEventListener("runs_stopped", (ev) => {
+          const msg = ev as MessageEvent<string>;
+          trackSeq(msg);
+          setTasks([]);
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setStreamStatus("offline");
+      });
+
+    return () => {
+      cancelled = true;
+      source?.close();
+    };
+  }, [applyDecisionOutcome]);
 
   const setTheme = useCallback((next: ThemeId) => {
     setThemeState(next);
@@ -87,63 +279,64 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
   );
 
   const resolveDecision = useCallback(
-    (decisionId: string, resolution: string) => {
+    async (decisionId: string, choice: string): Promise<string | null> => {
       const target = decisions.find((d) => d.id === decisionId);
-      if (!target || target.resolved) return;
+      if (!target || target.resolved) return null;
 
-      setDecisions((prev) =>
-        prev.map((d) => (d.id === decisionId ? { ...d, resolved: true, resolution } : d)),
-      );
-
-      setRuns((prev) =>
-        prev.map((run) => {
-          if (run.id !== target.runId) return run;
-          const declined = /hold|decline|cancel/i.test(resolution);
-          const idx = run.stages.findIndex((s) => s.id === target.stage);
-          const nextStages = run.stages.map((st, i) => {
-            if (i === idx) {
-              return {
-                ...st,
-                status: declined ? ("waiting" as const) : ("done" as const),
-                currentStep: declined ? `Held: ${resolution}` : `Resolved: ${resolution}`,
-              };
-            }
-            if (!declined && i === idx + 1 && st.status === "pending") {
-              return { ...st, status: "running" as const };
-            }
-            return st;
+      // Forward decision resolution to fugue.core.decisions via backend POST command.
+      if (streamStatus === "live") {
+        try {
+          const res = await fetch(`/api/decisions/${encodeURIComponent(decisionId)}/resolve`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              choice,
+              expected_head_sha: target.headSha ?? null,
+              actor: "developer",
+            }),
           });
-          const hasNextRunning = nextStages.some((s) => s.status === "running");
-          const allDone = nextStages.every((s) => s.status === "done");
-          return {
-            ...run,
-            overallStatus: declined
-              ? "waiting"
-              : allDone
-                ? "done"
-                : hasNextRunning
-                  ? "running"
-                  : run.overallStatus,
-            stages: nextStages,
-          };
-        }),
-      );
+          if (res.ok) {
+            const payload = (await res.json()) as {
+              decision: CoreDecisionPayload;
+              declined: boolean;
+              seq?: number;
+            };
+            if (typeof payload.seq === "number") {
+              setLastEventSeq((prev) => Math.max(prev, payload.seq ?? prev));
+            }
+            const mapped = mapCoreDecision(payload.decision);
+            applyDecisionOutcome(mapped, payload.declined);
+            speakAlert(
+              `Recorded decision for ticket ${mapped.ticketNumber}: ${mapped.resolution ?? choice}`,
+            );
+            return null;
+          }
+          if (res.status === 400 || res.status === 409) {
+            const err = (await res.json().catch(() => ({}))) as { detail?: string };
+            return err.detail ?? "Decision rejected by core policy.";
+          }
+        } catch {
+          // Fall through to local preview update when backend is unavailable
+        }
+      }
 
-      setTasks((prev) =>
-        prev.map((t) =>
-          t.runId === target.runId && t.stage === target.stage
-            ? { ...t, status: "running", currentStep: `Continuing after: ${resolution}` }
-            : t,
-        ),
-      );
-
-      speakAlert(`Recorded decision for ticket ${target.ticketNumber}: ${resolution}`);
+      const matched = target.options.find((o) => o.id === choice || o.label === choice);
+      const label = matched?.label ?? choice;
+      const updated: DecisionItem = { ...target, resolved: true, resolution: label };
+      applyDecisionOutcome(updated, false);
+      speakAlert(`Recorded decision for ticket ${target.ticketNumber}: ${label}`);
+      return null;
     },
-    [decisions, speakAlert],
+    [decisions, streamStatus, applyDecisionOutcome, speakAlert],
   );
 
   const stopRun = useCallback(
     (runId: string) => {
+      if (streamStatus === "live") {
+        void fetch(`/api/sessions/${encodeURIComponent(runId)}/stop`, { method: "POST" }).catch(
+          () => {},
+        );
+      }
       setRuns((prev) =>
         prev.map((r) => {
           if (r.id !== runId) return r;
@@ -168,10 +361,13 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
       );
       speakAlert(`Stopped run ${runId}.`);
     },
-    [speakAlert],
+    [streamStatus, speakAlert],
   );
 
   const stopAllRuns = useCallback(() => {
+    if (streamStatus === "live") {
+      void fetch("/api/decisions/stop-all", { method: "POST" }).catch(() => {});
+    }
     setRuns((prev) =>
       prev.map((r) =>
         r.overallStatus === "running" || r.overallStatus === "waiting"
@@ -189,7 +385,7 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
     );
     setTasks([]);
     speakAlert("All active runs halted.");
-  }, [speakAlert]);
+  }, [streamStatus, speakAlert]);
 
   const addReviewComment = useCallback(
     (runId: string, file: string, line: number, body: string) => {
@@ -309,6 +505,8 @@ export function OrchestratorProvider({ children }: { children: ReactNode }) {
         tickSec,
         theme,
         voiceAlerts,
+        streamStatus,
+        lastEventSeq,
         setTheme,
         setVoiceAlerts,
         resolveDecision,

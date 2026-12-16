@@ -17,8 +17,17 @@ import { RightDecisionRail } from "./RightDecisionRail";
 import { TaskTray } from "./TaskTray";
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { runs, decisions, theme, setTheme, voiceAlerts, setVoiceAlerts, stopAllRuns } =
-    useOrchestrator();
+  const {
+    runs,
+    decisions,
+    theme,
+    setTheme,
+    voiceAlerts,
+    setVoiceAlerts,
+    stopAllRuns,
+    streamStatus,
+    lastEventSeq,
+  } = useOrchestrator();
   const location = useLocation();
   const pendingCount = decisions.filter((d) => !d.resolved).length;
   const activeCount = runs.filter(
@@ -33,7 +42,11 @@ export function Shell({ children }: { children: ReactNode }) {
       <header className="orch-topbar">
         <Link to="/" className="orch-brand">
           <span className="orch-brand-mark">Fugue</span>
-          <span className="orch-brand-meta">Personal Orchestrator · Phase 1 Mock</span>
+          <span className="orch-brand-meta">
+            {streamStatus === "live"
+              ? `SSE Live · seq #${lastEventSeq}`
+              : "Personal Orchestrator"}
+          </span>
         </Link>
 
         <nav className="orch-nav" aria-label="Primary views">

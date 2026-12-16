@@ -15,10 +15,12 @@ from backend.models import (
     SessionStatus,
     SessionSummary,
     StepProgress,
+    StreamEventRecord,
     UiPreferences,
     WorkspaceRecord,
     utc_now_iso,
 )
+from fugue.core.decisions import DecisionRecord
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -103,6 +105,28 @@ CREATE TABLE IF NOT EXISTS preferences (
     value_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS stream_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_stream_events_channel_seq ON stream_events(channel, seq);
+
+CREATE TABLE IF NOT EXISTS decisions (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    resolved INTEGER NOT NULL DEFAULT 0,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_decisions_open ON decisions(resolved, run_id);
 """
 
 
@@ -616,3 +640,150 @@ class WebStore:
                 """,
                 (prefs.model_dump_json(), now),
             )
+
+    # ----- persisted SSE stream event log -----
+
+    async def append_stream_event(
+        self, channel: str, event_type: str, payload: dict[str, Any]
+    ) -> StreamEventRecord:
+        async with self._lock:
+            return await asyncio.to_thread(
+                self._append_stream_event_sync, channel, event_type, payload
+            )
+
+    def _append_stream_event_sync(
+        self, channel: str, event_type: str, payload: dict[str, Any]
+    ) -> StreamEventRecord:
+        now = utc_now_iso()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO stream_events (channel, event_type, payload_json, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (channel, event_type, json.dumps(payload, ensure_ascii=False), now),
+            )
+            seq = int(cur.lastrowid or 0)
+        return StreamEventRecord(
+            seq=seq,
+            channel=channel,
+            event_type=event_type,
+            payload=payload,
+            created_at=now,
+        )
+
+    async def list_stream_events(
+        self, channel: str, *, after_seq: int = 0, limit: int = 1000
+    ) -> list[StreamEventRecord]:
+        async with self._lock:
+            return await asyncio.to_thread(self._list_stream_events_sync, channel, after_seq, limit)
+
+    def _list_stream_events_sync(
+        self, channel: str, after_seq: int, limit: int
+    ) -> list[StreamEventRecord]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT seq, channel, event_type, payload_json, created_at
+                FROM stream_events
+                WHERE channel = ? AND seq > ?
+                ORDER BY seq ASC
+                LIMIT ?
+                """,
+                (channel, after_seq, limit),
+            ).fetchall()
+        return [
+            StreamEventRecord(
+                seq=int(row["seq"]),
+                channel=str(row["channel"]),
+                event_type=str(row["event_type"]),
+                payload=dict(json.loads(str(row["payload_json"]))),
+                created_at=str(row["created_at"]),
+            )
+            for row in rows
+        ]
+
+    async def latest_stream_seq(self, channel: str | None = None) -> int:
+        async with self._lock:
+            return await asyncio.to_thread(self._latest_stream_seq_sync, channel)
+
+    def _latest_stream_seq_sync(self, channel: str | None) -> int:
+        with self._connect() as conn:
+            if channel is None:
+                row = conn.execute(
+                    "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM stream_events"
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM stream_events WHERE channel = ?",
+                    (channel,),
+                ).fetchone()
+        return int(row["max_seq"]) if row is not None else 0
+
+    # ----- core DecisionRecord persistence -----
+
+    async def save_decision(self, decision: DecisionRecord) -> DecisionRecord:
+        async with self._lock:
+            await asyncio.to_thread(self._save_decision_sync, decision)
+        return decision
+
+    def _save_decision_sync(self, decision: DecisionRecord) -> None:
+        now = utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO decisions (
+                    id, run_id, kind, resolved, payload_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    resolved=excluded.resolved,
+                    payload_json=excluded.payload_json,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    decision.id,
+                    decision.run_id,
+                    decision.kind,
+                    1 if decision.resolved else 0,
+                    decision.model_dump_json(),
+                    decision.created_at,
+                    now,
+                ),
+            )
+
+    async def get_decision(self, decision_id: str) -> DecisionRecord | None:
+        async with self._lock:
+            return await asyncio.to_thread(self._get_decision_sync, decision_id)
+
+    def _get_decision_sync(self, decision_id: str) -> DecisionRecord | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM decisions WHERE id = ?", (decision_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return DecisionRecord.model_validate_json(str(row["payload_json"]))
+
+    async def list_decisions(
+        self, *, run_id: str | None = None, unresolved_only: bool = False
+    ) -> list[DecisionRecord]:
+        async with self._lock:
+            return await asyncio.to_thread(self._list_decisions_sync, run_id, unresolved_only)
+
+    def _list_decisions_sync(
+        self, run_id: str | None, unresolved_only: bool
+    ) -> list[DecisionRecord]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if run_id is not None:
+            clauses.append("run_id = ?")
+            params.append(run_id)
+        if unresolved_only:
+            clauses.append("resolved = 0")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT payload_json FROM decisions {where} ORDER BY created_at ASC",
+                params,
+            ).fetchall()
+        return [DecisionRecord.model_validate_json(str(row["payload_json"])) for row in rows]

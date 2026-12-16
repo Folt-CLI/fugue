@@ -203,3 +203,194 @@ def test_localhost_binding_and_origin_protection(tmp_path: Path) -> None:
         # POST /api/github/token endpoint is removed
         removed = client.post("/api/github/token", json={"token": "ghp_invalid"})
         assert removed.status_code in (404, 405)
+
+
+def test_sse_persisted_event_log_and_last_event_id_resume(tmp_path: Path) -> None:
+    with _make_client(tmp_path) as client:
+        # Legacy WebSocket endpoints are removed
+        assert client.get("/ws/global").status_code == 404
+
+        # Publish two global events via POST commands
+        d1 = client.post(
+            "/api/decisions",
+            json={
+                "id": "dec-q-1",
+                "run_id": "run-118",
+                "repo": "Bojan-Ivanovski/tixyo",
+                "ticket_number": 118,
+                "kind": "question",
+                "stage": "analyse",
+                "asked_by": "analyst",
+                "prompt": "Global SQLite event log?",
+                "options": [
+                    {"id": "global_db", "label": "Single WAL store", "recommended": True},
+                    {"id": "per_repo", "label": "Per-repo stores"},
+                ],
+            },
+        )
+        assert d1.status_code == 200
+        seq1 = d1.json()["seq"]
+
+        d2 = client.post(
+            "/api/decisions/dec-q-1/resolve",
+            json={"choice": "global_db"},
+        )
+        assert d2.status_code == 200
+        seq2 = d2.json()["seq"]
+        assert seq2 > seq1
+
+        # Persisted log endpoint returns monotonically increasing sequence numbers
+        log_res = client.get("/api/events/log?channel=global&after_seq=0")
+        assert log_res.status_code == 200
+        events = log_res.json()["events"]
+        assert [e["seq"] for e in events] == [seq1, seq2]
+        assert [e["event_type"] for e in events] == ["decision_created", "decision_resolved"]
+
+        # SSE resume with Last-Event-ID skips seq1 and replays only seq2
+        with client.stream(
+            "GET",
+            "/api/events/global?max_events=1",
+            headers={"Last-Event-ID": str(seq1)},
+        ) as stream:
+            assert stream.status_code == 200
+            assert "text/event-stream" in stream.headers["content-type"]
+            body = "".join(stream.iter_text())
+
+        assert f"id: {seq2}\n" in body
+        assert "event: decision_resolved\n" in body
+        assert f"id: {seq1}\n" not in body
+
+
+def test_decision_endpoints_delegate_readiness_selection_and_sha_binding_to_core(
+    tmp_path: Path,
+) -> None:
+    with _make_client(tmp_path) as client:
+        # Readiness checks forward directly to fugue.core.decisions
+        pr_bad = client.post(
+            "/api/decisions/readiness/pr",
+            json={
+                "pr_number": 424,
+                "state": "open",
+                "draft": False,
+                "base_branch": "develop",
+                "expected_base_branch": "develop",
+                "head_sha": "292bcee8d10a",
+                "mergeable": True,
+                "failed_checks": [],
+                "blocking_findings": 1,
+            },
+        )
+        assert pr_bad.status_code == 200
+        assert pr_bad.json()["ready"] is False
+        assert "blocking finding" in pr_bad.json()["reasons"][0]
+
+        wi_bad = client.post(
+            "/api/decisions/readiness/work-item",
+            json={"ticket_number": 425, "size": "M", "has_solution_selection": False},
+        )
+        assert wi_bad.status_code == 200
+        assert wi_bad.json()["ready"] is False
+
+        # Create a merge approval decision bound to exact head SHA
+        create_res = client.post(
+            "/api/decisions",
+            json={
+                "id": "dec-merge-402",
+                "run_id": "run-402",
+                "repo": "Folt-CLI/fugue",
+                "ticket_number": 402,
+                "kind": "merge_approval",
+                "stage": "merge",
+                "asked_by": "delivery",
+                "prompt": "Approve merge of PR #421 into develop?",
+                "options": [
+                    {
+                        "id": "approve_sha",
+                        "label": "Approve merge @ 9eb5e20f4a1c",
+                        "recommended": True,
+                    },
+                    {"id": "hold_pr", "label": "Hold PR open"},
+                ],
+                "head_sha": "9eb5e20f4a1c",
+                "pr_number": 421,
+                "base_branch": "develop",
+            },
+        )
+        assert create_res.status_code == 200
+
+        # Stale head SHA is rejected with 409 Conflict by fugue.core.decisions
+        stale = client.post(
+            "/api/decisions/dec-merge-402/resolve",
+            json={"choice": "approve_sha", "expected_head_sha": "deadbeef0000"},
+        )
+        assert stale.status_code == 409
+        assert "head commit changed" in stale.json()["detail"]
+
+        # Unknown option is rejected with 400 Bad Request
+        invalid_choice = client.post(
+            "/api/decisions/dec-merge-402/resolve",
+            json={"choice": "nonexistent"},
+        )
+        assert invalid_choice.status_code == 400
+
+        # Exact head SHA succeeds and records an ApprovalBinding
+        approved = client.post(
+            "/api/decisions/dec-merge-402/resolve",
+            json={"choice": "approve_sha", "expected_head_sha": "9eb5e20f4a1c"},
+        )
+        assert approved.status_code == 200
+        assert approved.json()["approval_binding"]["approved_head_sha"] == "9eb5e20f4a1c"
+
+        # Verifying against same SHA succeeds; verifying against moved SHA invalidates
+        still_valid = client.post(
+            "/api/decisions/dec-merge-402/verify-merge",
+            json={"current_head_sha": "9eb5e20f4a1c", "current_base_branch": "develop"},
+        )
+        assert still_valid.status_code == 200
+        assert still_valid.json()["valid"] is True
+
+        invalidated = client.post(
+            "/api/decisions/dec-merge-402/verify-merge",
+            json={"current_head_sha": "abcdef123456", "current_base_branch": "develop"},
+        )
+        assert invalidated.status_code == 200
+        assert invalidated.json()["valid"] is False
+        assert "approval invalidated" in invalidated.json()["reasons"][0]
+
+        # Stop-all emits a sequence-numbered SSE event
+        stopped = client.post("/api/decisions/stop-all")
+        assert stopped.status_code == 200
+        assert stopped.json()["seq"] > approved.json()["seq"]
+
+
+def test_event_bus_sse_deduplicates_without_gap(tmp_path: Path) -> None:
+    import asyncio
+
+    from backend.database import WebStore
+    from backend.event_bus import EventBus
+
+    async def _run() -> list[str]:
+        store = WebStore(tmp_path / "sse-race.db")
+        await store.initialize()
+        bus = EventBus(store)
+        e1 = await bus.publish("global", {"type": "decision_created", "id": "a"})
+        e2 = await bus.publish("global", {"type": "decision_created", "id": "b"})
+
+        frames: list[str] = []
+
+        async def _consumer() -> None:
+            async for frame in bus.stream_sse(
+                "global", last_event_id=e1.seq, heartbeat_seconds=0.5, max_events=2
+            ):
+                frames.append(frame)
+
+        task = asyncio.create_task(_consumer())
+        await asyncio.sleep(0.05)
+        e3 = await bus.publish("global", {"type": "decision_resolved", "id": "b"})
+        await asyncio.wait_for(task, timeout=3.0)
+        assert f"id: {e2.seq}\n" in frames[0]
+        assert f"id: {e3.seq}\n" in frames[1]
+        return frames
+
+    frames = asyncio.run(_run())
+    assert len(frames) == 2

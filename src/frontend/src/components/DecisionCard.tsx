@@ -33,6 +33,7 @@ export function DecisionCard({
   const { resolveDecision, stopRun } = useOrchestrator();
   const [searchParams, setSearchParams] = useSearchParams();
   const [open, setOpen] = useState(() => searchParams.get("decision") === item.id);
+  const [policyError, setPolicyError] = useState<string | null>(null);
   const meta = KIND_META[item.kind];
   const Icon = meta.icon;
   const shortRepo = item.repo.split("/")[1] ?? item.repo;
@@ -52,8 +53,13 @@ export function DecisionCard({
     }
   };
 
-  const handleResolve = (label: string) => {
-    resolveDecision(item.id, label);
+  const handleResolve = async (choice: string) => {
+    setPolicyError(null);
+    const err = await resolveDecision(item.id, choice);
+    if (err) {
+      setPolicyError(err);
+      return;
+    }
     handleOpenChange(false);
   };
 
@@ -189,6 +195,19 @@ export function DecisionCard({
               </div>
             )}
 
+            {policyError && (
+              <div
+                className="card"
+                style={{
+                  borderLeft: "3px solid var(--state-failed)",
+                  color: "var(--state-failed)",
+                  fontSize: 12.5,
+                }}
+              >
+                {policyError}
+              </div>
+            )}
+
             {/* Resolution or Selectable Options */}
             {item.resolved ? (
               <div
@@ -220,7 +239,7 @@ export function DecisionCard({
                           : "recommended"
                         : ""
                     }`}
-                    onClick={() => handleResolve(opt.label)}
+                    onClick={() => void handleResolve(opt.id)}
                   >
                     <div className="between" style={{ width: "100%", gap: 8 }}>
                       <span className="decision-option-title">{opt.label}</span>
