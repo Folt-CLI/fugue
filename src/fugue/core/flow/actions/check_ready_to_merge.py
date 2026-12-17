@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass
 
+from fugue.core.decisions import PullRequestReadinessInput, evaluate_pr_readiness
 from fugue.core.flow.actions.action import Action
 from fugue.core.flow.actions.wait_for_checks import WaitForChecks
 from fugue.errors import FlowError
@@ -32,7 +33,6 @@ class CheckReadyToMerge(Action):
         pushed: str | None = None,
     ) -> ReadyToMerge:
         number = pull.number
-        reference = f"Pull request #{number}"
         async with self.part(self.PARTS[0]):
             target = base or await self.github.branch.default()
             current = await self._read(number, target, pushed)
@@ -45,27 +45,43 @@ class CheckReadyToMerge(Action):
             checks = await WaitForChecks(self.github, self.reporter).perform(
                 number, current.sha, timeout=timeout, interval=interval, grace=grace
             )
-            failed = checks.failed
-            if failed:
-                names = ", ".join(check.name for check in failed)
-                raise FlowError(f"{reference} has failed checks: {names}")
+            assessment = evaluate_pr_readiness(
+                PullRequestReadinessInput(
+                    pr_number=number,
+                    state=current.state,
+                    draft=current.draft,
+                    base_branch=current.base,
+                    expected_base_branch=target,
+                    head_sha=current.sha,
+                    mergeable=None,
+                    failed_checks=tuple(check.name for check in checks.failed),
+                )
+            )
+            if not assessment.ready:
+                raise FlowError(assessment.reasons[0])
         if pushed is not None:
             async with self.part(self.PARTS[0]):
                 current = await self._read(number, target, pushed)
         return ReadyToMerge(sha=current.sha, checks=checks, conflict=current.mergeable is False)
 
     async def _read(self, number: int, target: str, pushed: str | None) -> PullRequest:
-        reference = f"Pull request #{number}"
         for read in range(self.MERGEABLE_REREADS + 1):
             if read:
                 await asyncio.sleep(self.MERGEABLE_PAUSE)
             current = await self.github.pr.get(number)
-            if current.state != "open":
-                raise FlowError(f"{reference} is no longer open ({current.state})")
-            if current.base != target:
-                raise FlowError(f"{reference} targets {current.base}, expected {target}")
-            if current.draft:
-                raise FlowError(f"{reference} is a draft")
+            assessment = evaluate_pr_readiness(
+                PullRequestReadinessInput(
+                    pr_number=number,
+                    state=current.state,
+                    draft=current.draft,
+                    base_branch=current.base,
+                    expected_base_branch=target,
+                    head_sha=current.sha,
+                    mergeable=None,
+                )
+            )
+            if not assessment.ready:
+                raise FlowError(assessment.reasons[0])
             if pushed is not None and current.sha != pushed:
                 raise FlowError(
                     f"GitHub still shows head {current.sha[:7]} after pushing {pushed[:7]}"

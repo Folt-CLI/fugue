@@ -217,6 +217,8 @@ class CodexSession(AgentSession):
         final: str | None = None
         fallback: str | None = None
         interrupted = False
+        tokens_in = 0
+        tokens_out = 0
         spoken: dict[str, list[str]] = {}
         pending.partial = lambda: "\n\n".join(map("".join, spoken.values()))
         async for event in turn.stream():
@@ -247,16 +249,25 @@ class CodexSession(AgentSession):
                         )
             elif isinstance(payload, TurnCompletedNotification) and payload.turn.id == turn.id:
                 done = payload.turn
+                usage = getattr(done, "usage", None)
+                if usage is not None:
+                    tokens_in = max(0, int(getattr(usage, "input_tokens", 0) or 0))
+                    tokens_out = max(0, int(getattr(usage, "output_tokens", 0) or 0))
                 interrupted = done.status.value == "interrupted"
                 if done.status.value == "failed":
                     reason = done.error.message if done.error else "the turn failed"
                     raise AgentError(f"the {self._job.name} agent failed: {reason}")
         if interrupted:
-            return Reply(text=pending.partial(), interrupted=True)
+            return Reply(
+                text=pending.partial(),
+                interrupted=True,
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+            )
         answer = final or fallback
         if answer is None:
             raise AgentError(f"the {self._job.name} agent ended without an answer")
-        return Reply(text=answer.strip())
+        return Reply(text=answer.strip(), tokens_in=tokens_in, tokens_out=tokens_out)
 
 
 class CodexAdapter(AgentAdapter):

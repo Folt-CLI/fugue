@@ -127,6 +127,16 @@ class AgentFinished(Event):
     failed: bool = False
 
 
+class UsageReported(Event):
+    """Measured token counts reported by an agent turn (never estimated dollar costs)."""
+
+    kind: Literal["usage_reported"] = "usage_reported"
+    agent: str
+    step: str = ""
+    tokens_in: int = 0
+    tokens_out: int = 0
+
+
 class AgentHoldChanged(Event):
     """A work agent's step is held or has been handed back."""
 

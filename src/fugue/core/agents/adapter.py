@@ -37,6 +37,8 @@ class Reply(BaseModel):
 
     text: str
     interrupted: bool = False
+    tokens_in: int = 0
+    tokens_out: int = 0
 
 
 class InterruptTimeout(AgentError):

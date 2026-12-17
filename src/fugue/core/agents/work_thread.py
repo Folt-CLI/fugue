@@ -19,6 +19,7 @@ from fugue.core.reporting import (
     Question,
     Reporter,
     ToolAction,
+    UsageReported,
 )
 from fugue.errors import AgentError, FlowError, FlowStopped
 
@@ -336,6 +337,14 @@ class WorkAgentThread:
             ) from None
 
     async def _report_reply(self, reply: Reply) -> None:
+        if reply.tokens_in > 0 or reply.tokens_out > 0:
+            await self._reporter.report(
+                UsageReported(
+                    agent=self._job.name,
+                    tokens_in=reply.tokens_in,
+                    tokens_out=reply.tokens_out,
+                )
+            )
         if self._connected:
             await self._reporter.report(
                 ConversationReply(

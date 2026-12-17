@@ -12,3 +12,7 @@ src-temp/
 .worktrees/
 .fugue/runs/
 .fugue/config.local.toml
+node_modules/
+*.tsbuildinfo
+playwright-report/
+test-results/
